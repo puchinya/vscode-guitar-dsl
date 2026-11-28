@@ -222,6 +222,7 @@ export interface FakePlaybackWebview {
   advanceAudioTime(seconds: number): void;
   runSchedulerTicks(): void;
   fireWindowEvent(name: string, event?: unknown): Promise<void>;
+  windowListenerCount(name: string): number;
   sendPlaybackAction(action: string): Promise<void>;
   clickDisplayMode(mode: 'single' | 'spread' | 'web'): Promise<void>;
   runAnimationFrames(): void;
@@ -488,6 +489,7 @@ export function createFakePlaybackWebview(html: string, restoredState?: unknown)
     fireWindowEvent: async (name, event) => {
       for (const listener of windowListeners.get(name) ?? []) await listener(event);
     },
+    windowListenerCount: (name) => windowListeners.get(name)?.length ?? 0,
     sendPlaybackAction: async (action) => {
       const start = postedMessages.length;
       for (const listener of windowListeners.get('message') ?? []) await listener({ data: { command: 'playbackAction', action } });

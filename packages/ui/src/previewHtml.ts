@@ -4074,6 +4074,34 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
           updatePlaybackUi();
           return;
         }
+        if (message && message.command === 'previewViewportStateCheck' && typeof message.requestId === 'string'
+          && message.documentUri === previewIdentity.documentUri
+          && message.documentVersion === previewIdentity.documentVersion
+          && message.previewGeneration === previewIdentity.previewGeneration) {
+          if (host) host.postMessage({ command: 'previewViewportStateCheckAcknowledged', requestId: message.requestId,
+            documentUri: previewIdentity.documentUri, documentVersion: previewIdentity.documentVersion,
+            previewGeneration: previewIdentity.previewGeneration,
+            scrollTop: Math.max(0, Math.min(1_000_000, Math.floor(window.scrollY || document.documentElement.scrollTop || 0))) });
+          return;
+        }
+        if (message && message.command === 'previewViewportStateRestore' && typeof message.requestId === 'string'
+          && message.documentUri === previewIdentity.documentUri
+          && message.documentVersion === previewIdentity.documentVersion
+          && message.previewGeneration === previewIdentity.previewGeneration
+          && typeof message.scrollTop === 'number' && Number.isFinite(message.scrollTop) && message.scrollTop >= 0) {
+          const requestId = message.requestId;
+          const targetScrollTop = Math.min(1_000_000, Math.floor(message.scrollTop));
+          window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+            if (disposed || !host) return;
+            const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            window.scrollTo(0, Math.min(targetScrollTop, maxScroll));
+            host.postMessage({ command: 'previewViewportStateRestored', requestId,
+              documentUri: previewIdentity.documentUri, documentVersion: previewIdentity.documentVersion,
+              previewGeneration: previewIdentity.previewGeneration,
+              scrollTop: Math.max(0, Math.min(1_000_000, Math.floor(window.scrollY || document.documentElement.scrollTop || 0))) });
+          }));
+          return;
+        }
         if (message && message.command === 'previewModeDraftCheck' && typeof message.requestId === 'string'
           && message.documentUri === previewIdentity.documentUri
           && message.documentVersion === previewIdentity.documentVersion
@@ -4184,7 +4212,6 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
         });
       }
       window.addEventListener('pagehide', disposePlayback, { once: true });
-      window.addEventListener('unload', disposePlayback, { once: true });
       updatePlaybackUi();
 
       if (pageSizeSelect) {

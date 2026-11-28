@@ -54,6 +54,23 @@ async function readEditorSource(page: Page): Promise<string> {
   return page.evaluate(() => (window as Window & { __guitarDslReadSource?: () => string }).__guitarDslReadSource?.() ?? '');
 }
 
+function collectConsoleErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('console', message => {
+    if (message.type() !== 'error') return;
+    const location = message.location();
+    const text = message.text();
+    const fontAsset = /\/media\/fonts\/NotoSansJP-(?:Regular|Bold)\.ttf(?:[?#][^\s]*)?/;
+    const knownMetaCspNoise = text === "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element."
+      || text === "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via an HTML meta element.";
+    const knownOpaqueOriginFontNoise = text.includes("from origin 'null' has been blocked by CORS policy") && fontAsset.test(text);
+    const knownOpaqueFontLoadNoise = text === 'Failed to load resource: net::ERR_FAILED' && fontAsset.test(location.url);
+    if (knownMetaCspNoise || knownOpaqueOriginFontNoise || knownOpaqueFontLoadNoise) return;
+    errors.push(`${location.url || '<host>'}: ${text}`);
+  });
+  return errors;
+}
+
 async function assertWelcomeLinks(page: Page, locale: 'en' | 'ja') {
   const labels = locale === 'en'
     ? ['Help', 'Terms of Service', 'Licenses (MIT/OSS)', 'Privacy Policy', 'Source code (GitHub)']
@@ -228,8 +245,9 @@ test('closing Welcome restores the selected document and its rendered Preview', 
   await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
 });
 
-test('Welcome document switches render one current Preview after it becomes visible', async ({ page }, testInfo) => {
+test('Welcome document switches reuse a current Preview and report no unexpected console errors', async ({ page }, testInfo) => {
   const runtimeErrors: string[] = [];
+  const consoleErrors = collectConsoleErrors(page);
   page.on('pageerror', error => runtimeErrors.push(error.message));
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/?welcome=1');
@@ -255,7 +273,7 @@ test('Welcome document switches render one current Preview after it becomes visi
   const initialGeneration = await generation();
   await scoreTab.click();
   await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
-  await expect.poll(generation).toBe(initialGeneration + 1);
+  await expect.poll(generation).toBe(initialGeneration);
   await expect(previewSvg).toBeVisible();
   if (process.env.GUITARDSL_ISSUE_196_CAPTURE === '1') {
     await page.screenshot({ path: testInfo.outputPath('issue-196-score-preview-restored.png'), fullPage: true });
@@ -268,7 +286,7 @@ test('Welcome document switches render one current Preview after it becomes visi
     await expect.poll(generation).toBe(beforeWelcome);
     await scoreTab.click();
     await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
-    await expect.poll(generation).toBe(beforeWelcome + 1);
+    await expect.poll(generation).toBe(beforeWelcome);
     await expect(previewSvg).toBeVisible();
   }
 
@@ -276,7 +294,7 @@ test('Welcome document switches render one current Preview after it becomes visi
   const beforeScoreResume = await generation();
   await welcomeTab.click();
   await scoreTab.click();
-  await expect.poll(generation).toBe(beforeScoreResume + 1);
+  await expect.poll(generation).toBe(beforeScoreResume);
   await expect(previewSvg).toBeVisible();
 
   await page.getByRole('button', { name: 'Source view', exact: true }).click();
@@ -286,7 +304,7 @@ test('Welcome document switches render one current Preview after it becomes visi
   await scoreTab.click();
   await expect.poll(generation).toBe(beforeSourceResume);
   await page.getByRole('button', { name: 'Split view', exact: true }).click();
-  await expect.poll(generation).toBe(beforeSourceResume + 1);
+  await expect.poll(generation).toBe(beforeSourceResume);
   await expect(previewSvg).toBeVisible();
 
   const dimensions = await Promise.all([
@@ -315,6 +333,95 @@ test('Welcome document switches render one current Preview after it becomes visi
   expect(renderedIdentity.version).toBe(String(document!.revision));
   expect(await page.evaluate(() => (window as Window & { __previewFrameForIssue196?: Element | null }).__previewFrameForIssue196
     === document.querySelector('#score-frame'))).toBe(true);
+  expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
+  expect(runtimeErrors).toEqual([]);
+});
+
+test('Welcome return preserves a current Preview edit draft, scroll, and playback state', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.setViewportSize({ width: 1600, height: 600 });
+  await page.goto('/?welcome=1');
+
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await scoreTab.click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const source = `key: C\n\n[Verse]\n${Array.from({ length: 12 }, () => 'C | G | Am | F |').join('\n')}\n`;
+  await editor.fill(source);
+
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  const revision = await page.evaluate(() => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{ revision: number }>;
+  }).__guitarDslReadTabs?.()[0]?.revision ?? -1);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(revision));
+  await preview.locator('#preview-mode-select').selectOption('edit');
+  await expect(previewBody).toHaveAttribute('data-preview-ui-mode', 'edit');
+  const target = preview.locator('#preview-edit-target');
+  const chord = target.locator('option').filter({ hasText: 'chord · C' }).first();
+  await target.selectOption(await chord.getAttribute('value') ?? '');
+  const editValue = preview.locator('#preview-edit-value');
+  const pendingDraft = 'unapplied preview draft';
+  await editValue.fill(pendingDraft);
+
+  const scrollBefore = await previewBody.evaluate(body => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    return window.scrollY;
+  });
+  expect(scrollBefore).toBeGreaterThan(0);
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  const generationBefore = await previewBody.getAttribute('data-preview-generation');
+
+  await welcomeTab.click();
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await scoreTab.click();
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await expect(previewBody).toHaveAttribute('data-preview-generation', generationBefore ?? '');
+  await expect(editValue).toHaveValue(pendingDraft);
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  await expect.poll(() => previewBody.evaluate(() => window.scrollY)).toBe(scrollBefore);
+  await expectEditorSource(page, source);
+});
+
+test('closing the document represented by the Preview stops playback and clears it', async ({ page }) => {
+  const consoleErrors = collectConsoleErrors(page);
+  const runtimeErrors: string[] = [];
+  page.on('pageerror', error => runtimeErrors.push(error.message));
+  await installFakeAudio(page);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.fill(`[Verse]\n${Array.from({ length: 8 }, () => 'C | G | Am | F |').join('\n')}\n`);
+
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', /^local:/);
+  await expect(preview.locator('#btn-play')).toBeEnabled();
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  await page.evaluate(() => {
+    const target = window as Window & { __issue196PreviewCloseStopAcknowledged?: boolean };
+    target.__issue196PreviewCloseStopAcknowledged = false;
+    const frame = document.querySelector<HTMLIFrameElement>('#score-frame');
+    window.addEventListener('message', event => {
+      const envelope = event.data as { channel?: string; message?: { command?: string; leaseId?: string } } | null;
+      const data = envelope?.channel === 'guitardsl-preview' ? envelope.message : undefined;
+      if (event.source === frame?.contentWindow && data?.command === 'progressionAudioPreviewStopped'
+        && data.leaseId?.startsWith('workspace-close-')) target.__issue196PreviewCloseStopAcknowledged = true;
+    });
+  });
+
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Welcome', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196PreviewCloseStopAcknowledged?: boolean;
+  }).__issue196PreviewCloseStopAcknowledged)).toBe(true);
+  await expect(page.frameLocator('#score-frame').locator('#btn-play')).toHaveCount(0);
+  await expect(page.frameLocator('#score-frame').locator('.spread-sheet svg')).toHaveCount(0);
+  expect(await page.locator('#score-frame').getAttribute('srcdoc')).not.toContain('data-preview-document-uri');
+  expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
   expect(runtimeErrors).toEqual([]);
 });
 
