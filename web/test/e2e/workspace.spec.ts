@@ -398,6 +398,12 @@ test('closing the document represented by the Preview stops playback and clears 
   const preview = page.frameLocator('#score-frame');
   const previewBody = preview.locator('body');
   await expect(previewBody).toHaveAttribute('data-preview-document-uri', /^local:/);
+  const revision = await page.evaluate(() => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{ revision: number }>;
+  }).__guitarDslReadTabs?.()[0]?.revision ?? -1);
+  expect(revision).toBeGreaterThan(0);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(revision));
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
   await expect(preview.locator('#btn-play')).toBeEnabled();
   await preview.locator('#btn-play').click();
   await expect(preview.locator('#btn-pause')).toBeEnabled();
