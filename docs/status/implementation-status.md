@@ -4,11 +4,11 @@
 
 - **現在のバージョン**: `0.1.0`
 - **最終更新日**: 2026-11-29
-- **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。参考cropとv24 vector specimensの正確な対応は未確認として、現行の視覚検収対象から除外。
+- **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 は[PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200)でレビュー中。参考cropとv24 vector specimensの正確な対応は未確認として、現行の視覚検収対象から除外。
 
 ## Issue #196: Welcome/楽譜タブ切替・Preview復帰と汎用TabView
 
-- **状態**: Issue #196 の実装とローカル検証が完了。承認済みImplementation Contract comment `7240122630`（14,750 bytes、SHA-256 `443603125ef10a1687b9d567456fb9689d43b32514be1cb2a6ef2fe8ade64298`）と `feature/196-web-tab-preview` に基づく。Milestone #1、対象バージョン `0.1.0`。
+- **状態**: Issue #196 の実装とローカル検証が完了し、[PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200)でレビュー中。承認済みImplementation Contract comment `7240122630`（14,750 bytes、SHA-256 `443603125ef10a1687b9d567456fb9689d43b32514be1cb2a6ef2fe8ade64298`）と `feature/196-web-tab-preview` に基づく。Milestone #1、対象バージョン `0.1.0`。
 - **変更**: 選択中のワークスペース表示をスコア文書コンテキストから分離し、Welcome/スコア切替、最後のスコアを閉じた際のWelcome復帰、Welcomeを閉じた後のスコアまたは空ワークスペース表示、左隣を優先するタブclose fallbackを実装。汎用 `TabView.vue` は表示のみを担当し、`DocumentTabs.vue` がWelcome/文書項目と既存typed commandsを接続する。Previewは表示後の次フレームで現在タブ・revision・可視サイズを検証して一度だけ更新し、Source-only中は保留する。
 - **検証**: `npm run build:web`、`npm run compile:all`、`npm test`、`npm run vscode:prepublish` はPASS。`npm test` はCI単一ワーカーで実行し、Web unit 87/87、Chromium/WebKit E2E 296/296、拡張E2Eを通過。`check:help`、`check:ai`、`check:legal`、Issue Contract検証、`git diff --check` もPASS。`npx @vscode/vsce ls` はnpmレジストリ `npm.flatt.tech` の名前解決エラー（ENOTFOUND）でCLIを取得できず未実施。Viteは既存の500 kB超chunk警告を出す。Playwrightで撮影・目視確認した[Welcome選択中](evidence/issue-196/welcome-selected.png)と[Preview復帰後](evidence/issue-196/score-preview-restored.png)の画像を保存した。SafariDriver、実Google OAuth/Driveは未実施。
 - **文書オーナー**: `docs/specs/web-app.md`、`docs/specs/gui_design.md`、`docs/design/web-app.md`、英日Help、`docs/help/help-manifest.json`、本項。
