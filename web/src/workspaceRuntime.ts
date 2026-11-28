@@ -606,6 +606,7 @@ if (import.meta.env.DEV) {
     __guitarDslSetCursor?: (offset: number) => void;
     __guitarDslUndo?: () => boolean;
     __guitarDslRedo?: () => boolean;
+    __guitarDslHoldPreviewAudioStopAcknowledgement?: (leaseId: string) => Promise<void> | undefined;
   };
   testWindow.__guitarDslReadSource = () => sourceEditor.getSource();
   testWindow.__guitarDslReplaceSource = source => sourceEditor.replaceSource(source);
@@ -2122,6 +2123,7 @@ function saveLayoutNow(): void {
 }
 
 async function setWorkspaceViewMode(mode: WorkspaceViewMode, persist = true): Promise<void> {
+  workspaceViewSelectionSequence += 1;
   const transitionSequence = ++workspaceModeTransitionSequence;
   const previousMode = state.viewMode;
   const tabBeforeChange = activeTab();
@@ -2488,6 +2490,7 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
   const operationGeneration = workspaceOperationGeneration;
   const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration) && sessionIsCurrent();
   const key = tabKey(tab);
+  const closeStartRevision = tab.revision;
   if (!operationIsCurrent() || !state.tabs.includes(tab)) return;
   if (state.activeKey === key && !editorReadyForDocumentChange()) return;
   if (progressionAudioLease.activeSessionUri === activeIdentityLabel(tab)) await stopCandidateAudition();
@@ -2507,7 +2510,29 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
     if (!operationIsCurrent()) return;
   }
   if (renderedPreview?.key === key) await stopPreviewBeforeClosingTab(tab);
+
   if (!operationIsCurrent()) return;
+  if (skipDraft) {
+    while (true) {
+      const pendingWrite = draftWrites.get(key);
+      if (!pendingWrite) break;
+      await pendingWrite;
+      if (!operationIsCurrent()) return;
+      if (state.activeKey === key && !editorReadyForDocumentChange()) return;
+      if (tab.revision !== closeStartRevision) return;
+    }
+    if (state.activeKey === key && !editorReadyForDocumentChange()) return;
+    if (tab.revision !== closeStartRevision) return;
+  } else {
+    while (true) {
+      if (state.activeKey === key && !editorReadyForDocumentChange()) return;
+      const revision = tab.revision;
+      if (!await saveDraftNow(tab)) return;
+      if (!operationIsCurrent()) return;
+      if (state.activeKey === key && !editorReadyForDocumentChange()) return;
+      if (tab.revision === revision && !draftWrites.has(key)) break;
+    }
+  }
   const index = state.tabs.indexOf(tab);
   if (index < 0 || !operationIsCurrent()) return;
   const wasActiveDocument = state.activeKey === key;
@@ -2519,12 +2544,13 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
   state.tabs.splice(index, 1);
   derivedScoreCache.clear(activeIdentityLabel(tab));
   if (wasActiveDocument) {
+    workspaceViewSelectionSequence += 1;
     const next = state.tabs[Math.max(0, index - 1)] ?? state.tabs[0];
     state.activeKey = next ? tabKey(next) : null;
     if (state.activeView === 'document' && !next && state.welcomeOpen) state.activeView = 'welcome';
   }
+  if (previewStillBelongsToClosedTab && renderedPreview?.key === key) renderPreview(undefined);
   if (state.activeView === 'welcome') {
-    if (previewStillBelongsToClosedTab && renderedPreview?.key === key) renderPreview(undefined);
     const next = activeTab();
     if (next) rememberPendingPreview(next);
     else pendingPreviewRender = undefined;
@@ -2935,8 +2961,14 @@ async function deleteLocal(tab: OpenTab): Promise<void> {
   try {
     await draftWrites.get(tabKey(tab));
     if (!state.tabs.includes(tab)) return;
-    await indexedDb.deleteDocument(tab.document.identity);
     await closeTab(tab, true);
+    if (state.tabs.includes(tab)) return;
+    if (state.tabs.some(candidate => candidate.document.identity.storage === 'local'
+      && candidate.document.identity.fileId === tab.document.identity.fileId)) {
+      staleMenuTarget();
+      return;
+    }
+    await indexedDb.deleteDocument(tab.document.identity);
     await renderExplorer();
   } catch (error) { showMessage(shortError(error), 'error'); }
 }
@@ -2964,6 +2996,7 @@ async function createNewScore(): Promise<void> {
     if (!editorReadyForDocumentChange()) return;
     const hadDocuments = state.tabs.length > 0;
     const returningFromWelcome = state.welcomeOpen && state.activeView === 'welcome';
+    workspaceViewSelectionSequence += 1;
     state.tabs.push(tab); state.activeKey = tabKey(tab); state.activeView = 'document';
     cancelPreviewRevealFrame();
     renderAll({ preview: returningFromWelcome || !hadDocuments ? 'after-reveal' : 'immediate' });
@@ -4581,14 +4614,28 @@ async function transitionPreviewUiMode(
 
 function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostMessage): void {
   if (message.command === 'progressionAudioPreviewStopped' && typeof message.leaseId === 'string') {
-    const waiter = previewAudioStopWaiters.get(message.leaseId);
-    if (message.leaseId === previewAudioLockId) previewAudioLockAcknowledged = true;
-    if (waiter) {
-      window.clearTimeout(waiter.timeout);
-      previewAudioStopWaiters.delete(message.leaseId);
-      waiter.resolve(true);
+    const leaseId = message.leaseId;
+    const acknowledgeStop = () => {
+      const waiter = previewAudioStopWaiters.get(leaseId);
+      if (leaseId === previewAudioLockId) previewAudioLockAcknowledged = true;
+      if (waiter) {
+        window.clearTimeout(waiter.timeout);
+        previewAudioStopWaiters.delete(leaseId);
+        waiter.resolve(true);
+      }
+      progressionAudioLease.acknowledgePreviewStopped(leaseId);
+    };
+    if (import.meta.env.DEV) {
+      const holdAcknowledgement = (window as Window & {
+        __guitarDslHoldPreviewAudioStopAcknowledgement?: (leaseId: string) => Promise<void> | undefined
+      }).__guitarDslHoldPreviewAudioStopAcknowledgement;
+      const held = holdAcknowledgement?.(leaseId);
+      if (held) {
+        void held.then(acknowledgeStop, acknowledgeStop);
+        return;
+      }
     }
-    progressionAudioLease.acknowledgePreviewStopped(message.leaseId);
+    acknowledgeStop();
     return;
   }
   if (message.command === 'previewViewportStateCheckAcknowledged' && typeof message.requestId === 'string'
@@ -4798,6 +4845,11 @@ async function deleteLocalFromExplorer(
     await draftWrites.get(tabKey(openTab));
     if (!state.tabs.includes(openTab)) { staleMenuTarget(); return; }
     await closeTab(openTab, true);
+    if (state.tabs.includes(openTab)) return;
+    if (state.tabs.some(candidate => candidate.document.identity.storage === 'local' && candidate.document.identity.fileId === fileId)) {
+      staleMenuTarget();
+      return;
+    }
     await draftWrites.get(tabKey(openTab));
   }
   const beforeDelete = await indexedDb.getDocument(identity);
@@ -5238,8 +5290,9 @@ function openEditMenu(): void {
 
 function resetWorkspaceLayout(): void {
   if (!window.confirm(strings().resetLayoutConfirm)) return;
-  state.viewMode = 'split'; state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true;
+  state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true;
   state.explorerWidth = 220; state.inspectorWidth = 300; state.problemsOpen = true; state.problemsHeight = 200;
+  void setWorkspaceViewMode('split', false);
   applyWorkspaceLayout(); saveLayoutNow();
 }
 
@@ -5288,7 +5341,12 @@ function openHelpMenu(): void {
 
 function showWelcome(): void {
   const selectionSequence = ++workspaceViewSelectionSequence;
+  const operationGeneration = workspaceOperationGeneration;
+  const preparationGeneration = updatePreparationGeneration;
   const tab = activeTab();
+  const activeKey = state.activeKey;
+  const revision = tab?.revision;
+  const key = tab ? tabKey(tab) : undefined;
   if (previewTimer) {
     window.clearTimeout(previewTimer);
     previewTimer = 0;
@@ -5297,7 +5355,10 @@ function showWelcome(): void {
   cancelPreviewRevealFrame();
   const capture = tab ? requestPreviewViewportState(tab) : Promise.resolve(undefined);
   void capture.then(viewport => {
-    if (runtimeDisposed || selectionSequence !== workspaceViewSelectionSequence) return;
+    if (runtimeDisposed || pageCacheSuspended || selectionSequence !== workspaceViewSelectionSequence
+      || operationGeneration !== workspaceOperationGeneration
+      || preparationGeneration !== updatePreparationGeneration
+      || (tab ? activeTab() !== tab || state.activeKey !== activeKey || tabKey(tab) !== key || tab.revision !== revision : activeTab() !== undefined)) return;
     if (tab) savePreviewViewportState(tab, viewport);
     state.welcomeOpen = true;
     state.activeView = 'welcome';
@@ -5306,6 +5367,7 @@ function showWelcome(): void {
 }
 
 function openTutorial(): void {
+  workspaceViewSelectionSequence += 1;
   const wasWelcomeActive = state.activeView === 'welcome';
   state.activeView = 'document';
   state.rightDockPane = 'tutorial';
@@ -5660,6 +5722,7 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       return;
     case 'welcome.open': return showWelcome();
     case 'welcome.close':
+      workspaceViewSelectionSequence += 1;
       if (state.activeView === 'welcome') {
         state.welcomeOpen = false;
         state.activeView = 'document';
@@ -5676,9 +5739,10 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
     case 'about.close': state.aboutOpen = false; publishWorkspaceSnapshot(); return;
     case 'layout.reset': {
       if (!window.confirm(strings().resetLayoutConfirm)) return;
-      state.viewMode = 'split'; state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true;
+      state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true;
       mobileDockOpen = false;
       state.explorerWidth = 220; state.inspectorWidth = 300; state.problemsOpen = true; state.problemsHeight = 200;
+      void setWorkspaceViewMode('split', false);
       applyWorkspaceLayout(); saveLayoutNow();
       return;
     }
