@@ -185,6 +185,216 @@ test('shows and persists the non-document Welcome tab without mutating the resto
   expect(googleRequests).toEqual([]);
 });
 
+test('returns to Welcome after closing the final score and to the empty workspace after closing Welcome', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'false');
+  await expect(page.locator('#open-tabs')).toHaveAttribute('role', 'tablist');
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+  await expect(scoreTab.locator('xpath=..').locator('.tab-save-state')).toHaveAttribute('data-state', /local-saved|draft/);
+
+  await scoreTab.focus();
+  await page.keyboard.press('Enter');
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('region', { name: 'Welcome to GuitarDSL' })).toBeVisible();
+  await expect(page.locator('.split-view')).toBeHidden();
+  await expect(page.locator('#open-tabs [role="tab"]')).toHaveCount(1);
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+
+  await page.getByRole('button', { name: 'Close Welcome', exact: true }).click();
+  await expect(page.locator('#open-tabs [role="tab"]')).toHaveCount(0);
+  await expect(page.locator('.tabs')).toHaveClass(/tabs-empty/);
+  await expect(page.locator('.split-view')).toBeHidden();
+  await expect(page.locator('#source-pane')).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Welcome to GuitarDSL' })).toBeHidden();
+});
+
+test('closing Welcome restores the selected document and its rendered Preview', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+
+  await page.getByRole('button', { name: 'Close Welcome', exact: true }).click();
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.split-view')).toBeVisible();
+  await expect(page.frameLocator('#score-frame').locator('.spread-sheet svg').first()).toBeVisible();
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+});
+
+test('Welcome document switches render one current Preview after it becomes visible', async ({ page }, testInfo) => {
+  const runtimeErrors: string[] = [];
+  page.on('pageerror', error => runtimeErrors.push(error.message));
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  const previewSvg = preview.locator('.spread-sheet svg').first();
+  await scoreTab.click();
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', /^local:/);
+  await expect(previewSvg).toBeAttached();
+  await page.evaluate(() => {
+    (window as Window & { __previewFrameForIssue196?: Element | null }).__previewFrameForIssue196 = document.querySelector('#score-frame');
+  });
+
+  await welcomeTab.click();
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  if (process.env.GUITARDSL_ISSUE_196_CAPTURE === '1') {
+    await page.screenshot({ path: testInfo.outputPath('issue-196-welcome-selected.png'), fullPage: true });
+  }
+  const generation = async () => Number(await previewBody.getAttribute('data-preview-generation'));
+  const initialGeneration = await generation();
+  await scoreTab.click();
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(generation).toBe(initialGeneration + 1);
+  await expect(previewSvg).toBeVisible();
+  if (process.env.GUITARDSL_ISSUE_196_CAPTURE === '1') {
+    await page.screenshot({ path: testInfo.outputPath('issue-196-score-preview-restored.png'), fullPage: true });
+  }
+
+  for (let cycle = 0; cycle < 2; cycle += 1) {
+    const beforeWelcome = await generation();
+    await welcomeTab.click();
+    await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(generation).toBe(beforeWelcome);
+    await scoreTab.click();
+    await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(generation).toBe(beforeWelcome + 1);
+    await expect(previewSvg).toBeVisible();
+  }
+
+  await page.getByRole('button', { name: 'Score view', exact: true }).click();
+  const beforeScoreResume = await generation();
+  await welcomeTab.click();
+  await scoreTab.click();
+  await expect.poll(generation).toBe(beforeScoreResume + 1);
+  await expect(previewSvg).toBeVisible();
+
+  await page.getByRole('button', { name: 'Source view', exact: true }).click();
+  await expect(page.locator('#score-pane')).toBeHidden();
+  const beforeSourceResume = await generation();
+  await welcomeTab.click();
+  await scoreTab.click();
+  await expect.poll(generation).toBe(beforeSourceResume);
+  await page.getByRole('button', { name: 'Split view', exact: true }).click();
+  await expect.poll(generation).toBe(beforeSourceResume + 1);
+  await expect(previewSvg).toBeVisible();
+
+  const dimensions = await Promise.all([
+    page.locator('#score-frame').evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    }),
+    previewSvg.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    })
+  ]);
+  for (const size of dimensions) {
+    expect(size.width).toBeGreaterThan(0);
+    expect(size.height).toBeGreaterThan(0);
+  }
+  const renderedIdentity = await previewBody.evaluate(element => ({
+    uri: element.getAttribute('data-preview-document-uri'),
+    version: element.getAttribute('data-preview-document-version')
+  }));
+  const document = await page.evaluate(() => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{ identity: { storage: string; fileId: string }; revision: number }>;
+  }).__guitarDslReadTabs?.()[0]);
+  expect(document).toBeTruthy();
+  expect(renderedIdentity.uri).toBe(`local:${document!.identity.fileId}`);
+  expect(renderedIdentity.version).toBe(String(document!.revision));
+  expect(await page.evaluate(() => (window as Window & { __previewFrameForIssue196?: Element | null }).__previewFrameForIssue196
+    === document.querySelector('#score-frame'))).toBe(true);
+  expect(runtimeErrors).toEqual([]);
+});
+
+test('closing multiple tabs keeps the selected view and falls back to the left neighbor', async ({ page }) => {
+  const names = ['First', 'Second', 'Third'];
+  await page.addInitScript((initialNames: string[]) => {
+    const queue = [...initialNames];
+    window.prompt = () => queue.shift() ?? null;
+  }, names);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+
+  await page.getByRole('button', { name: 'New score', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'First.guitardsl', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'New score', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Second.guitardsl', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'New score', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Third.guitardsl', exact: true })).toBeVisible();
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  await welcomeTab.click();
+
+  const tabLabels = (await page.locator('#open-tabs [role="tab"]').allTextContents()).map(label => label.trim());
+  const secondIndex = tabLabels.indexOf('Second.guitardsl');
+  expect(secondIndex).toBeGreaterThan(0);
+  const leftNeighborName = tabLabels[secondIndex - 1]!;
+  const secondTab = page.getByRole('tab', { name: 'Second.guitardsl', exact: true });
+  await secondTab.click();
+  await page.getByRole('button', { name: 'Close Second.guitardsl', exact: true }).click();
+  const leftNeighbor = page.getByRole('tab', { name: leftNeighborName, exact: true });
+  await expect(leftNeighbor).toHaveAttribute('aria-selected', 'true');
+
+  await page.getByRole('button', { name: 'Close Third.guitardsl', exact: true }).click();
+  await expect(leftNeighbor).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+
+  await welcomeTab.click();
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Close First.guitardsl', exact: true }).click();
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+});
+
+test('an async close cannot steal a later Welcome selection', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await scoreTab.click();
+  await holdDraftSave(page);
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+  await page.waitForFunction(() => (window as Window & { __draftSaveStarted?: boolean }).__draftSaveStarted === true);
+
+  await welcomeTab.click();
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await page.evaluate(() => (window as Window & { __releaseDraftSave?: () => void }).__releaseDraftSave?.());
+  await expect(scoreTab).toHaveCount(0);
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.split-view')).toBeHidden();
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+});
+
+test('IME composition keeps the selected document open when close is requested', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await scoreTab.click();
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.evaluate(element => element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })));
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+  await expect(scoreTab).toBeVisible();
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'false');
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+
+  await editor.evaluate(element => element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })));
+});
+
 test('renders the flat Welcome in both locales and themes without narrow-screen overflow', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/?welcome=1');

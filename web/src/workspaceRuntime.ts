@@ -42,6 +42,8 @@ type InspectorTab = InspectorTabId;
 type ScoreSettingsSectionId = 'capo' | 'beginner' | 'transpose';
 type MobilePane = 'source' | 'preview';
 type WorkspaceViewMode = 'source' | 'split' | 'score';
+type ActiveView = 'welcome' | 'document';
+type PreviewRenderPolicy = 'immediate' | 'after-reveal' | 'preserve';
 
 interface WorkspaceSession {
   tabs: string[];
@@ -88,7 +90,7 @@ interface AppState {
   expandPageBreakRepeats: boolean;
   storageReady: boolean;
   welcomeOpen: boolean;
-  welcomeActive: boolean;
+  activeView: ActiveView;
   welcomeSuppressed: boolean;
   rightDockPane: 'inspector' | 'tutorial';
   tutorialStepIndex: number;
@@ -267,6 +269,9 @@ let previewAudioLockAcknowledged = false;
 let previewAudioLockSequence = 0;
 const previewAudioStopWaiters = new Map<string, { resolve(stopped: boolean): void; timeout: number }>();
 let workspaceResizeObserver: ResizeObserver | undefined;
+let previewRevealFrame = 0;
+let previewRevealSequence = 0;
+let pendingPreviewRender: { tab: OpenTab; key: string; revision: number } | undefined;
 let removePreviewMessageListener = () => {};
 let unsubscribePwaRuntime = () => {};
 // Do not accept edits or create documents until the persisted workspace has loaded.
@@ -280,7 +285,7 @@ const state: AppState = {
   tabs: [], activeKey: null, activeStorage: 'local', inspectorTab: 'variables', mobilePane: 'source',
   locale: navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en', theme: 'system', pageSize: 'A4',
     orientation: 'portrait', expandPageBreakRepeats: true, storageReady: false,
-    welcomeOpen: false, welcomeActive: false, welcomeSuppressed: false,
+    welcomeOpen: false, activeView: 'document', welcomeSuppressed: false,
     rightDockPane: 'inspector', tutorialStepIndex: 0, tutorialChordOnlyCompleted: false, tutorialMelodyCompleted: false, aboutOpen: false,
     previewGeneration: 0,
     progressionBars: 4, progressionOperation: 'append', progressionAuditionMode: 'bars', progressionSide: 'B', progressionSpeed: 100,
@@ -411,6 +416,13 @@ function suspendWorkspaceForBfcache(): void {
   workspaceOperationGeneration += 1;
   capturePageCacheBaseline();
   if (pageCacheSuspended) return;
+  if (previewTimer) {
+    window.clearTimeout(previewTimer);
+    previewTimer = 0;
+    const tab = activeTab();
+    if (tab) rememberPendingPreview(tab);
+  }
+  cancelPreviewRevealFrame();
   if (driveConnectInProgress || driveSessionInitializationInProgress) {
     driveConnectInterrupted = true;
     driveConnectInProgress = false;
@@ -525,6 +537,10 @@ async function resumeWorkspaceFromBfcache(): Promise<void> {
     };
   }
   publishWorkspaceSnapshot();
+  const restoredTab = activeTab();
+  if (restoredTab && state.activeView === 'document' && state.viewMode !== 'source' && pendingPreviewRender) {
+    schedulePreviewAfterReveal(restoredTab);
+  }
   for (const tab of retryDrafts) {
     if (state.tabs.includes(tab) && hasUnpersistedDraft(tab)) scheduleDraft(tab);
   }
@@ -778,7 +794,7 @@ function workspaceSnapshot(): Readonly<WorkspaceViewSnapshot> {
     problemsOpen: state.problemsOpen, explorerAutoHidden, inspectorAutoHidden,
     localExpanded, driveExpanded, explorerWidth: state.explorerWidth, inspectorWidth: state.inspectorWidth,
     problemsHeight: state.problemsHeight, splitRatio: state.splitRatio,
-    welcomeOpen: state.welcomeOpen, welcomeActive: state.welcomeActive, welcomeSuppressed: state.welcomeSuppressed,
+    welcomeOpen: state.welcomeOpen, welcomeActive: state.welcomeOpen && state.activeView === 'welcome', welcomeSuppressed: state.welcomeSuppressed,
     rightDockPane: state.rightDockPane, tutorialStepIndex: state.tutorialStepIndex,
     tutorialChordOnlyCompleted: state.tutorialChordOnlyCompleted, tutorialMelodyCompleted: state.tutorialMelodyCompleted,
     aboutOpen: state.aboutOpen,
@@ -919,19 +935,22 @@ async function setActive(key: string, isCurrent?: () => boolean): Promise<void> 
   const operationGeneration = workspaceOperationGeneration;
   const next = state.tabs.find(tab => tabKey(tab) === key);
   if (!next || isCurrent && !isCurrent()) return;
-  if (state.activeKey !== key && !editorReadyForDocumentChange()) return;
+  if (state.activeKey === key && state.activeView === 'document') return;
+  if ((state.activeKey !== key || state.activeView === 'welcome') && !editorReadyForDocumentChange()) return;
   if (state.activeKey !== key) resetWebScoreSettings();
   if (progressionAudioLease.activeSessionUri && progressionAudioLease.activeSessionUri !== activeIdentityLabel(next)) {
     await stopCandidateAudition();
   }
   if (!workspaceOperationIsCurrent(operationGeneration) || isCurrent && !isCurrent()) return;
-  if (state.activeKey !== key && !editorReadyForDocumentChange()) return;
+  if ((state.activeKey !== key || state.activeView === 'welcome') && !editorReadyForDocumentChange()) return;
+  const returningFromWelcome = state.welcomeOpen && state.activeView === 'welcome';
+  cancelPreviewRevealFrame();
   state.activeKey = key;
-  state.welcomeActive = false;
+  state.activeView = 'document';
   const tab = activeTab();
   if (!tab) return;
   state.activeStorage = tab.document.identity.storage;
-  renderAll();
+  renderAll({ preview: returningFromWelcome ? 'after-reveal' : 'immediate' });
   void persistSessions();
 }
 
@@ -1490,6 +1509,69 @@ function renderPreview(tab: OpenTab | undefined): void {
   publishWorkspaceSnapshot();
 }
 
+function cancelPreviewRevealFrame(): void {
+  previewRevealSequence += 1;
+  if (previewRevealFrame) window.cancelAnimationFrame(previewRevealFrame);
+  previewRevealFrame = 0;
+}
+
+function rememberPendingPreview(tab: OpenTab): void {
+  pendingPreviewRender = { tab, key: tabKey(tab), revision: tab.revision };
+}
+
+function previewIsVisible(tab: OpenTab): boolean {
+  if (runtimeDisposed || reloadPreparationActive || pageCacheSuspended
+    || state.activeView !== 'document' || state.viewMode === 'source'
+    || activeTab() !== tab || state.activeKey !== tabKey(tab)) return false;
+  const split = app.querySelector<HTMLElement>('.split-view');
+  const pane = app.querySelector<HTMLElement>('#score-pane');
+  if (!split || !pane || !split.getClientRects().length || !pane.getClientRects().length) return false;
+  const splitRect = split.getBoundingClientRect();
+  const paneRect = pane.getBoundingClientRect();
+  return splitRect.width > 0 && splitRect.height > 0 && paneRect.width > 0 && paneRect.height > 0;
+}
+
+function schedulePreviewAfterReveal(tab: OpenTab): void {
+  rememberPendingPreview(tab);
+  cancelPreviewRevealFrame();
+  const requested = pendingPreviewRender;
+  if (!requested) return;
+  const sequence = previewRevealSequence;
+  previewRevealFrame = window.requestAnimationFrame(() => {
+    previewRevealFrame = 0;
+    if (runtimeDisposed || reloadPreparationActive || pageCacheSuspended || sequence !== previewRevealSequence
+      || pendingPreviewRender !== requested || activeTab() !== requested.tab
+      || state.activeKey !== requested.key || state.activeView !== 'document'
+      || requested.tab.revision !== requested.revision) return;
+    if (!previewIsVisible(requested.tab)) return;
+    pendingPreviewRender = undefined;
+    renderPreview(requested.tab);
+  });
+}
+
+function requestPreviewRender(tab: OpenTab, policy: PreviewRenderPolicy = 'immediate'): void {
+  if (policy === 'preserve') return;
+  if (runtimeDisposed || reloadPreparationActive || pageCacheSuspended) {
+    rememberPendingPreview(tab);
+    return;
+  }
+  if (state.activeView !== 'document' || activeTab() !== tab || state.activeKey !== tabKey(tab)) {
+    rememberPendingPreview(tab);
+    return;
+  }
+  if (policy === 'after-reveal') {
+    schedulePreviewAfterReveal(tab);
+    return;
+  }
+  if (!previewIsVisible(tab)) {
+    rememberPendingPreview(tab);
+    return;
+  }
+  cancelPreviewRevealFrame();
+  pendingPreviewRender = undefined;
+  renderPreview(tab);
+}
+
 async function renderExplorer(): Promise<void> {
   await refreshExplorerSnapshot();
 }
@@ -1767,12 +1849,12 @@ function renderInspector(): void {
   } else if (state.inspectorTab === 'settings') {
     addInspectorHeading(inspectorContent, t.settings);
     addInspectorSelect(inspectorContent, t.pageSize, ['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'], tab.pageSize,
-      value => { tab.pageSize = value as PageSize; state.pageSize = tab.pageSize; savePreferences(); renderPreview(tab); });
+      value => { tab.pageSize = value as PageSize; state.pageSize = tab.pageSize; savePreferences(); requestPreviewRender(tab); });
     addInspectorSelect(inspectorContent, t.orientation, ['portrait', 'landscape'], tab.orientation,
-      value => { tab.orientation = value as PageOrientation; state.orientation = tab.orientation; savePreferences(); renderPreview(tab); });
+      value => { tab.orientation = value as PageOrientation; state.orientation = tab.orientation; savePreferences(); requestPreviewRender(tab); });
     const label = document.createElement('label'); label.className = 'inspector-check';
     const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = state.expandPageBreakRepeats;
-    checkbox.addEventListener('change', () => { state.expandPageBreakRepeats = checkbox.checked; savePreferences(); renderPreview(tab); renderInspector(); });
+    checkbox.addEventListener('change', () => { state.expandPageBreakRepeats = checkbox.checked; savePreferences(); requestPreviewRender(tab); renderInspector(); });
     label.append(checkbox, document.createTextNode(state.locale === 'ja' ? '改ページリピートを展開' : 'Expand page-break repeats'));
     inspectorContent.append(label);
     renderWebScoreSettings(tab, inspectorContent);
@@ -1927,6 +2009,12 @@ function setWorkspaceViewMode(mode: WorkspaceViewMode, persist = true): void {
   applySplitRatio();
   if (persist) saveLayoutSoon();
   publishWorkspaceSnapshot();
+  if (mode === 'source') {
+    cancelPreviewRevealFrame();
+    return;
+  }
+  const tab = activeTab();
+  if (tab && state.activeView === 'document' && pendingPreviewRender) schedulePreviewAfterReveal(tab);
 }
 
 function updateResponsiveCollapse(): void {
@@ -2140,19 +2228,28 @@ systemColorScheme.addEventListener('change', () => {
   if (state.theme === 'system') applyResolvedTheme();
 }, runtimeListenerOptions);
 
-function renderAll(): void {
+function renderAll(options: { preview?: PreviewRenderPolicy } = {}): void {
   renderInspector();
   void renderExplorer();
   renderStorageStatus();
   const tab = activeTab();
+  const previewPolicy = options.preview ?? (state.activeView === 'welcome' || reloadPreparationActive || pageCacheSuspended ? 'preserve' : 'immediate');
+  let previewAfterReveal: OpenTab | undefined;
   if (tab) {
     sourceEditor.setDocument(tabKey(tab), tab.source);
     renderDiagnostics(currentScore(tab.source, tab));
-    renderPreview(tab);
+    if (previewPolicy === 'after-reveal') {
+      rememberPendingPreview(tab);
+      previewAfterReveal = tab;
+    } else requestPreviewRender(tab, previewPolicy);
   } else {
     sourceEditor.setDocument('', '');
     renderDiagnostics(undefined);
-    renderPreview(undefined);
+    if (previewPolicy !== 'preserve') {
+      cancelPreviewRevealFrame();
+      pendingPreviewRender = undefined;
+      renderPreview(undefined);
+    }
   }
   sourceEditor.setAccessibleName(state.locale === 'ja' ? 'GuitarDSL ソースエディター' : 'GuitarDSL source editor');
   applyResolvedTheme();
@@ -2160,6 +2257,7 @@ function renderAll(): void {
   applyWorkspaceLayout();
   renderDriveOperationControls();
   publishWorkspaceSnapshot();
+  if (previewAfterReveal) schedulePreviewAfterReveal(previewAfterReveal);
 }
 
 async function openDocument(
@@ -2206,11 +2304,14 @@ async function openDocument(
     return operationIsCurrent() ? existing : undefined;
   }
   resetWebScoreSettings();
+  const hadDocuments = state.tabs.length > 0;
+  const returningFromWelcome = state.welcomeOpen && state.activeView === 'welcome';
   state.tabs.push(tab);
   state.activeKey = tabKey(tab);
-  state.welcomeActive = false;
+  state.activeView = 'document';
+  cancelPreviewRevealFrame();
   state.activeStorage = tab.document.identity.storage;
-  renderAll();
+  renderAll({ preview: returningFromWelcome || !hadDocuments ? 'after-reveal' : 'immediate' });
   void persistSessions();
   return tab;
 }
@@ -2259,13 +2360,24 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
   }
   const index = state.tabs.indexOf(tab);
   if (index < 0 || !operationIsCurrent()) return;
+  const wasActiveDocument = state.activeKey === key;
+  if (pendingPreviewRender?.tab === tab) {
+    cancelPreviewRevealFrame();
+    pendingPreviewRender = undefined;
+  }
   state.tabs.splice(index, 1);
   derivedScoreCache.clear(activeIdentityLabel(tab));
-  if (state.activeKey === key) {
+  if (wasActiveDocument) {
     const next = state.tabs[Math.max(0, index - 1)] ?? state.tabs[0];
     state.activeKey = next ? tabKey(next) : null;
+    if (state.activeView === 'document' && !next && state.welcomeOpen) state.activeView = 'welcome';
   }
-  renderAll();
+  if (state.activeView === 'welcome') {
+    const next = activeTab();
+    if (next) rememberPendingPreview(next);
+    else pendingPreviewRender = undefined;
+    renderAll({ preview: 'preserve' });
+  } else renderAll();
   await persistSessions(tab.accountId ? [tab.accountId] : []);
 }
 
@@ -2322,7 +2434,10 @@ function onEditorInput(source: string, documentKey: string): void {
 let previewTimer = 0;
 function renderPreviewDebounced(tab: OpenTab): void {
   window.clearTimeout(previewTimer);
-  previewTimer = window.setTimeout(() => { if (activeTab() === tab) renderPreview(tab); }, 250);
+  previewTimer = window.setTimeout(() => {
+    previewTimer = 0;
+    if (activeTab() === tab) requestPreviewRender(tab);
+  }, 250);
 }
 
 async function saveActiveDocument(): Promise<void> {
@@ -2695,7 +2810,11 @@ async function createNewScore(): Promise<void> {
     const tab: OpenTab = { document: documentRow, source: DEFAULT_SOURCE, revision: 0, previewMode: 'normal', pageSize: state.pageSize, orientation: state.orientation, persistable: false,
       persistedBase: { revision: 0, source: DEFAULT_SOURCE }, saveStatus: 'error' };
     if (!editorReadyForDocumentChange()) return;
-    state.tabs.push(tab); state.activeKey = tabKey(tab); state.welcomeActive = false; renderAll();
+    const hadDocuments = state.tabs.length > 0;
+    const returningFromWelcome = state.welcomeOpen && state.activeView === 'welcome';
+    state.tabs.push(tab); state.activeKey = tabKey(tab); state.activeView = 'document';
+    cancelPreviewRevealFrame();
+    renderAll({ preview: returningFromWelcome || !hadDocuments ? 'after-reveal' : 'immediate' });
     showMessage(`${strings().unavailable} ${shortError(error)}`, 'error');
   }
 }
@@ -4305,7 +4424,7 @@ async function transitionPreviewUiMode(
   if (!isCurrentPreviewIdentity(tab, identity)) return;
   tab.previewMode = mode;
   postToFrame({ command: 'previewUiModeResult', ...identity, mode, success: true });
-  window.setTimeout(() => { if (isCurrentPreviewIdentity(tab, identity)) renderPreview(tab); }, 60);
+  window.setTimeout(() => { if (isCurrentPreviewIdentity(tab, identity)) requestPreviewRender(tab); }, 60);
 }
 
 function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostMessage): void {
@@ -4384,7 +4503,7 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
     if (['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'].includes(String(message.pageSize))) tab.pageSize = message.pageSize as PageSize;
     if (message.orientation === 'portrait' || message.orientation === 'landscape') tab.orientation = message.orientation;
     state.pageSize = tab.pageSize; state.orientation = tab.orientation;
-    void savePreferences(); renderPreview(tab); renderInspector(); return;
+    void savePreferences(); requestPreviewRender(tab); renderInspector(); return;
   }
   if (message.command === 'savePdf' && isCurrent) {
     if (['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'].includes(String(message.pageSize))) tab.pageSize = message.pageSize as PageSize;
@@ -4706,14 +4825,15 @@ function contextActionsFor(element: HTMLElement, keyboard = false): WorkspaceMen
     return actions;
   }
   const tabElement = element.closest<HTMLElement>('.tab');
-  if (tabElement?.dataset.documentTabKey) {
-    const key = tabElement.dataset.documentTabKey;
+  const documentTabKey = tabElement?.dataset.documentTabKey ?? tabElement?.dataset.tabKey;
+  if (documentTabKey) {
+    const key = documentTabKey;
     const tab = state.tabs.find(item => tabKey(item) === key);
     if (!tab) return [];
     const revision = tab.revision;
     const source = tab.source;
     const accountId = tab.accountId;
-    const tabIsCurrent = () => sourceEditor.flushPendingEdit() && tabElement.isConnected && state.tabs.includes(tab) && tabKey(tab) === key
+    const tabIsCurrent = () => sourceEditor.flushPendingEdit() && tabElement?.isConnected === true && state.tabs.includes(tab) && tabKey(tab) === key
       && tab.revision === revision && tab.source === source && tab.accountId === accountId;
     const actions: WorkspaceMenuAction[] = [
       { label: t.openTab, run: () => { if (!tabIsCurrent()) { staleMenuTarget(); return; } return setActive(key); } },
@@ -4990,20 +5110,29 @@ function openHelpMenu(): void {
 }
 
 function showWelcome(): void {
+  const tab = activeTab();
+  if (previewTimer) {
+    window.clearTimeout(previewTimer);
+    previewTimer = 0;
+    if (tab) rememberPendingPreview(tab);
+  }
+  cancelPreviewRevealFrame();
   state.welcomeOpen = true;
-  state.welcomeActive = true;
+  state.activeView = 'welcome';
   publishWorkspaceSnapshot();
 }
 
 function openTutorial(): void {
-  state.welcomeActive = false;
+  const wasWelcomeActive = state.activeView === 'welcome';
+  state.activeView = 'document';
   state.rightDockPane = 'tutorial';
   if (workspace.clientWidth <= 680) mobileDockOpen = true;
   else {
     state.inspectorOpen = true;
     mobileDockOpen = false;
   }
-  applyWorkspaceLayout();
+  if (wasWelcomeActive) renderAll({ preview: activeTab() ? 'after-reveal' : 'immediate' });
+  else applyWorkspaceLayout();
   saveLayoutNow();
 }
 
@@ -5259,8 +5388,8 @@ async function init(): Promise<void> {
     showMessage(`${strings().unavailable} ${shortError(error)}`, 'error');
   }
   state.welcomeOpen = !state.welcomeSuppressed;
-  state.welcomeActive = state.welcomeOpen;
-  renderAll();
+  state.activeView = state.welcomeOpen ? 'welcome' : 'document';
+  renderAll({ preview: state.activeView === 'welcome' ? 'preserve' : 'immediate' });
 }
 
 function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> {
@@ -5348,7 +5477,14 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       return;
     case 'welcome.open': return showWelcome();
     case 'welcome.close':
-      state.welcomeOpen = false; state.welcomeActive = false; publishWorkspaceSnapshot();
+      if (state.activeView === 'welcome') {
+        state.welcomeOpen = false;
+        state.activeView = 'document';
+        renderAll({ preview: activeTab() ? 'after-reveal' : 'immediate' });
+      } else {
+        state.welcomeOpen = false;
+        publishWorkspaceSnapshot();
+      }
       return;
     case 'welcome.set-suppressed': return setWelcomeSuppressed(command.suppressed);
     case 'tutorial.open': return openTutorial();
@@ -5507,6 +5643,10 @@ function releaseReloadPreparation(): void {
   releasePreviewAudioLock('reload');
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
+  const tab = activeTab();
+  if (tab && state.activeView === 'document' && state.viewMode !== 'source' && pendingPreviewRender) {
+    schedulePreviewAfterReveal(tab);
+  }
   if (deferredExplorerRefresh && !pageCacheSuspended) {
     deferredExplorerRefresh = false;
     void refreshExplorerSnapshot();
@@ -5530,6 +5670,13 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
   reloadPreparationRemoteRestoreOutcome = undefined;
   updatePreparationGeneration += 1;
   reloadPreparationActive = true;
+  if (previewTimer) {
+    window.clearTimeout(previewTimer);
+    previewTimer = 0;
+    const tab = activeTab();
+    if (tab) rememberPendingPreview(tab);
+  }
+  cancelPreviewRevealFrame();
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
   const fail = (ja: string, en: string) => {
@@ -5676,6 +5823,8 @@ window.addEventListener('offline', () => {
 function disposeWorkspaceRuntime(): void {
   if (runtimeDisposed) return;
   runtimeDisposed = true;
+  cancelPreviewRevealFrame();
+  pendingPreviewRender = undefined;
   runtimeLifecycle.abort();
   workspaceResizeObserver?.disconnect();
   workspaceResizeObserver = undefined;
