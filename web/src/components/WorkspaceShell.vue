@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
+import { onBeforeUnmount, watch } from 'vue';
 import ExplorerPane from './ExplorerPane.vue';
 import DocumentTabs from './DocumentTabs.vue';
 import SourceEditorHost from './SourceEditorHost.vue';
@@ -12,10 +13,16 @@ import GridSplitter from './GridSplitter.vue';
 import type { WorkspaceCommand, WorkspaceHostBindings, WorkspaceViewSnapshot } from '../types/workspace';
 import type { DeveloperLogService } from '../logging/developerLogService';
 
-defineProps<{ snapshot: Readonly<WorkspaceViewSnapshot>; controller: WorkspaceHostBindings; developerLogs: DeveloperLogService }>();
+const props = defineProps<{ snapshot: Readonly<WorkspaceViewSnapshot>; controller: WorkspaceHostBindings; developerLogs: DeveloperLogService }>();
 const emit = defineEmits<{ command: [command: WorkspaceCommand] }>();
 const { t } = useI18n({ useScope: 'global' });
 const maxProblemsHeight = () => Math.floor(window.innerHeight * 0.45);
+watch(
+  () => props.snapshot.problemsOpen && props.snapshot.bottomToolWindow === 'developerLog',
+  visible => props.developerLogs.setVisible(visible),
+  { immediate: true }
+);
+onBeforeUnmount(() => props.developerLogs.setVisible(false));
 </script>
 
 <template>

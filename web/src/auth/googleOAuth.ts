@@ -87,21 +87,23 @@ export class GoogleOAuth {
   connect(): Promise<GoogleAccount> {
     if (this.connectPromise) return this.connectPromise;
     const correlationId = createCorrelationId();
-    this.logger?.emit({ event: 'drive.connect.start', level: 'INFO', operation: 'oauth.connect', outcome: 'started', correlationId });
+    const nextGeneration = this.generation + 1;
+    const context = { correlationId, generation: nextGeneration, operationNumber: nextGeneration };
+    this.logger?.emit({ event: 'drive.connect.start', level: 'INFO', operation: 'oauth.connect', outcome: 'started', ...context });
     if (!this.clientId) {
-      this.logger?.emit({ event: 'drive.connect.result', level: 'WARN', operation: 'oauth.connect', outcome: 'failure', code: 'not-configured', correlationId });
+      this.logger?.emit({ event: 'drive.connect.result', level: 'WARN', operation: 'oauth.connect', outcome: 'failure', code: 'not-configured', ...context });
       return Promise.reject(new GoogleAuthError('not-configured', 'Google Drive is not configured for this deployment.'));
     }
     const generation = ++this.generation;
-    const pending = this.connectCandidate(generation, correlationId).then(account => {
-      this.logger?.emit({ event: 'drive.connect.result', level: 'INFO', operation: 'oauth.connect', outcome: 'success', correlationId });
+    const pending = this.connectCandidate(generation, context).then(account => {
+      this.logger?.emit({ event: 'drive.connect.result', level: 'INFO', operation: 'oauth.connect', outcome: 'success', ...context });
       return account;
     }, error => {
       const code = error instanceof GoogleAuthError
         ? ({ cancelled: 'aborted', expired: 'expired', 'insufficient-scope': 'insufficient-scope', 'not-configured': 'not-configured', unavailable: 'network' } as const)[error.code]
         : 'unknown';
       const cancelled = error instanceof GoogleAuthError && error.code === 'cancelled';
-      this.logger?.emit({ event: 'drive.connect.result', level: cancelled ? 'DEBUG' : 'WARN', operation: 'oauth.connect', outcome: cancelled ? 'cancelled' : 'failure', code, correlationId });
+      this.logger?.emit({ event: 'drive.connect.result', level: cancelled ? 'DEBUG' : 'WARN', operation: 'oauth.connect', outcome: cancelled ? 'cancelled' : 'failure', code, ...context });
       throw error;
     });
     let shared: Promise<GoogleAccount>;
@@ -112,7 +114,7 @@ export class GoogleOAuth {
     return shared;
   }
 
-  private async connectCandidate(generation: number, correlationId: string): Promise<GoogleAccount> {
+  private async connectCandidate(generation: number, context: { correlationId: string; generation: number; operationNumber: number }): Promise<GoogleAccount> {
     const assertCurrent = (): void => {
       if (this.generation !== generation) {
         throw new GoogleAuthError('cancelled', 'Google Drive connection was cancelled.');
@@ -148,7 +150,7 @@ export class GoogleOAuth {
     assertCurrent();
     if (Date.now() + 15_000 >= token.expiresAt) throw new GoogleAuthError('expired', 'Reconnect Google Drive to continue.');
     const startedAt = Date.now();
-    this.logger?.emit({ event: 'drive.http.result', level: 'DEBUG', operation: 'oauth.account-lookup', method: 'GET', outcome: 'started', correlationId });
+    this.logger?.emit({ event: 'drive.http.result', level: 'DEBUG', operation: 'oauth.account-lookup', method: 'GET', outcome: 'started', ...context });
     let response: Response;
     try {
       response = await fetch(`${DRIVE_API}/about?fields=user(permissionId,displayName,emailAddress)`, {
@@ -156,7 +158,7 @@ export class GoogleOAuth {
       });
     } catch (error) {
       const aborted = error instanceof DOMException && error.name === 'AbortError';
-      this.logger?.emit({ event: 'drive.http.result', level: aborted ? 'DEBUG' : 'WARN', operation: 'oauth.account-lookup', method: 'GET', status: 0, durationMs: Date.now() - startedAt, outcome: aborted ? 'cancelled' : 'failure', code: aborted ? 'aborted' : 'network', correlationId });
+      this.logger?.emit({ event: 'drive.http.result', level: aborted ? 'DEBUG' : 'WARN', operation: 'oauth.account-lookup', method: 'GET', status: 0, durationMs: Date.now() - startedAt, outcome: aborted ? 'cancelled' : 'failure', code: aborted ? 'aborted' : 'network', ...context });
       throw error;
     }
     const stillCurrent = this.generation === generation;
@@ -165,7 +167,7 @@ export class GoogleOAuth {
       durationMs: Math.min(3_600_000, Date.now() - startedAt), retries: 0,
       outcome: !stillCurrent ? 'stale' : response.ok ? 'success' : 'failure',
       ...(!stillCurrent ? { code: 'generation-mismatch' as const }
-        : !response.ok ? { code: response.status >= 500 ? 'http-5xx' as const : 'http-4xx' as const } : {}), correlationId });
+        : !response.ok ? { code: response.status >= 500 ? 'http-5xx' as const : 'http-4xx' as const } : {}), ...context });
     assertCurrent();
     if (!response.ok) throw new Error(`Drive account lookup failed (${response.status}).`);
     const data = await response.json() as { user?: { permissionId?: string; displayName?: string; emailAddress?: string } };

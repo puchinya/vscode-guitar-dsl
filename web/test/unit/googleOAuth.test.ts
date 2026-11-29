@@ -70,11 +70,18 @@ test('reports an unconfigured deployment without trying to load Google scripts',
 
 test('treats a cancelled GIS consent as cancellation and keeps the account empty', async () => {
   const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const records: LogRecord[] = [];
+  const logger = createDeveloperLogger(record => records.push(record), { sessionId: '123e4567-e89b-12d3-a456-426614174016' });
   installGoogle({ error: 'access_denied' });
   try {
-    const auth = new GoogleOAuth('public-client-id');
+    const auth = new GoogleOAuth('public-client-id', logger);
     await assert.rejects(auth.connect(), error => error instanceof GoogleAuthError && error.code === 'cancelled');
     assert.equal(auth.currentAccount, undefined);
+    assert.equal(records.length, 2);
+    assert.equal(records[0].correlationId, records[1].correlationId);
+    assert.equal(records[0].outcome, 'started');
+    assert.equal(records[1].outcome, 'cancelled');
+    assert.equal(JSON.stringify(records).includes('access_denied'), false);
   } finally { restoreGlobal('window', windowDescriptor); }
 });
 
@@ -192,6 +199,17 @@ test('disconnect invalidates a pending /about result and allows only the newer a
     assert.equal(staleHttp?.code, 'generation-mismatch');
     assert.ok(records.some(record => record.correlationId === staleHttp?.correlationId
       && record.category === 'DriveHTTP' && record.outcome === 'started'));
+    const byCorrelation = new Map<string, LogRecord[]>();
+    for (const record of records) {
+      const group = byCorrelation.get(record.correlationId!) ?? [];
+      group.push(record);
+      byCorrelation.set(record.correlationId!, group);
+    }
+    assert.equal(byCorrelation.size, 2);
+    assert.ok([...byCorrelation.values()].some(group => group.some(record => record.category === 'DriveOAuth' && record.outcome === 'cancelled')
+      && group.some(record => record.category === 'DriveHTTP' && record.outcome === 'stale')));
+    assert.ok([...byCorrelation.values()].some(group => group.some(record => record.category === 'DriveOAuth' && record.outcome === 'success')
+      && group.some(record => record.category === 'DriveHTTP' && record.outcome === 'success')));
     assert.equal(JSON.stringify(records).includes('token-a'), false);
     assert.equal(JSON.stringify(records).includes('token-b'), false);
   } finally {

@@ -80,6 +80,12 @@ export interface DeveloperLogger {
   emit(input: SafeLogInput): void;
 }
 
+export interface LogOperationContext {
+  correlationId: string;
+  generation?: number;
+  operationNumber?: number;
+}
+
 export const MAX_LOG_RECORD_CHARACTERS = 4096;
 
 const CATEGORY_BY_EVENT: Record<SafeLogInput['event'], LogCategory> = {

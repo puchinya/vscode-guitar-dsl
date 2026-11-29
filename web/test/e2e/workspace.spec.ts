@@ -5904,6 +5904,24 @@ test('remote Drive tabs fail closed when their library root is missing', async (
   }, 'Keep local draft on invalid remote library')).toBe(true);
   expect(drive.visibleFolderCreateCount).toBe(0);
   expect(drive.appDataPatchCalls).toEqual([]);
+  const readRestoreLogs = () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records.filter(record =>
+      record.correlationId && (record.operation === 'appdata.restore' || record.operation === 'file.list'));
+  });
+  await expect.poll(async () => {
+    const logs = await readRestoreLogs();
+    return logs.some(record => record.event === 'drive.appdata.result' && record.operation === 'appdata.restore'
+        && record.outcome === 'failure')
+      && logs.some(record => record.event === 'drive.http.result' && record.operation === 'file.list' && record.status === 200);
+  }).toBe(true);
+  const restoreLogs = await readRestoreLogs();
+  const restoreResult = restoreLogs.find(record => record.event === 'drive.appdata.result'
+    && record.operation === 'appdata.restore' && record.outcome === 'failure');
+  const rootListRequest = restoreLogs.find(record => record.event === 'drive.http.result'
+    && record.operation === 'file.list' && record.status === 200);
+  expect(restoreResult?.correlationId).toBeTruthy();
+  expect(restoreResult?.correlationId).toBe(rootListRequest?.correlationId);
 });
 
 test('remote deferred appData with no folder restores successfully without opening Drive tabs', async ({ page }) => {
@@ -7975,6 +7993,57 @@ test('a Drive readback mismatch keeps the local draft and reports the save as un
   await expect(page.locator('#app-message')).toContainText('Drive could not confirm the save');
   expect(drive.patchCalls).toHaveLength(1);
   expect(drive.createCount).toBe(0);
+  const readSaveLogs = () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records.filter(record =>
+      record.correlationId && (record.operation === 'file.update' || record.method === 'PATCH'));
+  });
+  await expect.poll(async () => (await readSaveLogs()).some(record => record.event === 'drive.file.result' && record.outcome === 'failure')).toBe(true);
+  const saveLogs = await readSaveLogs();
+  const terminal = saveLogs.find(record => record.event === 'drive.file.result' && record.operation === 'file.update' && record.outcome === 'failure');
+  const started = saveLogs.find(record => record.event === 'drive.file.result' && record.operation === 'file.update' && record.outcome === 'started');
+  const successfulPatch = saveLogs.find(record => record.event === 'drive.http.result' && record.method === 'PATCH' && record.status === 200);
+  expect(terminal?.correlationId).toBeTruthy();
+  expect(terminal?.correlationId).toBe(started?.correlationId);
+  expect(terminal?.correlationId).toBe(successfulPatch?.correlationId);
+  expect(JSON.stringify(saveLogs)).not.toContain(draft);
+  expect(JSON.stringify(saveLogs)).not.toContain('Bearer');
+});
+
+test('a local commit failure is logged as a failed Drive save after HTTP success', async ({ page }) => {
+  const drive = await installStatefulDriveSaveMock(page, { holdPatch: true });
+  await page.goto('/');
+  await seedDriveSessions(page, [{ accountId: 'account-a', fileId: 'drive-save', name: 'Song.guitardsl', source: 'title: Drive saved\n' }]);
+  await performAccountAction(page);
+  await expect(page.getByRole('tab', { name: 'Song.guitardsl' })).toBeVisible();
+  const draft = 'title: Keep after local commit failure\n';
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill(draft);
+  await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+  await page.locator('#save-document').click();
+  await drive.patchStarted;
+  await page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    indexedDb.commitDriveDocument = async () => { throw new DOMException('Local commit failed', 'QuotaExceededError'); };
+  });
+  drive.releasePatch();
+  await expectEditorSource(page, draft);
+  await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+  expect(drive.patchCalls).toHaveLength(1);
+  const readSaveLogs = () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records.filter(record =>
+      record.correlationId && (record.operation === 'file.update' || record.method === 'PATCH'));
+  });
+  await expect.poll(async () => (await readSaveLogs()).some(record => record.event === 'drive.file.result' && record.outcome === 'failure')).toBe(true);
+  const saveLogs = await readSaveLogs();
+  const terminal = saveLogs.find(record => record.event === 'drive.file.result' && record.operation === 'file.update' && record.outcome === 'failure');
+  const started = saveLogs.find(record => record.event === 'drive.file.result' && record.operation === 'file.update' && record.outcome === 'started');
+  const successfulPatch = saveLogs.find(record => record.event === 'drive.http.result' && record.method === 'PATCH' && record.status === 200);
+  expect(terminal?.correlationId).toBeTruthy();
+  expect(terminal?.correlationId).toBe(started?.correlationId);
+  expect(terminal?.correlationId).toBe(successfulPatch?.correlationId);
+  expect(JSON.stringify(saveLogs)).not.toContain(draft);
+  expect(JSON.stringify(saveLogs)).not.toContain('Bearer');
 });
 
 test('keeps account-scoped Drive tabs and drafts when switching accounts', async ({ page }) => {
@@ -8485,6 +8554,23 @@ test('serializes Inspector audition with Preview playback', async ({ page }) => 
   }
   await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'false');
   await expect(preview.locator('#btn-play')).toBeEnabled();
+  const readPlaybackLogs = () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records.filter(record =>
+      record.category === 'Playback' && record.operation === 'playback.start');
+  });
+  await expect.poll(async () => {
+    const logs = await readPlaybackLogs();
+    const started = logs.find(record => record.outcome === 'started');
+    return Boolean(started && logs.some(record => record.correlationId === started.correlationId
+      && (record.outcome === 'success' || record.outcome === 'failure')));
+  }).toBe(true);
+  const playbackLogs = await readPlaybackLogs();
+  const playbackStarted = playbackLogs.find(record => record.outcome === 'started');
+  const playbackResult = playbackLogs.find(record => record.correlationId === playbackStarted?.correlationId
+    && (record.outcome === 'success' || record.outcome === 'failure'));
+  expect(playbackStarted?.correlationId).toBeTruthy();
+  expect(playbackResult?.correlationId).toBe(playbackStarted?.correlationId);
 });
 
 test('naturally ends a short Inspector audition and unlocks Preview without pressing Stop', async ({ page }) => {
@@ -8837,6 +8923,38 @@ test('Developer Log collects in the background, filters, clears, and keeps Probl
   await page.locator('#settings-button').click();
   await page.getByRole('menuitemradio', { name: 'Show Developer Log', exact: true }).click();
   await expect(developerLogButton).toBeVisible();
+});
+
+test('Developer Log records real compiler, Preview, Inspector, and PDF operations', async ({ page }) => {
+  await page.goto('/');
+  await waitForWorkspaceReady(page);
+  const preview = page.frameLocator('#score-frame');
+  const priorVersion = Number(await preview.locator('body').getAttribute('data-preview-document-version'));
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill('key: C\n\n[Verse]\nC | G | Am | F |\n');
+  await expect.poll(async () => Number(await preview.locator('body').getAttribute('data-preview-document-version')))
+    .toBeGreaterThan(priorVersion);
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  const download = page.waitForEvent('download');
+  await page.locator('#download-pdf').click();
+  expect((await download).suggestedFilename()).toBe('Untitled.pdf');
+  const readRuntimeLogs = () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records;
+  });
+  await expect.poll(async () => {
+    const records = await readRuntimeLogs();
+    return ['Compiler', 'Preview', 'Inspector', 'PDF'].every(category => records.some(record => record.category === category));
+  }).toBe(true);
+  const records = await readRuntimeLogs();
+  for (const [category, operation] of [
+    ['Compiler', 'compiler.parse'], ['Preview', 'preview.render'], ['Inspector', 'inspector.update'], ['PDF', 'pdf.export']
+  ] as const) {
+    const start = records.find(record => record.category === category && record.operation === operation && record.outcome === 'started');
+    const terminal = records.find(record => record.category === category && record.operation === operation
+      && (record.outcome === 'success' || record.outcome === 'failure'));
+    expect(start?.correlationId, `${category} start correlation`).toBeTruthy();
+    expect(terminal?.correlationId, `${category} terminal correlation`).toBe(start?.correlationId);
+  }
 });
 
 test('dedicated log IndexedDB trims 10,001 and 100,001 rows and makes Clear win queued writes', async ({ page }) => {

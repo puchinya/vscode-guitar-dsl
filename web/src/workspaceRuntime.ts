@@ -37,7 +37,7 @@ import { createWebIcon, setIconButton, WEB_ICON_SPRITE } from './icons';
 import { registerPwa, type PwaRuntime } from './pwa/registerPwa';
 import type { WebWorkspaceController, WorkspaceCommand, WorkspaceContextMenuRequest, WorkspaceDiagnosticSnapshot, WorkspaceFileSnapshot, DriveLibraryEntrySnapshot, WorkspaceMenuSnapshot, WorkspaceViewSnapshot, WorkspaceHostBindings } from './types/workspace';
 import { getWorkspaceLogger } from './logging/workspaceLogger';
-import { createCorrelationId, type SafeErrorCode, type SafeLogInput } from '@guitardsl/logging';
+import { createCorrelationId, type LogOperationContext, type SafeErrorCode, type SafeLogInput, type SafeOperation } from '@guitardsl/logging';
 
 type PreviewMode = 'normal' | 'edit' | 'practice';
 type InspectorTab = InspectorTabId;
@@ -446,8 +446,25 @@ let workspaceMenuSnapshot: Readonly<WorkspaceMenuSnapshot> | undefined;
 let workspaceMenuActions: Array<WorkspaceMenuAction> = [];
 const workspaceListeners = new Set<(snapshot: Readonly<WorkspaceViewSnapshot>) => void>();
 let pwaRuntime: PwaRuntime;
+let compilerOperationNumber = 0;
+let previewOperationNumber = 0;
+let pdfOperationNumber = 0;
 const derivedScoreCache = createWorkspaceScoreCache(
-  (source, expandPageBreakRepeats) => parseGuitarDsl(source, { expandPageBreakRepeats })
+  (source, expandPageBreakRepeats) => {
+    const logContext: LogOperationContext = { correlationId: createCorrelationId(), operationNumber: ++compilerOperationNumber };
+    const startedAt = Date.now();
+    getWorkspaceLogger().emit({ event: 'compiler.operation.result', level: 'DEBUG', operation: 'compiler.parse', outcome: 'started', ...logContext });
+    try {
+      const parsed = parseGuitarDsl(source, { expandPageBreakRepeats });
+      getWorkspaceLogger().emit({ event: 'compiler.operation.result', level: 'INFO', operation: 'compiler.parse', outcome: 'success',
+        durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+      return parsed;
+    } catch (error) {
+      getWorkspaceLogger().emit({ event: 'compiler.operation.result', level: 'WARN', operation: 'compiler.parse', outcome: 'failure', code: 'unknown',
+        durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+      throw error;
+    }
+  }
 );
 
 function syncWorkspaceInteractionLock(): void {
@@ -742,6 +759,9 @@ interface ActiveWebAudioRun {
   nodes: Set<{ oscillator: OscillatorNode; gain: GainNode }>;
 }
 const audioResumePromises = new Map<string, Promise<boolean>>();
+const playbackStartLogContexts = new Map<string, { context: LogOperationContext; startedAt: number }>();
+let inspectorLogOperationNumber = 0;
+let lastInspectorLogKey = '';
 let auditionAudioContext: AudioContext | undefined;
 let auditionMasterGain: GainNode | undefined;
 let activeWebAudioRun: ActiveWebAudioRun | undefined;
@@ -991,7 +1011,9 @@ function publishWorkspaceSnapshot(): void {
   for (const listener of workspaceListeners) listener(next);
 }
 
-async function loadDriveChildren(parentId: string, force = false, stillCurrent: () => boolean = () => true): Promise<void> {
+async function loadDriveChildren(
+  parentId: string, force = false, stillCurrent: () => boolean = () => true, logContext?: LogOperationContext
+): Promise<void> {
   const drive = state.drive;
   const accountId = state.account?.accountId;
   const generation = state.driveGeneration;
@@ -1011,7 +1033,7 @@ async function loadDriveChildren(parentId: string, force = false, stillCurrent: 
   publishWorkspaceSnapshot();
   activeDriveListOperations += 1;
   try {
-    const children = await drive.listChildren(parentId);
+    const children = await drive.listChildren(parentId, logContext);
     if (!isCurrent()) return;
     driveChildrenByParent.set(parentId, children);
     rebuildDriveFileRows();
@@ -1150,7 +1172,8 @@ function sameDriveAppDataState(left: DriveAppDataState, right: DriveAppDataState
 }
 
 function desiredDriveAppData(
-  accountId: string, drive: GoogleDriveApi, generation: number, value: DriveAppDataState, force = false
+  accountId: string, drive: GoogleDriveApi, generation: number, value: DriveAppDataState, force = false,
+  logContext?: LogOperationContext
 ): NonNullable<typeof latestAppDataDesired> {
   const normalized = validateDriveAppDataState(value);
   const latest = latestAppDataDesired;
@@ -1159,7 +1182,8 @@ function desiredDriveAppData(
     && sameDriveAppDataState(latest.state, normalized)) return latest;
   const desired = {
     accountId, drive, generation, workspaceGeneration: workspaceOperationGeneration,
-    sequence: ++appDataDesiredSequence, correlationId: createCorrelationId(), state: normalized
+    sequence: logContext?.operationNumber ?? ++appDataDesiredSequence,
+    correlationId: logContext?.correlationId ?? createCorrelationId(), state: normalized
   };
   latestAppDataDesired = desired;
   return desired;
@@ -1280,11 +1304,11 @@ function scheduleDriveAppDataSync(): void {
 
 async function restoreRemoteDriveAppData(
   snapshot: DriveAppDataSnapshot, accountId: string, drive: GoogleDriveApi, generation: number, restoreTabs = true,
-  correlationId = createCorrelationId(), operationNumber = ++appDataDesiredSequence
+  logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence }
 ): Promise<boolean> {
   if (remoteAppDataRestoreInProgress || !driveSessionIsCurrent(accountId, drive, generation) || !state.appDataStore) return false;
   const startedAt = Date.now();
-  logDriveAppData({ level: 'DEBUG', operation: 'appdata.restore', outcome: 'started', generation, operationNumber, correlationId });
+  logDriveAppData({ level: 'DEBUG', operation: 'appdata.restore', outcome: 'started', ...logContext });
   const cancelledReloadPreparation = reloadPreparationActive;
   remoteAppDataRestoreInProgress = true;
   syncWorkspaceInteractionLock();
@@ -1323,7 +1347,7 @@ async function restoreRemoteDriveAppData(
     appDataUnknownOutcome = true;
     renderStorageStatus();
 
-    const folder = await findCanonicalLibraryRoot(accountId, drive, generation, snapshot, snapshot.state, true);
+    const folder = await findCanonicalLibraryRoot(accountId, drive, generation, snapshot, snapshot.state, true, logContext);
     if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataSnapshot !== snapshot) {
       throw new Error('The Drive session changed while restoring the selected settings.');
     }
@@ -1332,13 +1356,13 @@ async function restoreRemoteDriveAppData(
       if (snapshot.state.selectedFolderId && snapshot.state.selectedFolderId !== folder.id) {
         throw new Error('The selected Drive library folder no longer matches the verified GuitarDSL root.');
       }
-      if (!await commitSelectedDriveFolder(accountId, drive, generation, folder, 'completed', snapshot.state)) {
+      if (!await commitSelectedDriveFolder(accountId, drive, generation, folder, 'completed', snapshot.state, logContext)) {
         throw new Error('The Drive session changed while restoring the selected folder.');
       }
       const folderId = state.folderId;
       if (!folderId || folderId !== folder.id) throw new Error('The selected Drive library folder could not be restored.');
       // Resolve the selected folder's listing before clearing pending state or releasing the shell lock.
-      const children = await drive.listChildren(folderId);
+      const children = await drive.listChildren(folderId, logContext);
       if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataSnapshot !== snapshot || state.folderId !== folderId) {
         throw new Error('The Drive session changed while restoring the selected library.');
       }
@@ -1356,7 +1380,7 @@ async function restoreRemoteDriveAppData(
       state.folderId = undefined;
       state.folderName = undefined;
     }
-    const restored = !restoreTabs || await restoreDriveSession(accountId, drive, generation, snapshot.state);
+    const restored = !restoreTabs || await restoreDriveSession(accountId, drive, generation, snapshot.state, logContext);
     if (!restored || !driveSessionIsCurrent(accountId, drive, generation) || state.appDataSnapshot !== snapshot) {
       throw new Error(state.locale === 'ja'
         ? 'Drive のタブを復元できません。保留中の設定は保持されています。'
@@ -1396,7 +1420,7 @@ async function restoreRemoteDriveAppData(
     const outcome = succeeded ? 'success' as const : current ? 'failure' as const : 'stale' as const;
     logDriveAppData({ level: succeeded ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN', operation: 'appdata.restore', outcome,
       ...(succeeded ? {} : { code: outcome === 'stale' ? 'generation-mismatch' as const : failureCode }),
-      durationMs: Math.min(3_600_000, Date.now() - startedAt), generation, operationNumber, correlationId });
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
     if (cancelledReloadPreparation) reloadPreparationRemoteRestoreOutcome = succeeded ? 'restored' : 'failed';
     remoteAppDataRestoreInProgress = false;
     deferredAppDataSync = false;
@@ -1445,6 +1469,9 @@ async function persistDriveAppData(
   const retries = appDataSyncAttempts.get(desired) ?? 0;
   appDataSyncAttempts.set(desired, retries + 1);
   const startedAt = Date.now();
+  const logContext: LogOperationContext = {
+    correlationId: desired.correlationId, generation, operationNumber: desired.sequence
+  };
   logDriveAppData({ level: 'DEBUG', operation: 'appdata.write', outcome: 'started', generation,
     operationNumber: desired.sequence, retries, correlationId: desired.correlationId });
   const write = appDataSyncQueue.then(async () => {
@@ -1476,7 +1503,7 @@ async function persistDriveAppData(
     try {
       let result: DriveAppDataSaveResult;
       if (appDataUnknownOutcome) {
-        const latest = await store.load(shouldContinue);
+        const latest = await store.load(shouldContinue, logContext);
         if (!shouldContinue()) return false;
         if (!latest) throw new DriveAppDataError('unknown-outcome', 'Drive app state could not be read to resolve an earlier update.');
         result = sameDriveAppDataState(latest.state, next)
@@ -1485,6 +1512,7 @@ async function persistDriveAppData(
       } else {
         result = await store.update(baseline, next, {
           shouldContinue,
+          logContext,
           onPatchStart: () => { patchMayHaveBeenSent = true; },
           onPatchSettled: () => { patchMayHaveBeenSent = false; }
         });
@@ -1507,6 +1535,7 @@ async function persistDriveAppData(
           try {
             result = await store.update(result.latest, next, {
               shouldContinue,
+              logContext,
               onPatchStart: () => { patchMayHaveBeenSent = true; },
               onPatchSettled: () => { patchMayHaveBeenSent = false; }
             });
@@ -1523,7 +1552,7 @@ async function persistDriveAppData(
           }
         } else {
           const restored = await restoreRemoteDriveAppData(result.latest, accountId, drive, generation, true,
-            desired.correlationId, desired.sequence);
+            { correlationId: desired.correlationId, generation, operationNumber: desired.sequence });
           return restored;
         }
       }
@@ -2076,6 +2105,11 @@ function renderPreview(tab: OpenTab | undefined): void {
     publishWorkspaceSnapshot();
     return;
   }
+  const logContext: LogOperationContext = {
+    correlationId: createCorrelationId(), generation: state.previewGeneration, operationNumber: ++previewOperationNumber
+  };
+  const startedAt = Date.now();
+  getWorkspaceLogger().emit({ event: 'preview.operation.result', level: 'DEBUG', operation: 'preview.render', outcome: 'started', ...logContext });
   try {
     const html = previewHtml(tab, score);
     const rendered = { key: inputs.key, inputs, generation: state.previewGeneration };
@@ -2084,8 +2118,12 @@ function renderPreview(tab: OpenTab | undefined): void {
       documentUri: activeIdentityLabel(tab), documentVersion: tab.revision,
       previewGeneration: state.previewGeneration
     }, rendered);
+    getWorkspaceLogger().emit({ event: 'preview.operation.result', level: 'INFO', operation: 'preview.render', outcome: 'success',
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
   }
   catch (error) {
+    getWorkspaceLogger().emit({ event: 'preview.operation.result', level: 'WARN', operation: 'preview.render', outcome: 'failure', code: 'unknown',
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
     previewStatusLabel = strings().previewFailed;
     showMessage(`Preview could not be rendered: ${shortError(error)}`, 'error');
   }
@@ -2300,6 +2338,7 @@ async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Pro
     state.audioCandidateId = undefined;
     renderInspector();
     progressionAudioLease.acknowledge({ command: 'progressionAudioFailed', leaseId: message.leaseId, requestId: message.requestId });
+    finishPlaybackStartLog(message.requestId, 'failure', 'unknown');
     return false;
   }
   const run: ActiveWebAudioRun = { leaseId: message.leaseId, requestId: message.requestId, nodes: new Set() };
@@ -2356,15 +2395,26 @@ async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Pro
     state.audioCandidateId = undefined;
     renderInspector();
     progressionAudioLease.acknowledge({ command: 'progressionAudioFailed', leaseId: message.leaseId, requestId: message.requestId });
+    finishPlaybackStartLog(message.requestId, 'failure', 'unknown');
     return false;
   }
   audioResumePromises.delete(message.requestId);
   state.audioStatus = strings().audioPlaying;
   progressionAudioLease.acknowledge({ command: 'progressionAudioStarted', leaseId: message.leaseId, requestId: message.requestId });
+  finishPlaybackStartLog(message.requestId, 'success');
   renderInspector();
   auditionCompletionTimer = window.setTimeout(() => stopWebAuditionAudio(message.leaseId, message.requestId),
     Math.max(1, message.playback.durationSeconds * 1_000 / speed + 100));
   return true;
+}
+
+function finishPlaybackStartLog(requestId: string, outcome: 'success' | 'failure', code?: SafeErrorCode): void {
+  const operation = playbackStartLogContexts.get(requestId);
+  if (!operation) return;
+  playbackStartLogContexts.delete(requestId);
+  getWorkspaceLogger().emit({ event: 'playback.operation.result', level: outcome === 'success' ? 'INFO' : 'WARN',
+    operation: 'playback.start', outcome, ...(code ? { code } : {}),
+    durationMs: Math.min(3_600_000, Date.now() - operation.startedAt), ...operation.context });
 }
 
 function startCandidateAudition(tab: OpenTab, candidate: ProgressionCandidate, _candidateIndex: number): void {
@@ -2398,28 +2448,54 @@ function startCandidateAudition(tab: OpenTab, candidate: ProgressionCandidate, _
     sessionGeneration: generation, candidateId, side: state.progressionSide,
     mode: state.progressionAuditionMode, speed: state.progressionSpeed
   };
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: generation };
+  playbackStartLogContexts.set(requestId, { context: logContext, startedAt: Date.now() });
+  getWorkspaceLogger().emit({ event: 'playback.operation.result', level: 'DEBUG', operation: 'playback.start', outcome: 'started', ...logContext });
   void prepareWebAudioFromGesture(requestId);
   state.audioCandidateId = candidateId;
   state.audioStatus = strings().audioStarting;
   renderInspector();
   void progressionAudioLease.start(request, playback.data, () => activeTab() === tab
     && tab.revision === request.sessionVersion && progressionSessionGeneration === generation,
-  strings().audioUnavailable);
+  strings().audioUnavailable).then(started => {
+    if (!started) finishPlaybackStartLog(requestId, 'failure', 'aborted');
+  }).catch(() => finishPlaybackStartLog(requestId, 'failure', 'unknown'));
 }
 
 async function stopCandidateAudition(): Promise<void> {
   if (!progressionAudioLease.activeLeaseId) return;
-  const stopped = await progressionAudioLease.stop();
-  if (stopped) {
-    state.audioStatus = strings().audioStopped;
-    state.audioCandidateId = undefined;
-    renderInspector();
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation: progressionSessionGeneration,
+    operationNumber: progressionSessionGeneration };
+  const startedAt = Date.now();
+  getWorkspaceLogger().emit({ event: 'playback.operation.result', level: 'DEBUG', operation: 'playback.stop', outcome: 'started', ...logContext });
+  try {
+    const stopped = await progressionAudioLease.stop();
+    getWorkspaceLogger().emit({ event: 'playback.operation.result', level: stopped ? 'INFO' : 'WARN', operation: 'playback.stop',
+      outcome: stopped ? 'success' : 'failure', ...(!stopped ? { code: 'aborted' as const } : {}),
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+    if (stopped) {
+      state.audioStatus = strings().audioStopped;
+      state.audioCandidateId = undefined;
+      renderInspector();
+    }
+  } catch {
+    getWorkspaceLogger().emit({ event: 'playback.operation.result', level: 'WARN', operation: 'playback.stop', outcome: 'failure', code: 'unknown',
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
   }
 }
 
 function renderInspector(): void {
   const tab = activeTab();
   const t = strings();
+  const renderKey = [tab ? tabKey(tab) : 'empty', tab?.revision ?? -1, state.inspectorTab, state.locale,
+    state.audioStatus, state.progressionCandidateId ?? '', state.progressionBars, state.progressionOperation].join('|');
+  const logContext: LogOperationContext | undefined = renderKey === lastInspectorLogKey ? undefined : {
+    correlationId: createCorrelationId(), generation: tab?.revision, operationNumber: ++inspectorLogOperationNumber
+  };
+  if (logContext) {
+    lastInspectorLogKey = renderKey;
+    getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'DEBUG', operation: 'inspector.update', outcome: 'started', ...logContext });
+  }
   const tabLabels = {
     document: { full: t.document, compact: state.locale === 'ja' ? '文書' : 'Doc' },
     variables: { full: t.variables, compact: state.locale === 'ja' ? '変数' : 'Vars' },
@@ -2433,7 +2509,11 @@ function renderInspector(): void {
   inspectorContent.setAttribute('aria-labelledby', `inspector-tab-${state.inspectorTab}`);
   if (sharedSettingsHost.parentElement === inspectorContent) sharedSettingsParking.append(sharedSettingsHost);
   inspectorContent.replaceChildren();
-  if (!tab) { inspectorContent.textContent = t.createFirst; return; }
+  if (!tab) {
+    inspectorContent.textContent = t.createFirst;
+    if (logContext) getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'INFO', operation: 'inspector.update', outcome: 'success', ...logContext });
+    return;
+  }
   const score = currentScore(tab.source, tab);
   if (state.inspectorTab === 'document') {
     addInspectorHeading(inspectorContent, t.document);
@@ -2453,7 +2533,11 @@ function renderInspector(): void {
     }
     inspectorContent.append(actions);
   } else if (state.inspectorTab === 'variables') {
-    if (!score) { inspectorContent.textContent = t.noDiagnostics; return; }
+    if (!score) {
+      inspectorContent.textContent = t.noDiagnostics;
+      if (logContext) getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'INFO', operation: 'inspector.update', outcome: 'success', ...logContext });
+      return;
+    }
     const sourceRevision = tab.revision;
     const sourceAtOpen = tab.source;
     renderVariablesEditor({
@@ -2496,6 +2580,7 @@ function renderInspector(): void {
     });
     renderWebProgressionInspector(tab, score, messages);
   }
+  if (logContext) getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'INFO', operation: 'inspector.update', outcome: 'success', ...logContext });
 }
 
 function renderWebProgressionInspector(tab: OpenTab, score: ParsedScore | undefined, messages: ReturnType<typeof getMessages>): void {
@@ -3226,21 +3311,31 @@ async function saveDriveDocument(tab: OpenTab): Promise<void> {
       : 'The GuitarDSL library folder is not confirmed, so this score cannot be saved.', 'error');
     return;
   }
+  const logContext: LogOperationContext = {
+    correlationId: createCorrelationId(), generation: driveGeneration, operationNumber: ++appDataDesiredSequence
+  };
+  const saveStartedAt = Date.now();
+  let saveOutcome: 'success' | 'failure' | 'blocked' | 'unavailable' | 'cancelled' | 'stale' = 'failure';
+  let saveCode: SafeErrorCode | undefined;
+  const logger = getWorkspaceLogger();
+  logger.emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.update', outcome: 'started', ...logContext });
   let identityChanged = false;
   try {
-    if (!sessionIsCurrent()) return;
+    if (!sessionIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; return; }
     await withDriveOperation(() => serializeDriveSave(accountId, queuedFileId, async () => {
-      if (!sessionIsCurrent()) return;
+      if (!sessionIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; return; }
       if (tab.document.identity.fileId !== queuedFileId || tab.accountId !== accountId) {
         identityChanged = true;
+        saveOutcome = 'stale'; saveCode = 'generation-mismatch';
         return;
       }
       if (tab.driveTrashPending || tab.driveTrashed) {
+        saveOutcome = 'unavailable'; saveCode = 'permission-denied';
         showMessage(state.locale === 'ja' ? 'ゴミ箱へ移動したファイルには保存できません。ローカルコピーを編集してください。'
           : 'This file is being moved to trash or is already trashed. Edit its local copy instead.', 'error');
         return;
       }
-      if (!editorReadyForSnapshot(tab)) return;
+      if (!editorReadyForSnapshot(tab)) { saveOutcome = 'cancelled'; saveCode = 'aborted'; return; }
       const file: DriveFile = {
         id: queuedFileId, name: tab.document.name,
         version: tab.document.driveVersion ?? '', modifiedTime: tab.document.driveModifiedTime ?? '',
@@ -3249,16 +3344,18 @@ async function saveDriveDocument(tab: OpenTab): Promise<void> {
       };
       const submitted = tabOperationSnapshot(tab);
       const result = await drive.updateFile(file, submitted.source, tab.document.source, libraryRootId, {
-        shouldContinue: operationIsCurrent
+        shouldContinue: operationIsCurrent, logContext
       });
-      if (!operationIsCurrent()) { driveSaveNeedsReviewAfterBfcache = true; return; }
+      if (!operationIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; driveSaveNeedsReviewAfterBfcache = true; return; }
       if (result.kind === 'conflict') {
+        saveOutcome = 'blocked'; saveCode = 'conflict';
         await handleDriveConflict(tab, result.latest, drive, accountId, operationIsCurrent);
         if (!operationIsCurrent()) driveSaveNeedsReviewAfterBfcache = true;
         return;
       }
-      if (result.kind === 'unavailable') { showMessage(result.message, 'error'); return; }
+      if (result.kind === 'unavailable') { saveOutcome = 'unavailable'; saveCode = 'permission-denied'; showMessage(result.message, 'error'); return; }
       if (result.kind === 'unknown') {
+        saveOutcome = 'failure'; saveCode = 'unknown';
         if (result.status === 401) markDriveAuthState(new DriveApiError(401, 'Drive authorization expired.'));
         const message = result.status === 401 ? strings().driveSaveUnauthorized
           : result.status === 403 ? strings().driveSaveForbidden
@@ -3267,7 +3364,7 @@ async function saveDriveDocument(tab: OpenTab): Promise<void> {
         return;
       }
       const verified = result.readback;
-      if (!operationIsCurrent()) { driveSaveNeedsReviewAfterBfcache = true; return; }
+      if (!operationIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; driveSaveNeedsReviewAfterBfcache = true; return; }
       if (verified.source !== submitted.source) throw new Error('Drive did not return the saved source; the local draft was kept.');
       const updated: StoredDocument = {
         ...tab.document, name: verified.file.name, source: verified.source, revision: submitted.revision,
@@ -3276,12 +3373,13 @@ async function saveDriveDocument(tab: OpenTab): Promise<void> {
         driveFolderId: verified.file.parents?.[0] ?? tab.document.driveFolderId,
         driveEtag: verified.etag, updatedAt: Date.now()
       };
-      const committed = await indexedDb.commitDriveDocument(updated, submitted, true, operationIsCurrent);
-      if (!operationIsCurrent()) { driveSaveNeedsReviewAfterBfcache = true; return; }
-      if (!committed) throw new DOMException('A newer local draft exists; the Drive copy was saved but the local draft was kept.', 'InvalidStateError');
+      const committed = await indexedDb.commitDriveDocument(updated, submitted, true, operationIsCurrent, logContext);
+      if (!operationIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; driveSaveNeedsReviewAfterBfcache = true; return; }
+      if (!committed) { saveCode = 'conflict'; throw new DOMException('A newer local draft exists; the Drive copy was saved but the local draft was kept.', 'InvalidStateError'); }
       if (!tabMatchesSnapshot(tab, submitted)) {
         await preserveNewerTabDraftAfterRemoteCommit(tab, updated, operationIsCurrent);
-        if (!operationIsCurrent()) { driveSaveNeedsReviewAfterBfcache = true; return; }
+        if (!operationIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; driveSaveNeedsReviewAfterBfcache = true; return; }
+        saveOutcome = 'success';
         showMessage(state.locale === 'ja'
           ? 'Drive には保存しましたが、保存中に行った新しい編集は下書きとして保持しました。'
           : 'Drive saved the submitted version. Newer edits made during the save remain as a local draft.');
@@ -3290,15 +3388,28 @@ async function saveDriveDocument(tab: OpenTab): Promise<void> {
       tab.document = updated;
       tab.persistedBase = { revision: updated.revision, source: updated.source };
       tab.saveStatus = 'drive-saved';
+      saveOutcome = 'success';
       renderStorageStatus();
       showMessage(state.locale === 'ja' ? 'Drive に保存しました。' : 'Saved to Google Drive.');
       void renderExplorer();
     }));
   } catch (error) {
     if (!operationIsCurrent()) {
+      saveOutcome = 'stale'; saveCode = 'generation-mismatch';
       if (pageCacheSuspended) driveSaveNeedsReviewAfterBfcache = true;
     }
-    else { markDriveAuthState(error); showMessage(shortError(error), 'error'); }
+    else {
+      if (!saveCode) saveCode = error instanceof DriveApiError
+        ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
+        : error instanceof DOMException && error.name === 'QuotaExceededError' ? 'quota'
+          : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
+      markDriveAuthState(error); showMessage(shortError(error), 'error');
+    }
+  } finally {
+    const finalOutcome = saveOutcome as 'success' | 'failure' | 'blocked' | 'unavailable' | 'cancelled' | 'stale';
+    logger.emit({ event: 'drive.file.result', level: finalOutcome === 'success' ? 'INFO' : finalOutcome === 'stale' || finalOutcome === 'cancelled' ? 'DEBUG' : 'WARN',
+      operation: 'file.update', outcome: finalOutcome, ...(saveCode ? { code: saveCode } : {}),
+      durationMs: Math.min(3_600_000, Date.now() - saveStartedAt), ...logContext });
   }
   if (sessionIsCurrent() && identityChanged && state.tabs.includes(tab) && tab.document.identity.storage === 'drive'
     && tab.saveStatus !== 'drive-saved') await saveDriveDocument(tab);
@@ -3433,10 +3544,17 @@ async function saveDriveCopy(
   if (tab.document.identity.storage === 'drive' && tab.accountId !== accountId) throw new Error(strings().reconnectOwner);
   const submitted = tabOperationSnapshot(tab);
   const copyName = `${tab.document.name.replace(/\.(guitardsl|gdsl)$/i, '')} (local copy).guitardsl`;
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
+  const startedAt = Date.now();
+  let outcome: 'success' | 'failure' | 'blocked' | 'stale' = 'failure';
+  let code: SafeErrorCode | undefined;
+  let completed = false;
+  getWorkspaceLogger().emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.duplicate', outcome: 'started', ...logContext });
+  try {
   await withDriveOperation(async () => {
-    const file = await drive.createFile(folderId, copyName, submitted.source);
+    const file = await drive.createFile(folderId, copyName, submitted.source, undefined, logContext);
     if (!current()) return;
-    const verified = await drive.getFile(file.id, undefined, current);
+    const verified = await drive.getFile(file.id, undefined, current, logContext);
     if (!current()) return;
     if (verified.source !== submitted.source) throw new Error('Drive copy verification failed; the original draft was kept.');
     const doc: StoredDocument = {
@@ -3466,6 +3584,7 @@ async function saveDriveCopy(
       showMessage(state.locale === 'ja'
         ? 'Drive のコピーを保存しました。保存中に行った新しい編集は元のタブに保持しています。'
         : 'Saved the Drive copy. Newer edits made during upload remain in the original tab.');
+      completed = true;
       return;
     }
     const currentIndex = state.tabs.indexOf(tab);
@@ -3486,7 +3605,41 @@ async function saveDriveCopy(
     renderAll(); await persistSessions([accountId]);
     if (!current()) return;
     showMessage(state.locale === 'ja' ? 'ローカル版を別の Drive ファイルとして保存しました。' : 'Saved the local version as a new Drive file.');
+    completed = true;
   });
+  outcome = completed ? 'success' : current() ? 'blocked' : 'stale';
+  if (outcome === 'stale') code = 'generation-mismatch';
+  else if (outcome === 'blocked') code = 'aborted';
+  } catch (error) {
+    if (!current()) { outcome = 'stale'; code = 'generation-mismatch'; }
+    else {
+      outcome = 'failure';
+      code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
+        : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
+      markDriveAuthState(error); showMessage(shortError(error), 'error');
+    }
+  } finally {
+    getWorkspaceLogger().emit({ event: 'drive.file.result', level: outcome === 'success' ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN',
+      operation: 'file.duplicate', outcome, ...(code ? { code } : {}), durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+  }
+}
+
+async function exportPdfWithLog(
+  source: string, name: string,
+  options: { pageSize: PageSize; orientation: PageOrientation; expandPageBreakRepeats: boolean }
+): Promise<void> {
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), operationNumber: ++pdfOperationNumber };
+  const startedAt = Date.now();
+  getWorkspaceLogger().emit({ event: 'pdf.operation.result', level: 'DEBUG', operation: 'pdf.export', outcome: 'started', ...logContext });
+  try {
+    await downloadScorePdf(source, name, options);
+    getWorkspaceLogger().emit({ event: 'pdf.operation.result', level: 'INFO', operation: 'pdf.export', outcome: 'success',
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+  } catch (error) {
+    getWorkspaceLogger().emit({ event: 'pdf.operation.result', level: 'WARN', operation: 'pdf.export', outcome: 'failure', code: 'unknown',
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+    throw error;
+  }
 }
 
 async function downloadPdf(tab = activeTab()): Promise<void> {
@@ -3495,7 +3648,7 @@ async function downloadPdf(tab = activeTab()): Promise<void> {
   try {
     const source = tab.source;
     if (import.meta.env.DEV) lastPdfInputForTest = source;
-    await downloadScorePdf(source, tab.document.name, {
+    await exportPdfWithLog(source, tab.document.name, {
       pageSize: tab.pageSize, orientation: tab.orientation, expandPageBreakRepeats: state.expandPageBreakRepeats
     });
   } catch (error) { showMessage(`${state.locale === 'ja' ? 'PDFの書き出しに失敗しました: ' : 'PDF export failed: '}${shortError(error)}`, 'error'); }
@@ -3589,30 +3742,42 @@ function folderSetupDialog(): Promise<'create' | 'later'> {
 }
 
 async function loadDriveAppData(
-  accountId: string, drive: GoogleDriveApi, generation: number, shouldContinue: () => boolean = () => true
+  accountId: string, drive: GoogleDriveApi, generation: number, shouldContinue: () => boolean = () => true,
+  operationContext?: LogOperationContext
 ): Promise<{
   snapshot: DriveAppDataSnapshot; pending?: PendingDriveAppData; pendingChoice?: 'remote' | 'local'
 } | undefined> {
-  const correlationId = createCorrelationId();
-  const operationNumber = ++appDataDesiredSequence;
+  const logContext: LogOperationContext = operationContext ?? {
+    correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence
+  };
+  const { correlationId, operationNumber } = logContext;
   const logger = getWorkspaceLogger();
   const startedAt = Date.now();
   logger.emit({ event: 'drive.appdata.result', level: 'DEBUG', operation: 'appdata.read', outcome: 'started', generation, operationNumber, correlationId });
+  let readTerminalLogged = false;
+  const finishRead = (outcome: 'success' | 'failure' | 'stale', code?: SafeErrorCode, count?: number): void => {
+    if (readTerminalLogged) return;
+    readTerminalLogged = true;
+    logger.emit({ event: 'drive.appdata.result', level: outcome === 'success' ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN',
+      operation: 'appdata.read', outcome, ...(code ? { code } : {}), ...(count !== undefined ? { count } : {}),
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+  };
   const store = new DriveAppDataStore(auth, undefined, logger);
   const isCurrent = () => shouldContinue() && driveSessionIsCurrent(accountId, drive, generation);
   let existing: DriveAppDataSnapshot | undefined;
   let pending: PendingDriveAppData | undefined;
-  try { [existing, pending] = await Promise.all([store.load(isCurrent), readPendingDriveAppData(accountId)]); }
+  try { [existing, pending] = await Promise.all([store.load(isCurrent, logContext), readPendingDriveAppData(accountId)]); }
   catch (error) {
-    logger.emit({ event: 'drive.appdata.result', level: 'WARN', operation: 'appdata.read', outcome: 'failure', code: driveAppDataLogCode(error), durationMs: Math.min(3_600_000, Date.now() - startedAt), generation, operationNumber, correlationId });
+    finishRead('failure', driveAppDataLogCode(error));
     throw error;
   }
-  if (!isCurrent()) return undefined;
+  if (!isCurrent()) { finishRead('stale', 'generation-mismatch'); return undefined; }
   let snapshot = existing;
   let pendingChoice: 'remote' | 'local' | undefined;
   if (!snapshot) {
-    snapshot = await store.loadOrCreate(pending?.state ?? DEFAULT_DRIVE_APPDATA_STATE, true, isCurrent);
-    if (!isCurrent()) return undefined;
+    try { snapshot = await store.loadOrCreate(pending?.state ?? DEFAULT_DRIVE_APPDATA_STATE, true, isCurrent, logContext); }
+    catch (error) { finishRead(isCurrent() ? 'failure' : 'stale', isCurrent() ? driveAppDataLogCode(error) : 'generation-mismatch'); throw error; }
+    if (!isCurrent()) { finishRead('stale', 'generation-mismatch'); return undefined; }
     if (pending) pendingChoice = 'local';
   } else if (pending) {
     if (sameDriveAppDataState(pending.state, snapshot.state)) pendingChoice = 'remote';
@@ -3627,26 +3792,24 @@ async function loadDriveAppData(
         outcome: current ? 'success' : 'stale', ...(!current ? { code: 'generation-mismatch' as const } : {}),
         durationMs: Math.min(3_600_000, Date.now() - startedAt), generation,
         operationNumber: conflictOperationNumber, correlationId: conflictCorrelationId });
-      if (!current) return undefined;
+      if (!current) { finishRead('stale', 'generation-mismatch'); return undefined; }
     }
-    if (!isCurrent()) return undefined;
+    if (!isCurrent()) { finishRead('stale', 'generation-mismatch'); return undefined; }
   }
-  if (!isCurrent()) return undefined;
+  if (!isCurrent()) { finishRead('stale', 'generation-mismatch'); return undefined; }
   state.appDataStore = store;
   state.appDataSnapshot = snapshot;
   state.appDataPending = pending;
   state.appDataPendingChoice = pendingChoice;
   state.appDataSync = pending ? 'pending' : 'idle';
   state.appDataError = undefined;
-  logger.emit({ event: 'drive.appdata.result', level: snapshot.duplicateCount > 1 ? 'WARN' : 'INFO', operation: 'appdata.read',
-    outcome: 'success', ...(snapshot.duplicateCount > 1 ? { code: 'conflict' as const } : {}),
-    count: snapshot.duplicateCount, durationMs: Math.min(3_600_000, Date.now() - startedAt), generation, operationNumber, correlationId });
+  finishRead('success', snapshot.duplicateCount > 1 ? 'conflict' : undefined, snapshot.duplicateCount);
   return { snapshot, pending, pendingChoice };
 }
 
 async function commitSelectedDriveFolder(
   accountId: string, drive: GoogleDriveApi, generation: number, folder: DriveFile,
-  prompt: DriveAppDataState['folderPrompt'] = 'completed', baseState?: DriveAppDataState
+  prompt: DriveAppDataState['folderPrompt'] = 'completed', baseState?: DriveAppDataState, logContext?: LogOperationContext
 ): Promise<boolean> {
   const isCurrent = () => driveSessionIsCurrent(accountId, drive, generation);
   if (!isCurrent()) return false;
@@ -3658,7 +3821,7 @@ async function commitSelectedDriveFolder(
   }
   const next = { ...(baseState ?? driveWorkspaceState()), selectedFolderId: folder.id, folderPrompt: prompt };
   const desired = !remoteAppDataRestoreInProgress && store && snapshot
-    ? desiredDriveAppData(accountId, drive, generation, next)
+    ? desiredDriveAppData(accountId, drive, generation, next, Boolean(logContext), logContext)
     : undefined;
   if (desired) {
     try {
@@ -3688,9 +3851,11 @@ async function commitSelectedDriveFolder(
 
 async function findCanonicalLibraryRoot(
   accountId: string, drive: GoogleDriveApi, generation: number,
-  snapshot: DriveAppDataSnapshot, session: DriveAppDataState, requireSelectedFolderMatch = false
+  snapshot: DriveAppDataSnapshot, session: DriveAppDataState, requireSelectedFolderMatch = false,
+  logContext?: LogOperationContext
 ): Promise<DriveFile | undefined> {
-  let folders = await drive.findAccessibleFolders();
+  const isCurrent = () => driveSessionIsCurrent(accountId, drive, generation) && state.appDataSnapshot === snapshot;
+  let folders = await drive.findAccessibleFolders('GuitarDSL', undefined, isCurrent, logContext);
   if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataSnapshot !== snapshot) return undefined;
   const marked = folders.filter(folder => folder.appProperties?.guitardslLibraryRoot === '1');
   let folder: DriveFile | undefined;
@@ -3700,9 +3865,9 @@ async function findCanonicalLibraryRoot(
   else if (folders.length > 1) throw new Error('Multiple top-level GuitarDSL folders were found. Remove or rename the duplicate folders in Google Drive.');
   if (!folder && session.selectedFolderId) {
     try {
-      const savedCandidate = await drive.getFolder(session.selectedFolderId);
+      const savedCandidate = await drive.getFolder(session.selectedFolderId, undefined, isCurrent, logContext);
       if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataSnapshot !== snapshot) return undefined;
-      if (await drive.isCanonicalLibraryRoot(savedCandidate)) folder = savedCandidate;
+      if (await drive.isCanonicalLibraryRoot(savedCandidate, undefined, isCurrent, logContext)) folder = savedCandidate;
     } catch (error) {
       if (!(error instanceof DriveApiError && (error.status === 403 || error.status === 404))) throw error;
     }
@@ -3711,21 +3876,22 @@ async function findCanonicalLibraryRoot(
   if (requireSelectedFolderMatch && session.selectedFolderId && session.selectedFolderId !== folder.id) {
     throw new Error('The selected Drive library folder no longer matches the verified GuitarDSL root.');
   }
-  const verified = await drive.markLibraryRoot(folder);
+  const verified = await drive.markLibraryRoot(folder, logContext);
   if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataSnapshot !== snapshot) return undefined;
   return verified;
 }
 
 async function setUpDriveFolderAfterConnect(
-  accountId: string, drive: GoogleDriveApi, generation: number, sessionOverride?: DriveAppDataState
+  accountId: string, drive: GoogleDriveApi, generation: number, sessionOverride?: DriveAppDataState,
+  logContext?: LogOperationContext
 ): Promise<void> {
   const snapshot = state.appDataSnapshot;
   const session = sessionOverride ?? state.appDataPending?.state ?? snapshot?.state;
   if (!snapshot || !session) return;
-  const folder = await findCanonicalLibraryRoot(accountId, drive, generation, snapshot, session);
+  const folder = await findCanonicalLibraryRoot(accountId, drive, generation, snapshot, session, false, logContext);
   if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataSnapshot !== snapshot) return;
   if (folder) {
-    await commitSelectedDriveFolder(accountId, drive, generation, folder, 'completed', session);
+    await commitSelectedDriveFolder(accountId, drive, generation, folder, 'completed', session, logContext);
     return;
   }
   if (session.folderPrompt === 'deferred') return;
@@ -3745,6 +3911,7 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
   const attemptId = ++driveConnectAttemptSequence;
   let targetGeneration = state.driveGeneration;
   const correlationId = createCorrelationId();
+  let sessionLogContext: LogOperationContext = { correlationId, operationNumber: attemptId };
   let sessionOperation: 'session.restore' | 'session.disconnect' = state.account && !state.authExpired ? 'session.disconnect' : 'session.restore';
   let sessionOutcome: 'success' | 'failure' | 'cancelled' | 'stale' = 'failure';
   let sessionCode: SafeErrorCode | undefined;
@@ -3781,6 +3948,7 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
     if (abortIfStale()) return;
     const generation = ++state.driveGeneration;
     targetGeneration = generation;
+    sessionLogContext = { ...sessionLogContext, generation };
     const previousAccount = state.account;
     const account = await auth.connect();
     if (abortIfStale() || state.driveGeneration !== generation) return;
@@ -3800,18 +3968,19 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
       driveConnectInProgress = false;
       renderAll();
     }
-    const loaded = await loadDriveAppData(account.accountId, drive, generation, operationIsCurrent);
+    const loaded = await loadDriveAppData(account.accountId, drive, generation, operationIsCurrent, sessionLogContext);
     if (abortIfStale() || !loaded || !driveSessionIsCurrent(account.accountId, drive, generation)) return;
     const { snapshot, pending, pendingChoice } = loaded;
     if (snapshot.duplicateCount > 1) showMessage(strings().appDataDuplicates, 'error');
     const session = pending?.state ?? snapshot.state;
     if (pendingChoice === 'remote' && pending) {
-      const restored = await restoreRemoteDriveAppData(snapshot, account.accountId, drive, generation, options.source !== 'welcome');
+      const restored = await restoreRemoteDriveAppData(snapshot, account.accountId, drive, generation,
+        options.source !== 'welcome', sessionLogContext);
       if (abortIfStale() || !restored || !driveSessionIsCurrent(account.accountId, drive, generation)) return;
     } else {
-      await setUpDriveFolderAfterConnect(account.accountId, drive, generation);
+      await setUpDriveFolderAfterConnect(account.accountId, drive, generation, undefined, sessionLogContext);
       if (abortIfStale() || !driveSessionIsCurrent(account.accountId, drive, generation)) return;
-      const restored = options.source === 'welcome' || await restoreDriveSession(account.accountId, drive, generation, session);
+      const restored = options.source === 'welcome' || await restoreDriveSession(account.accountId, drive, generation, session, sessionLogContext);
       if (abortIfStale() || !restored || !driveSessionIsCurrent(account.accountId, drive, generation)) return;
       if (pending) {
         if (sameDriveAppDataState(pending.state, snapshot.state)) {
@@ -3880,22 +4049,27 @@ async function createDriveFolder(alreadyConfirmed = false): Promise<void> {
   if (!drive || !accountId || reloadPreparationActive || pageCacheSuspended) return;
   const operationGeneration = workspaceOperationGeneration;
   const isCurrent = () => workspaceOperationIsCurrent(operationGeneration) && driveSessionIsCurrent(accountId, drive, generation);
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
+  const startedAt = Date.now();
+  let outcome: 'success' | 'failure' | 'cancelled' | 'stale' = 'failure';
+  let code: SafeErrorCode | undefined;
+  getWorkspaceLogger().emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.create', outcome: 'started', ...logContext });
   activeDriveWorkflowOperations += 1;
   try {
-    let folders = await drive.findAccessibleFolders();
-    if (!isCurrent()) return;
+    let folders = await drive.findAccessibleFolders('GuitarDSL', undefined, isCurrent, logContext);
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
     const marked = folders.filter(candidate => candidate.appProperties?.guitardslLibraryRoot === '1');
     let folder = marked.length === 1 ? marked[0] : marked.length > 1 ? undefined : folders.length === 1 ? folders[0] : undefined;
     if (marked.length > 1 || !marked.length && folders.length > 1) {
       throw new Error('Multiple top-level GuitarDSL folders were found. Remove or rename the duplicate folders in Google Drive.');
     }
     if (!folder) {
-      if (!alreadyConfirmed && !window.confirm(strings().createFolderConfirm)) return;
-      try { folder = await drive.createLibraryRoot(); }
+      if (!alreadyConfirmed && !window.confirm(strings().createFolderConfirm)) { outcome = 'cancelled'; code = 'aborted'; return; }
+      try { folder = await drive.createLibraryRoot(logContext); }
       catch (createError) {
         // One list reconciliation handles a lost POST response; it never issues another create.
-        folders = await drive.findAccessibleFolders();
-        if (!isCurrent()) return;
+        folders = await drive.findAccessibleFolders('GuitarDSL', undefined, isCurrent, logContext);
+        if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
         if (!folders.length) throw createError;
         const recoveredMarked = folders.filter(candidate => candidate.appProperties?.guitardslLibraryRoot === '1');
         if (recoveredMarked.length === 1) folder = recoveredMarked[0];
@@ -3903,13 +4077,30 @@ async function createDriveFolder(alreadyConfirmed = false): Promise<void> {
         else throw createError;
       }
     }
-    if (!isCurrent()) return;
-    const verified = await drive.markLibraryRoot(folder);
-    if (!isCurrent()) return;
-    if (!await commitSelectedDriveFolder(accountId, drive, generation, verified)) return;
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
+    const verified = await drive.markLibraryRoot(folder, logContext);
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
+    if (!await commitSelectedDriveFolder(accountId, drive, generation, verified, 'completed', undefined, logContext)) {
+      outcome = isCurrent() ? 'failure' : 'stale';
+      code = outcome === 'stale' ? 'generation-mismatch' : 'unknown';
+      return;
+    }
+    outcome = 'success';
     showMessage(state.locale === 'ja' ? 'GuitarDSL ライブラリを設定しました。' : 'Set up the GuitarDSL Library.');
-  } catch (error) { if (isCurrent()) { markDriveAuthState(error); showMessage(shortError(error), 'error'); } }
-  finally { activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1); }
+  } catch (error) {
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; }
+    else {
+      outcome = 'failure';
+      code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
+        : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
+      markDriveAuthState(error); showMessage(shortError(error), 'error');
+    }
+  }
+  finally {
+    getWorkspaceLogger().emit({ event: 'drive.file.result', level: outcome === 'success' ? 'INFO' : outcome === 'stale' || outcome === 'cancelled' ? 'DEBUG' : 'WARN',
+      operation: 'file.create', outcome, ...(code ? { code } : {}), durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+    activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1);
+  }
 }
 
 function isDriveCommandCurrent(accountId: string, generation: number): boolean {
@@ -3952,11 +4143,13 @@ function clearDriveSubtree(folderId: string): void {
   rebuildDriveFileRows();
 }
 
-async function refreshDriveLibraryFolder(accountId: string, generation: number, folderId: string): Promise<void> {
+async function refreshDriveLibraryFolder(
+  accountId: string, generation: number, folderId: string, logContext?: LogOperationContext
+): Promise<void> {
   if (!isDriveCommandCurrent(accountId, generation) || !isLibraryFolder(folderId)) { staleMenuTarget(); return; }
   clearDriveSubtree(folderId);
   publishWorkspaceSnapshot();
-  await loadDriveChildren(folderId, true);
+  await loadDriveChildren(folderId, true, () => isDriveCommandCurrent(accountId, generation), logContext);
 }
 
 function normalizedScoreName(input: string, extension = '.guitardsl'): string | undefined {
@@ -4012,31 +4205,51 @@ async function createDriveLibraryFolder(accountId: string, generation: number, p
   const operationGeneration = workspaceOperationGeneration;
   const isCurrent = () => workspaceOperationIsCurrent(operationGeneration) && state.drive === drive
     && isDriveCommandCurrent(accountId, generation) && state.folderId === libraryRootId && isLibraryFolder(parentId);
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
+  const startedAt = Date.now();
+  let outcome: 'success' | 'failure' | 'stale' = 'failure';
+  let code: SafeErrorCode | undefined;
+  getWorkspaceLogger().emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.create', outcome: 'started', ...logContext });
   activeDriveWorkflowOperations += 1;
   try {
-    const verified = await getVerifiedLibraryTarget(drive, libraryRootId, parentId, isCurrent);
-    if (!isCurrent() || !verified) return;
+    const verified = await getVerifiedLibraryTarget(drive, libraryRootId, parentId, isCurrent, logContext);
+    if (!isCurrent() || !verified) { outcome = 'stale'; code = 'generation-mismatch'; return; }
     const operationId = crypto.randomUUID();
     let created: DriveFile;
-    try { created = await drive.createChildFolder(parentId, name, operationId); }
+    try { created = await drive.createChildFolder(parentId, name, operationId, logContext); }
     catch (error) {
       if (!(error instanceof TypeError) && !(error instanceof DriveApiError && (error.status === 429 || error.status >= 500))) throw error;
-      const reconciled = await drive.findFolderByOperation(parentId, operationId);
+      const reconciled = await drive.findFolderByOperation(parentId, operationId, logContext);
       if (!reconciled) throw new Error(state.locale === 'ja'
         ? 'フォルダー作成の結果を確認できません。Driveを確認してから再操作してください。'
         : 'The folder creation result is unknown. Check Drive before trying again.');
       created = reconciled;
     }
-    if (!isCurrent()) return;
-    const readback = await drive.getMetadata(created.id);
-    if (!isCurrent()) return;
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
+    const readback = await drive.getMetadata(created.id, logContext);
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
     if (readback.id !== created.id || readback.name !== name || readback.mimeType !== 'application/vnd.google-apps.folder'
       || readback.trashed || !readback.parents?.includes(parentId)) throw new Error('Google Drive did not confirm the new folder.');
-    const stillVerified = await getVerifiedLibraryTarget(drive, libraryRootId, parentId, isCurrent);
-    if (!isCurrent() || !stillVerified || !readback.parents?.includes(stillVerified.target.id)) return;
-    await refreshDriveLibraryFolder(accountId, generation, parentId);
-  } catch (error) { if (isCurrent()) { markDriveAuthState(error); showMessage(shortError(error), 'error'); } }
-  finally { activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1); }
+    const stillVerified = await getVerifiedLibraryTarget(drive, libraryRootId, parentId, isCurrent, logContext);
+    if (!isCurrent() || !stillVerified || !readback.parents?.includes(stillVerified.target.id)) {
+      outcome = isCurrent() ? 'failure' : 'stale'; code = outcome === 'stale' ? 'generation-mismatch' : 'invalid-response'; return;
+    }
+    await refreshDriveLibraryFolder(accountId, generation, parentId, logContext);
+    outcome = 'success';
+  } catch (error) {
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; }
+    else {
+      outcome = 'failure';
+      code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
+        : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
+      markDriveAuthState(error); showMessage(shortError(error), 'error');
+    }
+  }
+  finally {
+    getWorkspaceLogger().emit({ event: 'drive.file.result', level: outcome === 'success' ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN',
+      operation: 'file.create', outcome, ...(code ? { code } : {}), durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+    activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1);
+  }
 }
 
 async function createDriveLibraryScore(accountId: string, generation: number, parentId: string): Promise<void> {
@@ -4053,33 +4266,53 @@ async function createDriveLibraryScore(accountId: string, generation: number, pa
   const operationGeneration = workspaceOperationGeneration;
   const isCurrent = () => workspaceOperationIsCurrent(operationGeneration) && state.drive === drive
     && isDriveCommandCurrent(accountId, generation) && state.folderId === libraryRootId && isLibraryFolder(parentId);
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
+  const startedAt = Date.now();
+  let outcome: 'success' | 'failure' | 'blocked' | 'stale' = 'failure';
+  let code: SafeErrorCode | undefined;
+  getWorkspaceLogger().emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.create', outcome: 'started', ...logContext });
   activeDriveWorkflowOperations += 1;
   try {
-    const verified = await getVerifiedLibraryTarget(drive, libraryRootId, parentId, isCurrent);
-    if (!isCurrent() || !verified) return;
+    const verified = await getVerifiedLibraryTarget(drive, libraryRootId, parentId, isCurrent, logContext);
+    if (!isCurrent() || !verified) { outcome = isCurrent() ? 'blocked' : 'stale'; code = isCurrent() ? 'invalid-response' : 'generation-mismatch'; return; }
     let file: DriveFile;
-    try { file = await drive.createFile(parentId, name, DEFAULT_SOURCE, localOperationId); }
+    try { file = await drive.createFile(parentId, name, DEFAULT_SOURCE, localOperationId, logContext); }
     catch (error) {
       if (!(error instanceof TypeError) && !(error instanceof DriveApiError && (error.status === 429 || error.status >= 500))) throw error;
-      const reconciled = await drive.findMoveUpload(parentId, localOperationId);
+      const reconciled = await drive.findMoveUpload(parentId, localOperationId, logContext);
       if (!reconciled) throw new Error(state.locale === 'ja'
         ? '作成結果を確認できません。Driveを確認してから再試行してください。'
         : 'The create result is unknown. Check Drive before trying again.');
       file = reconciled;
     }
-    if (!isCurrent()) return;
-    const readback = await drive.getFile(file.id);
-    if (!isCurrent()) return;
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
+    const readback = await drive.getFile(file.id, undefined, isCurrent, logContext);
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
     if (readback.file.id !== file.id || readback.file.name !== name || !isSupportedDriveFile(readback.file.name)
       || readback.file.trashed || !readback.file.parents?.includes(parentId) || readback.source !== DEFAULT_SOURCE) {
       throw new Error('Google Drive did not confirm the new score.');
     }
-    const stillVerified = await getVerifiedLibraryTarget(drive, libraryRootId, parentId, isCurrent);
-    if (!isCurrent() || !stillVerified || !readback.file.parents?.includes(stillVerified.target.id)) return;
-    await refreshDriveLibraryFolder(accountId, generation, parentId);
-    await openDriveDocument(readback.file, accountId, drive, generation);
-  } catch (error) { if (isCurrent()) { markDriveAuthState(error); showMessage(shortError(error), 'error'); } }
-  finally { activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1); }
+    const stillVerified = await getVerifiedLibraryTarget(drive, libraryRootId, parentId, isCurrent, logContext);
+    if (!isCurrent() || !stillVerified || !readback.file.parents?.includes(stillVerified.target.id)) {
+      outcome = isCurrent() ? 'blocked' : 'stale'; code = outcome === 'stale' ? 'generation-mismatch' : 'invalid-response'; return;
+    }
+    await refreshDriveLibraryFolder(accountId, generation, parentId, logContext);
+    await openDriveDocument(readback.file, accountId, drive, generation, false, logContext);
+    outcome = 'success';
+  } catch (error) {
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; }
+    else {
+      outcome = 'failure';
+      code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
+        : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
+      markDriveAuthState(error); showMessage(shortError(error), 'error');
+    }
+  }
+  finally {
+    getWorkspaceLogger().emit({ event: 'drive.file.result', level: outcome === 'success' ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN',
+      operation: 'file.create', outcome, ...(code ? { code } : {}), durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+    activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1);
+  }
 }
 
 const pendingDriveImportKey = (accountId: string) => `pending-drive-imports:${accountId}`;
@@ -4190,7 +4423,7 @@ async function isConfirmedPendingCopy(
 }
 
 async function reconcilePendingDriveCopy(
-  accountId: string, drive: GoogleDriveApi, generation: number, entry: PendingDriveImport
+  accountId: string, drive: GoogleDriveApi, generation: number, entry: PendingDriveImport, logContext?: LogOperationContext
 ): Promise<'confirmed' | 'unresolved' | 'not-sent'> {
   if (!entry.mayHaveSentCopy) {
     if (await removePendingDriveCopy(accountId, entry.operationId, true)) return 'not-sent';
@@ -4203,7 +4436,7 @@ async function reconcilePendingDriveCopy(
   let sourceSha256 = entry.sourceSha256;
   if (!sourceSha256) {
     try {
-      const original = await drive.getFile(entry.sourceId);
+      const original = await drive.getFile(entry.sourceId, undefined, isCurrent, logContext);
       if (!isCurrent() || original.file.id !== entry.sourceId || original.file.trashed
         || !isSupportedDriveFile(original.file.name) || !isSupportedDriveMimeType(original.file.mimeType)) return 'unresolved';
       sourceSha256 = await sha256Utf8Hex(original.source);
@@ -4213,7 +4446,7 @@ async function reconcilePendingDriveCopy(
   let confirmed: DriveFile | undefined;
   if (entry.copiedFileId) {
     try {
-      const known = await drive.getFile(entry.copiedFileId);
+      const known = await drive.getFile(entry.copiedFileId, undefined, isCurrent, logContext);
       if (!isCurrent()) return 'unresolved';
       if (await isConfirmedPendingCopy(known, entry, sourceSha256)) confirmed = known.file;
     } catch { /* Try the operation marker when direct readback is temporarily unavailable. */ }
@@ -4221,10 +4454,10 @@ async function reconcilePendingDriveCopy(
   if (!isCurrent()) return 'unresolved';
   if (!confirmed) {
     try {
-      const marked = await drive.findImportByOperation(entry.targetFolderId, entry.operationId);
+      const marked = await drive.findImportByOperation(entry.targetFolderId, entry.operationId, logContext);
       if (!isCurrent()) return 'unresolved';
       if (marked) {
-        const readback = await drive.getFile(marked.id);
+        const readback = await drive.getFile(marked.id, undefined, isCurrent, logContext);
         if (!isCurrent()) return 'unresolved';
         if (await isConfirmedPendingCopy(readback, entry, sourceSha256)) confirmed = readback.file;
       }
@@ -4234,7 +4467,7 @@ async function reconcilePendingDriveCopy(
   const rootId = state.folderId;
   if (!rootId) return 'unresolved';
   try {
-    const target = await getVerifiedLibraryTarget(drive, rootId, entry.targetFolderId, isCurrent);
+    const target = await getVerifiedLibraryTarget(drive, rootId, entry.targetFolderId, isCurrent, logContext);
     if (!isCurrent() || !target || !confirmed.parents?.includes(target.target.id)) return 'unresolved';
   } catch { return 'unresolved'; }
   try { await removePendingDriveCopy(accountId, entry.operationId); }
@@ -4275,7 +4508,7 @@ async function reconcilePendingDriveImports(accountId: string, drive: GoogleDriv
 
 async function importFromDrivePicker(
   accountId = state.account?.accountId, generation = state.driveGeneration, targetFolderId = state.folderId,
-  preselected?: DrivePickerSelection[]
+  preselected?: DrivePickerSelection[], suppliedLogContext?: LogOperationContext
 ): Promise<void> {
   const drive = state.drive;
   if (!accountId || !drive || !targetFolderId || reloadPreparationActive || pageCacheSuspended) return;
@@ -4285,17 +4518,25 @@ async function importFromDrivePicker(
   const operationGeneration = workspaceOperationGeneration;
   const isCurrent = () => workspaceOperationIsCurrent(operationGeneration) && state.drive === drive
     && isDriveCommandCurrent(accountId, generation) && state.folderId === libraryRootId && isLibraryFolder(targetFolderId);
+  const logContext = suppliedLogContext ?? {
+    correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence
+  };
+  const startedAt = Date.now();
+  let outcome: 'success' | 'failure' | 'blocked' | 'cancelled' | 'stale' = 'failure';
+  let code: SafeErrorCode | undefined;
+  getWorkspaceLogger().emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.create', outcome: 'started', ...logContext });
   activeDriveWorkflowOperations += 1;
   try {
     if (!preselected) {
-      const beforePicker = await getVerifiedLibraryTarget(drive, libraryRootId, targetFolderId, isCurrent);
+      const beforePicker = await getVerifiedLibraryTarget(drive, libraryRootId, targetFolderId, isCurrent, logContext);
       if (!isCurrent() || !beforePicker) return;
     }
-    const selected = preselected ?? await drive.pickFiles();
-    if (!isCurrent() || !selected?.length) return;
-    const selectedTarget = await getVerifiedLibraryTarget(drive, libraryRootId, targetFolderId, isCurrent);
+    const selected = preselected ?? await drive.pickFiles(logContext);
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
+    if (!selected?.length) { outcome = 'cancelled'; code = 'aborted'; return; }
+    const selectedTarget = await getVerifiedLibraryTarget(drive, libraryRootId, targetFolderId, isCurrent, logContext);
     if (!isCurrent() || !selectedTarget) return;
-    const children = await drive.listChildren(targetFolderId);
+    const children = await drive.listChildren(targetFolderId, logContext);
     if (!isCurrent()) return;
     const names = new Set(children.map(item => item.name.toLocaleLowerCase()));
     let imported = 0;
@@ -4307,7 +4548,7 @@ async function importFromDrivePicker(
       const previous = await findPendingDriveCopy(accountId, source.id, targetFolderId, 'import');
       if (previous) {
         if (!previous.mayHaveSentCopy) { unknown += 1; continue; }
-        const reconciled = await reconcilePendingDriveCopy(accountId, drive, generation, previous);
+        const reconciled = await reconcilePendingDriveCopy(accountId, drive, generation, previous, logContext);
         if (!isCurrent()) return;
         if (reconciled === 'confirmed') { imported += 1; names.add(previous.name.toLocaleLowerCase()); }
         else unknown += 1;
@@ -4326,7 +4567,7 @@ async function importFromDrivePicker(
       let pendingEntry: PendingDriveImport | undefined;
       let requestStarted = false;
       try {
-        const original = await drive.getFile(source.id);
+        const original = await drive.getFile(source.id, undefined, isCurrent, logContext);
         if (!isCurrent()) return;
         if (original.file.id !== source.id || original.file.trashed || !isSupportedDriveFile(original.file.name)
           || !isSupportedDriveMimeType(original.file.mimeType)) {
@@ -4334,7 +4575,7 @@ async function importFromDrivePicker(
         }
         const sourceSha256 = await sha256Utf8Hex(original.source);
         if (!isCurrent()) return;
-        const currentTarget = await getVerifiedLibraryTarget(drive, libraryRootId, targetFolderId, isCurrent);
+        const currentTarget = await getVerifiedLibraryTarget(drive, libraryRootId, targetFolderId, isCurrent, logContext);
         if (!isCurrent() || !currentTarget) return;
         const entry: PendingDriveImport = {
           operationId: crypto.randomUUID(), sourceId: source.id, targetFolderId, name, kind: 'import', sourceSha256,
@@ -4343,7 +4584,7 @@ async function importFromDrivePicker(
         const reservation = await reservePendingDriveCopy(accountId, entry);
         if (!reservation.reserved) {
           const reconciled = reservation.entry.mayHaveSentCopy
-            ? await reconcilePendingDriveCopy(accountId, drive, generation, reservation.entry) : 'unresolved';
+            ? await reconcilePendingDriveCopy(accountId, drive, generation, reservation.entry, logContext) : 'unresolved';
           if (!isCurrent()) return;
           if (reconciled === 'confirmed') { imported += 1; names.add(reservation.entry.name.toLocaleLowerCase()); }
           else unknown += 1;
@@ -4357,16 +4598,16 @@ async function importFromDrivePicker(
           return;
         }
         requestStarted = true;
-        const copied = await drive.copyFile(source.id, currentTarget.target.id, name, entry.operationId);
+        const copied = await drive.copyFile(source.id, currentTarget.target.id, name, entry.operationId, logContext);
         try { await updatePendingDriveCopy(accountId, entry.operationId, { copiedFileId: copied.id }); }
         catch { /* The operation marker remains the fallback if this best-effort ID write fails. */ }
         if (!isCurrent()) return;
-        const readback = await drive.getFile(copied.id);
+        const readback = await drive.getFile(copied.id, undefined, isCurrent, logContext);
         if (!isCurrent()) return;
         if (!await isConfirmedPendingCopy(readback, { ...entry, copiedFileId: copied.id }, sourceSha256)) {
           unknown += 1; continue;
         }
-        const verifiedAfterCopy = await getVerifiedLibraryTarget(drive, libraryRootId, targetFolderId, isCurrent);
+        const verifiedAfterCopy = await getVerifiedLibraryTarget(drive, libraryRootId, targetFolderId, isCurrent, logContext);
         if (!isCurrent() || !verifiedAfterCopy || !readback.file.parents?.includes(verifiedAfterCopy.target.id)) {
           unknown += 1;
           continue;
@@ -4384,17 +4625,36 @@ async function importFromDrivePicker(
         }
       }
     }
-    await refreshDriveLibraryFolder(accountId, generation, targetFolderId);
+    await refreshDriveLibraryFolder(accountId, generation, targetFolderId, logContext);
+    outcome = failed || unknown ? 'blocked' : 'success';
+    if (unknown) code = 'unknown';
+    else if (failed) code = 'invalid-response';
     showMessage(state.locale === 'ja'
       ? `インポート: ${imported} 件確認、${failed} 件失敗、${unknown} 件結果不明`
       : `Import: ${imported} confirmed, ${failed} failed, ${unknown} unconfirmed`, failed || unknown ? 'error' : 'info');
-  } catch (error) { if (isCurrent()) { markDriveAuthState(error); showMessage(shortError(error), 'error'); } }
-  finally { activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1); }
+  } catch (error) {
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; }
+    else {
+      outcome = 'failure';
+      code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
+        : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
+      markDriveAuthState(error); showMessage(shortError(error), 'error');
+    }
+  }
+  finally {
+    if (!isCurrent() && outcome === 'failure') { outcome = 'stale'; code = 'generation-mismatch'; }
+    getWorkspaceLogger().emit({ event: 'drive.file.result', level: outcome === 'success' ? 'INFO' : outcome === 'stale' || outcome === 'cancelled' ? 'DEBUG' : 'WARN',
+      operation: 'file.create', outcome, ...(code ? { code } : {}), durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+    activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1);
+  }
 }
 
 async function withSerializedDriveMetadataMutation<T>(
-  accountId: string, generation: number, itemId: string, mutation: (drive: GoogleDriveApi, file: DriveFile, tab: OpenTab | undefined, isCurrent: () => boolean) => Promise<T>,
-  allowTrashPending = false
+  accountId: string, generation: number, itemId: string, operation: Extract<SafeOperation, 'file.rename' | 'file.duplicate' | 'file.move' | 'file.delete'>,
+  logContext: LogOperationContext,
+  mutation: (drive: GoogleDriveApi, file: DriveFile, tab: OpenTab | undefined, isCurrent: () => boolean, logContext: LogOperationContext) => Promise<T>,
+  allowTrashPending = false,
+  classifyResult?: (result: T | undefined) => { outcome: 'success' | 'blocked' | 'stale'; code?: SafeErrorCode } | undefined
 ): Promise<T | undefined> {
   const drive = state.drive;
   const cached = findDriveLibraryItem(itemId);
@@ -4402,56 +4662,78 @@ async function withSerializedDriveMetadataMutation<T>(
   const operationGeneration = workspaceOperationGeneration;
   const isCurrent = () => workspaceOperationIsCurrent(operationGeneration)
     && state.drive === drive && isDriveCommandCurrent(accountId, generation);
-  return withDriveOperation(() => serializeDriveSave(accountId, itemId, async () => {
-    if (!isCurrent()) return undefined;
-    const tab = state.tabs.find(candidate => candidate.document.identity.storage === 'drive'
-      && candidate.document.identity.fileId === itemId && candidate.accountId === accountId);
-    if (tab?.driveTrashed || tab?.driveTrashPending && !allowTrashPending) return undefined;
-    const latest = await drive.getMetadata(itemId);
-    if (!isCurrent()) return undefined;
-    const expectedVersion = tab?.document.driveVersion ?? cached.version;
-    const expectedModifiedTime = tab?.document.driveModifiedTime ?? cached.modifiedTime;
-    const expectedRevision = tab?.document.driveRevisionId ?? cached.headRevisionId;
-    if (latest.trashed || expectedVersion && latest.version !== expectedVersion
-      || expectedModifiedTime && latest.modifiedTime !== expectedModifiedTime
-      || expectedRevision && latest.headRevisionId !== expectedRevision) {
-      throw new Error('The Drive item changed since it was loaded. Refresh the library before trying again.');
-    }
-    return mutation(drive, latest, tab, isCurrent);
-  }));
+  const startedAt = Date.now();
+  getWorkspaceLogger().emit({ event: 'drive.file.result', level: 'DEBUG', operation, outcome: 'started', ...logContext });
+  try {
+    const result = await withDriveOperation(() => serializeDriveSave(accountId, itemId, async () => {
+      if (!isCurrent()) return undefined;
+      const tab = state.tabs.find(candidate => candidate.document.identity.storage === 'drive'
+        && candidate.document.identity.fileId === itemId && candidate.accountId === accountId);
+      if (tab?.driveTrashed || tab?.driveTrashPending && !allowTrashPending) return undefined;
+      const latest = await drive.getMetadata(itemId, logContext);
+      if (!isCurrent()) return undefined;
+      const expectedVersion = tab?.document.driveVersion ?? cached.version;
+      const expectedModifiedTime = tab?.document.driveModifiedTime ?? cached.modifiedTime;
+      const expectedRevision = tab?.document.driveRevisionId ?? cached.headRevisionId;
+      if (latest.trashed || expectedVersion && latest.version !== expectedVersion
+        || expectedModifiedTime && latest.modifiedTime !== expectedModifiedTime
+        || expectedRevision && latest.headRevisionId !== expectedRevision) {
+        throw new Error('The Drive item changed since it was loaded. Refresh the library before trying again.');
+      }
+      return mutation(drive, latest, tab, isCurrent, logContext);
+    }));
+    const classified = classifyResult?.(result) ?? (result !== undefined
+      ? { outcome: 'success' as const } : isCurrent()
+        ? { outcome: 'blocked' as const, code: 'invalid-response' as const }
+        : { outcome: 'stale' as const, code: 'generation-mismatch' as const });
+    getWorkspaceLogger().emit({ event: 'drive.file.result', level: classified.outcome === 'success' ? 'INFO' : classified.outcome === 'stale' ? 'DEBUG' : 'WARN',
+      operation, outcome: classified.outcome, ...(classified.code ? { code: classified.code } : {}),
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+    return result;
+  } catch (error) {
+    const current = isCurrent();
+    const code: SafeErrorCode = error instanceof DriveApiError
+      ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
+      : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
+    getWorkspaceLogger().emit({ event: 'drive.file.result', level: current ? 'WARN' : 'DEBUG', operation,
+      outcome: current ? 'failure' : 'stale', code: current ? code : 'generation-mismatch',
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+    throw error;
+  }
 }
 
 async function getVerifiedDriveLibraryRoot(
-  drive: GoogleDriveApi, rootId: string, isCurrent: () => boolean
+  drive: GoogleDriveApi, rootId: string, isCurrent: () => boolean, logContext?: LogOperationContext
 ): Promise<DriveFile | undefined> {
-  const root = await drive.getMetadata(rootId);
+  const root = await drive.getMetadata(rootId, logContext);
   if (!isCurrent()) return undefined;
-  if (!root.trashed && await drive.isCanonicalLibraryRoot(root)) return isCurrent() ? root : undefined;
+  if (!root.trashed && await drive.isCanonicalLibraryRoot(root, undefined, isCurrent, logContext)) return isCurrent() ? root : undefined;
   if (!isCurrent()) return undefined;
   throw new Error('The GuitarDSL library root is no longer a top-level My Drive folder.');
 }
 
 async function getVerifiedDriveLibraryFolder(
-  drive: GoogleDriveApi, folderId: string, rootId: string, root: DriveFile, isCurrent: () => boolean
+  drive: GoogleDriveApi, folderId: string, rootId: string, root: DriveFile, isCurrent: () => boolean,
+  logContext?: LogOperationContext
 ): Promise<DriveFile | undefined> {
   if (folderId === rootId) return root;
-  const folder = await drive.getMetadata(folderId);
+  const folder = await drive.getMetadata(folderId, logContext);
   if (!isCurrent()) return undefined;
   if (folder.id !== folderId || folder.trashed || folder.mimeType !== 'application/vnd.google-apps.folder') {
     throw new Error('The selected Drive folder is no longer available in the library.');
   }
-  const isWithinLibrary = await drive.isWithinFolder(folder, rootId);
+  const isWithinLibrary = await drive.isWithinFolder(folder, rootId, undefined, isCurrent, logContext);
   if (!isCurrent()) return undefined;
   if (!isWithinLibrary) throw new Error('The selected Drive folder is outside the GuitarDSL library.');
   return folder;
 }
 
 async function getVerifiedLibraryTarget(
-  drive: GoogleDriveApi, rootId: string, targetFolderId: string, isCurrent: () => boolean
+  drive: GoogleDriveApi, rootId: string, targetFolderId: string, isCurrent: () => boolean, logContext?: LogOperationContext
 ): Promise<{ root: DriveFile; target: DriveFile } | undefined> {
-  const root = await getVerifiedDriveLibraryRoot(drive, rootId, isCurrent);
+  const root = await getVerifiedDriveLibraryRoot(drive, rootId, isCurrent, logContext);
   if (!isCurrent() || !root) return undefined;
-  const target = await getVerifiedDriveLibraryFolder(drive, targetFolderId, rootId, root, isCurrent);
+  const target = await getVerifiedDriveLibraryFolder(drive, targetFolderId, rootId, root, isCurrent, logContext);
   if (!isCurrent() || !target) return undefined;
   return { root, target };
 }
@@ -4479,16 +4761,17 @@ async function renameDriveLibraryItem(accountId: string, generation: number, ite
   if (entered === null || !entered.trim()) return;
   const name = kind === 'score' ? normalizedScoreName(entered, extension) : entered.trim();
   if (!name) return;
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
   activeDriveWorkflowOperations += 1;
   try {
-    const renamed = await withSerializedDriveMetadataMutation(accountId, generation, itemId, async (drive, latest, tab, isCurrent) => {
+    const renamed = await withSerializedDriveMetadataMutation(accountId, generation, itemId, 'file.rename', logContext, async (drive, latest, tab, isCurrent, context) => {
       if (!latest.parents?.includes(parentId)) throw new Error('The item is no longer in the selected library folder.');
-      const updated = await drive.renameItem(latest, name);
+      const updated = await drive.renameItem(latest, name, context);
       if (!isCurrent()) return undefined;
       await syncOpenDriveTabMetadata(tab, accountId, updated);
       return updated;
     });
-    if (renamed && isDriveCommandCurrent(accountId, generation)) await refreshDriveLibraryFolder(accountId, generation, parentId);
+    if (renamed && isDriveCommandCurrent(accountId, generation)) await refreshDriveLibraryFolder(accountId, generation, parentId, logContext);
   } catch (error) { if (isDriveCommandCurrent(accountId, generation)) { markDriveAuthState(error); showMessage(shortError(error), 'error'); } }
   finally { activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1); }
 }
@@ -4499,20 +4782,21 @@ async function duplicateDriveLibraryScore(accountId: string, generation: number,
   if (!drive || !source || !isDriveCommandCurrent(accountId, generation)) { staleMenuTarget(); return; }
   const libraryRootId = state.folderId;
   if (!libraryRootId) { staleMenuTarget(); return; }
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
   activeDriveWorkflowOperations += 1;
   try {
-    const outcome = await withSerializedDriveMetadataMutation(accountId, generation, itemId, async (queuedDrive, latest, _tab, isCurrent) => {
+    const outcome = await withSerializedDriveMetadataMutation(accountId, generation, itemId, 'file.duplicate', logContext, async (queuedDrive, latest, _tab, isCurrent, context) => {
       const operationIsCurrent = () => isCurrent() && state.folderId === libraryRootId;
       if (!operationIsCurrent()) return undefined;
       if (!latest.parents?.includes(parentId) || !isSupportedDriveFile(latest.name)
         || !isSupportedDriveMimeType(latest.mimeType)) {
         throw new Error('The score is no longer in the selected library folder.');
       }
-      const root = await getVerifiedDriveLibraryRoot(queuedDrive, libraryRootId, operationIsCurrent);
+      const root = await getVerifiedDriveLibraryRoot(queuedDrive, libraryRootId, operationIsCurrent, context);
       if (!operationIsCurrent() || !root) return undefined;
-      const parent = await getVerifiedDriveLibraryFolder(queuedDrive, parentId, libraryRootId, root, operationIsCurrent);
+      const parent = await getVerifiedDriveLibraryFolder(queuedDrive, parentId, libraryRootId, root, operationIsCurrent, context);
       if (!operationIsCurrent() || !parent) return undefined;
-      const original = await queuedDrive.getFile(itemId);
+      const original = await queuedDrive.getFile(itemId, undefined, operationIsCurrent, context);
       if (!operationIsCurrent()) return undefined;
       if (original.file.id !== latest.id || original.file.trashed || original.file.name !== latest.name
         || original.file.version !== latest.version || original.file.modifiedTime !== latest.modifiedTime
@@ -4525,18 +4809,18 @@ async function duplicateDriveLibraryScore(accountId: string, generation: number,
       const previous = await findPendingDriveCopy(accountId, itemId, parentId, 'duplicate');
       if (previous) {
         const reconciled = previous.mayHaveSentCopy
-          ? await reconcilePendingDriveCopy(accountId, queuedDrive, generation, previous) : 'unresolved';
+          ? await reconcilePendingDriveCopy(accountId, queuedDrive, generation, previous, context) : 'unresolved';
         if (!operationIsCurrent()) return undefined;
         return { status: reconciled === 'confirmed' ? 'recovered' as const : 'unresolved' as const };
       }
-      const children = await queuedDrive.listChildren(parentId);
+      const children = await queuedDrive.listChildren(parentId, context);
       if (!operationIsCurrent()) return undefined;
       const extension = latest.name.match(/\.(?:guitardsl|gdsl)$/iu)?.[0] ?? '.guitardsl';
       const stem = latest.name.slice(0, -extension.length);
       const names = new Set(children.map(item => item.name.toLocaleLowerCase()));
       let name = `${stem} (copy)${extension}`;
       for (let suffix = 2; names.has(name.toLocaleLowerCase()); suffix += 1) name = `${stem} (copy ${suffix})${extension}`;
-      const targetBeforeCopy = await getVerifiedLibraryTarget(queuedDrive, libraryRootId, parent.id, operationIsCurrent);
+      const targetBeforeCopy = await getVerifiedLibraryTarget(queuedDrive, libraryRootId, parent.id, operationIsCurrent, context);
       if (!operationIsCurrent() || !targetBeforeCopy) return undefined;
       const entry: PendingDriveImport = {
         operationId: crypto.randomUUID(), sourceId: itemId, targetFolderId: parent.id, name,
@@ -4545,7 +4829,7 @@ async function duplicateDriveLibraryScore(accountId: string, generation: number,
       const reservation = await reservePendingDriveCopy(accountId, entry);
       if (!reservation.reserved) {
         const reconciled = reservation.entry.mayHaveSentCopy
-          ? await reconcilePendingDriveCopy(accountId, queuedDrive, generation, reservation.entry) : 'unresolved';
+          ? await reconcilePendingDriveCopy(accountId, queuedDrive, generation, reservation.entry, context) : 'unresolved';
         if (!operationIsCurrent()) return undefined;
         return { status: reconciled === 'confirmed' ? 'recovered' as const : 'unresolved' as const };
       }
@@ -4558,16 +4842,16 @@ async function duplicateDriveLibraryScore(accountId: string, generation: number,
           return undefined;
         }
         requestStarted = true;
-        const copy = await queuedDrive.copyFile(itemId, targetBeforeCopy.target.id, name, entry.operationId);
+        const copy = await queuedDrive.copyFile(itemId, targetBeforeCopy.target.id, name, entry.operationId, context);
         try { await updatePendingDriveCopy(accountId, entry.operationId, { copiedFileId: copy.id }); }
         catch { /* The operation marker remains the fallback if this best-effort ID write fails. */ }
         if (!operationIsCurrent()) return { status: 'unresolved' as const };
-        const readback = await queuedDrive.getFile(copy.id);
+        const readback = await queuedDrive.getFile(copy.id, undefined, operationIsCurrent, context);
         if (!operationIsCurrent()) return { status: 'unresolved' as const };
         if (!await isConfirmedPendingCopy(readback, { ...entry, copiedFileId: copy.id }, sourceSha256)) {
           return { status: 'unresolved' as const };
         }
-        const verifiedAfterCopy = await getVerifiedLibraryTarget(queuedDrive, libraryRootId, parent.id, operationIsCurrent);
+        const verifiedAfterCopy = await getVerifiedLibraryTarget(queuedDrive, libraryRootId, parent.id, operationIsCurrent, context);
         if (!operationIsCurrent() || !verifiedAfterCopy || !readback.file.parents?.includes(verifiedAfterCopy.target.id)) {
           return { status: 'unresolved' as const };
         }
@@ -4579,10 +4863,12 @@ async function duplicateDriveLibraryScore(accountId: string, generation: number,
         await removePendingDriveCopy(accountId, entry.operationId, true);
         throw error;
       }
-    });
+    }, false, result => result?.status === 'copied' || result?.status === 'recovered'
+      ? { outcome: 'success' }
+      : result?.status === 'unresolved' ? { outcome: 'blocked', code: 'unknown' } : undefined);
     if (!outcome || !isDriveCommandCurrent(accountId, generation)) return;
     if (outcome.status === 'copied' || outcome.status === 'recovered') {
-      await refreshDriveLibraryFolder(accountId, generation, parentId);
+      await refreshDriveLibraryFolder(accountId, generation, parentId, logContext);
       if (outcome.status === 'recovered') showMessage(state.locale === 'ja'
         ? '前回の複製結果を確認しました。新しいコピーは作成していません。'
         : 'The previous duplicate was confirmed. No new copy was created.', 'info');
@@ -4603,26 +4889,27 @@ async function moveDriveLibraryScore(accountId: string, generation: number, item
   if (!target || target.id === sourceParentId || !isDriveCommandCurrent(accountId, generation)) return;
   const libraryRootId = state.folderId;
   if (!libraryRootId) { staleMenuTarget(); return; }
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
   activeDriveWorkflowOperations += 1;
   try {
-    const moved = await withSerializedDriveMetadataMutation(accountId, generation, itemId, async (queuedDrive, latest, tab, isCurrent) => {
+    const moved = await withSerializedDriveMetadataMutation(accountId, generation, itemId, 'file.move', logContext, async (queuedDrive, latest, tab, isCurrent, context) => {
       const operationIsCurrent = () => isCurrent() && state.folderId === libraryRootId;
       if (!operationIsCurrent()) return undefined;
       if (!latest.parents?.includes(sourceParentId)) throw new Error('The score is no longer in the selected folder.');
-      const root = await getVerifiedDriveLibraryRoot(queuedDrive, libraryRootId, operationIsCurrent);
+      const root = await getVerifiedDriveLibraryRoot(queuedDrive, libraryRootId, operationIsCurrent, context);
       if (!operationIsCurrent() || !root) return undefined;
-      const sourceParent = await getVerifiedDriveLibraryFolder(queuedDrive, sourceParentId, libraryRootId, root, operationIsCurrent);
+      const sourceParent = await getVerifiedDriveLibraryFolder(queuedDrive, sourceParentId, libraryRootId, root, operationIsCurrent, context);
       if (!operationIsCurrent() || !sourceParent) return undefined;
-      const targetParent = await getVerifiedDriveLibraryFolder(queuedDrive, target.id, libraryRootId, root, operationIsCurrent);
+      const targetParent = await getVerifiedDriveLibraryFolder(queuedDrive, target.id, libraryRootId, root, operationIsCurrent, context);
       if (!operationIsCurrent() || !targetParent) return undefined;
-      const updated = await queuedDrive.moveFile(latest, target.id, sourceParentId);
+      const updated = await queuedDrive.moveFile(latest, target.id, sourceParentId, context);
       if (!operationIsCurrent()) return undefined;
       await syncOpenDriveTabMetadata(tab, accountId, updated);
       return updated;
     });
     if (!moved || !isDriveCommandCurrent(accountId, generation)) return;
-    await refreshDriveLibraryFolder(accountId, generation, sourceParentId);
-    await refreshDriveLibraryFolder(accountId, generation, target.id);
+    await refreshDriveLibraryFolder(accountId, generation, sourceParentId, logContext);
+    await refreshDriveLibraryFolder(accountId, generation, target.id, logContext);
   } catch (error) { if (isDriveCommandCurrent(accountId, generation)) { markDriveAuthState(error); showMessage(shortError(error), 'error'); } }
   finally { activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1); }
 }
@@ -4643,11 +4930,12 @@ async function trashDriveLibraryScore(accountId: string, generation: number, ite
       : 'This score is open or has a draft. Save a local copy, then move it to Google Drive trash?'
     : state.locale === 'ja' ? 'この楽譜をGoogle Driveのゴミ箱へ移動しますか？' : 'Move this score to Google Drive trash?');
   if (!confirmed || !isDriveCommandCurrent(accountId, generation)) return;
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
   if (openTab) openTab.driveTrashPending = true;
   activeDriveWorkflowOperations += 1;
   let convertedTab = false;
   try {
-    const trashed = await withSerializedDriveMetadataMutation(accountId, generation, itemId, async (queuedDrive, latest, tab, isCurrent) => {
+    const trashed = await withSerializedDriveMetadataMutation(accountId, generation, itemId, 'file.delete', logContext, async (queuedDrive, latest, tab, isCurrent, context) => {
       let localCopy: StoredDocument | undefined;
       if (tab) {
         const oldKey = tabKey(tab);
@@ -4662,7 +4950,7 @@ async function trashDriveLibraryScore(accountId: string, generation: number, ite
         localCopy = await indexedDb.createLocal(`${stem} (local copy)${extension}`, copySource);
       }
       if (!isCurrent()) return undefined;
-      const result = await queuedDrive.trashFile(latest);
+      const result = await queuedDrive.trashFile(latest, context);
       if (!isCurrent()) return undefined;
       if (tab && localCopy) {
         const oldKey = tabKey(tab);
@@ -4769,8 +5057,11 @@ async function openFromDrivePicker(): Promise<void> {
 
 async function openDriveDocument(
   file: Pick<DriveFile, 'id'>, accountId = state.account?.accountId, drive = state.drive,
-  generation = state.driveGeneration, pickerRetry = false
+  generation = state.driveGeneration, pickerRetry = false, logContext?: LogOperationContext
 ): Promise<void> {
+  const operationLogContext = logContext ?? {
+    correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence
+  };
   const operationGeneration = workspaceOperationGeneration;
   const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration);
   if (!drive || !accountId || reloadPreparationActive || pageCacheSuspended) return;
@@ -4779,19 +5070,23 @@ async function openDriveDocument(
   const identity = driveIdentity(file.id);
   const open = state.tabs.find(tab => sameTabIdentity(tab, identity, accountId));
   if (open) { await setActive(tabKey(open), isCurrent); return; }
+  const startedAt = Date.now();
+  let outcome: 'success' | 'failure' | 'blocked' | 'cancelled' | 'stale' = 'failure';
+  let code: SafeErrorCode | undefined;
+  if (!pickerRetry) getWorkspaceLogger().emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.read', outcome: 'started', ...operationLogContext });
   activeDriveReadOperations += 1;
   try {
     const [saved, draft, latest] = await Promise.all([
-      indexedDb.getSavedDocument(identity, accountId),
-      indexedDb.getDraft(identity, accountId),
-      drive.getFile(file.id, undefined, isCurrent)
+      indexedDb.getSavedDocument(identity, accountId, operationLogContext),
+      indexedDb.getDraft(identity, accountId, operationLogContext),
+      drive.getFile(file.id, undefined, isCurrent, operationLogContext)
     ]);
-    if (!isCurrent()) return;
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
     if (latest.file.id !== file.id || latest.file.trashed || !isSupportedDriveFile(latest.file.name)
       || !isSupportedDriveMimeType(latest.file.mimeType)) {
       throw new Error('This Google Drive file is no longer an available GuitarDSL score.');
     }
-    if (!state.folderId || !await drive.isWithinFolder(latest.file, state.folderId, undefined, isCurrent)) {
+    if (!state.folderId || !await drive.isWithinFolder(latest.file, state.folderId, undefined, isCurrent, operationLogContext)) {
       if (!isCurrent()) return;
       throw new Error('This Google Drive score is no longer inside the GuitarDSL library.');
     }
@@ -4806,10 +5101,11 @@ async function openDriveDocument(
         driveVersion: latest.file.version, driveModifiedTime: latest.file.modifiedTime, driveEtag: latest.etag,
         driveRevisionId: latest.file.headRevisionId, driveFolderId: latest.file.parents?.[0], updatedAt: Date.now()
       };
-      const committed = await indexedDb.commitDriveDocument(refreshed, draft, false, isCurrent);
-      if (!isCurrent()) return;
+      const committed = await indexedDb.commitDriveDocument(refreshed, draft, false, isCurrent, operationLogContext);
+      if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
       if (!committed) throw new Error('A newer local draft exists; it was kept.');
       await openDocument(refreshed, latest.source, accountId, true, isCurrent);
+      outcome = 'success';
       return;
     }
     if (draft && saved && latest.source === saved.source) {
@@ -4818,15 +5114,17 @@ async function openDriveDocument(
         driveModifiedTime: latest.file.modifiedTime, driveEtag: latest.etag,
         driveRevisionId: latest.file.headRevisionId, driveFolderId: latest.file.parents?.[0], updatedAt: Date.now()
       };
-      const updated = await indexedDb.upsertDriveDocument(refreshed, isCurrent);
-      if (!isCurrent()) return;
-      if (!updated) return;
+      const updated = await indexedDb.upsertDriveDocument(refreshed, isCurrent, operationLogContext);
+      if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
+      if (!updated) { outcome = 'blocked'; code = 'conflict'; return; }
       await openDocument({ ...refreshed, revision: draft.revision }, draft.source, accountId, true, isCurrent);
+      outcome = 'success';
       return;
     }
     if (draft) {
       const choice = await conflictDialog();
-      if (choice === 'cancel' || !isCurrent()) return;
+      if (choice === 'cancel') { outcome = 'cancelled'; code = 'aborted'; return; }
+      if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
       if (choice === 'save-as') {
         const base = saved ?? {
           identity, accountId, name: latest.file.name, source: latest.source, revision: 0,
@@ -4836,8 +5134,10 @@ async function openDriveDocument(
         } satisfies StoredDocument;
         const oldDoc = { ...base, source: draft.source, revision: draft.revision };
         const opened = await openDocument(oldDoc, draft.source, accountId, true, isCurrent);
-        if (!opened || !isCurrent()) return;
+        if (!opened || !isCurrent()) { outcome = isCurrent() ? 'blocked' : 'stale'; code = outcome === 'stale' ? 'generation-mismatch' : 'unknown'; return; }
         await saveDriveCopy(opened, latest.file.parents?.[0] ?? state.folderId, drive, accountId, isCurrent);
+        outcome = isCurrent() ? 'success' : 'stale';
+        if (outcome === 'stale') code = 'generation-mismatch';
         return;
       }
       const refreshed: StoredDocument = {
@@ -4850,13 +5150,15 @@ async function openDriveDocument(
         driveRevisionId: latest.file.headRevisionId,
         driveFolderId: latest.file.parents?.[0] ?? state.folderId, updatedAt: Date.now()
       };
-      if (!isCurrent()) return;
+      if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
       const committed = await indexedDb.commitDriveDocument(refreshed, {
         identity, revision: draft.revision, source: draft.source
-      }, false, isCurrent);
-      if (!isCurrent()) return;
+      }, false, isCurrent, operationLogContext);
+      if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
       if (!committed) throw new Error('A newer local draft exists; it was kept.');
-      await openDocument(refreshed, refreshed.source, accountId, true, isCurrent); return;
+      await openDocument(refreshed, refreshed.source, accountId, true, isCurrent);
+      outcome = 'success';
+      return;
     }
     const documentRow: StoredDocument = {
       identity, accountId, name: latest.file.name, source: latest.source,
@@ -4865,75 +5167,90 @@ async function openDriveDocument(
       driveModifiedTime: latest.file.modifiedTime, driveRevisionId: latest.file.headRevisionId, driveEtag: latest.etag,
       driveFolderId: latest.file.parents?.[0] ?? state.folderId
     };
-    if (!isCurrent()) return;
-    const updated = await indexedDb.upsertDriveDocument(documentRow, isCurrent);
-    if (!isCurrent()) return;
-    if (!updated) return;
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
+    const updated = await indexedDb.upsertDriveDocument(documentRow, isCurrent, operationLogContext);
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
+    if (!updated) { outcome = 'blocked'; code = 'conflict'; return; }
     await openDocument(documentRow, latest.source, accountId, true, isCurrent);
+    outcome = 'success';
   } catch (error) {
-    if (!isCurrent()) return;
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
     markDriveAuthState(error);
     if (!pickerRetry && error instanceof DriveApiError && (error.status === 403 || error.status === 404)) {
       const retry = window.confirm(state.locale === 'ja'
         ? 'このファイルはまだ GuitarDSL から認可されていません。Google Drive Picker で選び直しますか？'
         : 'This file is not authorized for GuitarDSL yet. Reopen Google Drive Picker to authorize it?');
       if (retry && isCurrent()) {
-        const selection = await drive.pickFile();
-        if (!isCurrent() || !selection) return;
+        const selection = await drive.pickFile(operationLogContext);
+        if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
+        if (!selection) { outcome = 'cancelled'; code = 'aborted'; return; }
         if (selection.id !== file.id) {
-          await importFromDrivePicker(accountId, generation, state.folderId, [selection]);
+          await importFromDrivePicker(accountId, generation, state.folderId, [selection], operationLogContext);
+          outcome = 'success';
           return;
         }
         let selectedManagedFile = false;
         try {
-          const selectedMetadata = await drive.getMetadata(selection.id);
-          if (!isCurrent()) return;
+          const selectedMetadata = await drive.getMetadata(selection.id, operationLogContext);
+          if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
           selectedManagedFile = !selectedMetadata.trashed && isSupportedDriveFile(selectedMetadata.name)
-            && Boolean(state.folderId && await drive.isWithinFolder(selectedMetadata, state.folderId));
+            && Boolean(state.folderId && await drive.isWithinFolder(selectedMetadata, state.folderId, undefined, isCurrent, operationLogContext));
         } catch (selectionError) {
           if (!(selectionError instanceof DriveApiError && (selectionError.status === 403 || selectionError.status === 404))) throw selectionError;
         }
         if (selectedManagedFile) {
-          await openDriveDocument(file, accountId, drive, generation, true);
+          await openDriveDocument(file, accountId, drive, generation, true, operationLogContext);
         } else {
-          await importFromDrivePicker(accountId, generation, state.folderId, [selection]);
+          await importFromDrivePicker(accountId, generation, state.folderId, [selection], operationLogContext);
         }
+        outcome = isCurrent() ? 'success' : 'stale';
+        if (outcome === 'stale') code = 'generation-mismatch';
         return;
       }
     }
     showMessage(shortError(error), 'error');
   } finally {
+    if (!isCurrent() && outcome === 'failure') { outcome = 'stale'; code = 'generation-mismatch'; }
+    if (!pickerRetry) getWorkspaceLogger().emit({ event: 'drive.file.result', level: outcome === 'success' ? 'INFO'
+      : outcome === 'stale' || outcome === 'cancelled' ? 'DEBUG' : 'WARN', operation: 'file.read', outcome,
+      ...(code ? { code } : {}), durationMs: Math.min(3_600_000, Date.now() - startedAt), ...operationLogContext });
     activeDriveReadOperations = Math.max(0, activeDriveReadOperations - 1);
   }
 }
 
 async function restoreDriveSession(
   accountId: string, drive = state.drive, generation = state.driveGeneration,
-  session = state.appDataPending?.state ?? state.appDataSnapshot?.state
+  session = state.appDataPending?.state ?? state.appDataSnapshot?.state,
+  operationContext?: LogOperationContext
 ): Promise<boolean> {
   const snapshot = state.appDataSnapshot;
   if (!state.storageReady || !drive || !snapshot || !session || state.account?.accountId !== accountId) return false;
   const isCurrent = () => driveSessionIsCurrent(accountId, drive, generation) && state.appDataSnapshot === snapshot;
   const restoreSequence = ++driveRestoreSequence;
+  const logContext = operationContext ?? { correlationId: createCorrelationId(), generation, operationNumber: restoreSequence };
+  const startedAt = Date.now();
+  let outcome: 'success' | 'failure' | 'stale' = 'failure';
+  let code: SafeErrorCode | undefined;
+  getWorkspaceLogger().emit({ event: 'drive.session.result', level: 'DEBUG', operation: 'session.restore', outcome: 'started', ...logContext });
   restoringDriveSession = true;
   try {
     const ids = new Set([...session.openDriveFileIds, ...(session.activeDriveFileId ? [session.activeDriveFileId] : [])]);
     for (const tab of [...state.tabs]) {
       if (tab.document.identity.storage !== 'drive' || tab.accountId !== accountId || ids.has(tab.document.identity.fileId)) continue;
       await closeTab(tab, false, isCurrent);
-      if (!isCurrent()) return false;
+      if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return false; }
       if (state.tabs.includes(tab)) throw new Error('Could not preserve the draft while restoring Drive tabs.');
     }
     for (const fileId of ids) {
       if (!isCurrent()) return false;
-      await openDriveDocument({ id: fileId }, accountId, drive, generation);
-      if (!isCurrent()) return false;
+      await openDriveDocument({ id: fileId }, accountId, drive, generation, false, logContext);
+      if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return false; }
       if (!state.tabs.some(tab => tab.document.identity.storage === 'drive'
-        && tab.document.identity.fileId === fileId && tab.accountId === accountId)) return false;
+        && tab.document.identity.fileId === fileId && tab.accountId === accountId)) { code = 'invalid-response'; return false; }
     }
     if (session.activeDriveFileId && isCurrent()) {
       const tab = state.tabs.find(item => item.document.identity.storage === 'drive' && item.document.identity.fileId === session.activeDriveFileId && item.accountId === accountId);
-      if (!tab || !editorReadyForDocumentChange()) return false;
+      if (!tab || !editorReadyForDocumentChange()) { code = 'invalid-response'; return false; }
       state.activeKey = tabKey(tab); state.activeStorage = 'drive';
     } else {
       const active = activeTab();
@@ -4943,12 +5260,22 @@ async function restoreDriveSession(
         state.activeStorage = local ? 'local' : 'drive';
       }
     }
-    return isCurrent();
+    outcome = isCurrent() ? 'success' : 'stale';
+    if (outcome === 'stale') code = 'generation-mismatch';
+    return outcome === 'success';
   } catch (error) {
-    if (isCurrent()) { markDriveAuthState(error); showMessage(shortError(error), 'error'); }
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; }
+    else {
+      outcome = 'failure';
+      code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
+        : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
+      markDriveAuthState(error); showMessage(shortError(error), 'error');
+    }
     return false;
   }
   finally {
+    getWorkspaceLogger().emit({ event: 'drive.session.result', level: outcome === 'success' ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN',
+      operation: 'session.restore', outcome, ...(code ? { code } : {}), durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
     if (driveRestoreSequence === restoreSequence) restoringDriveSession = false;
   }
 }
@@ -4962,17 +5289,22 @@ async function moveToDrive(tab = activeTab()): Promise<void> {
   if (moveToDriveInProgress || !tab || tab.document.identity.storage !== 'local' || !drive || !accountId || !folderId) return;
   const isCurrent = () => driveSessionIsCurrent(accountId, drive, generation) && state.tabs.includes(tab);
   if (!editorReadyForDocumentChange()) return;
+  const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
+  const startedAt = Date.now();
+  let outcome: 'success' | 'failure' | 'blocked' | 'stale' = 'failure';
+  let code: SafeErrorCode | undefined;
+  getWorkspaceLogger().emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.move', outcome: 'started', ...logContext });
   moveToDriveInProgress = true;
   syncWorkspaceInteractionLock();
   let resultMessage: { text: string; kind: 'info' | 'error' } | undefined;
   try {
     await stopCandidateAudition();
-    if (!isCurrent()) return;
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
     if (!await saveDraftNow(tab)) throw new Error('Could not preserve the local draft; transfer cancelled.');
-    if (!isCurrent()) return;
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
     const transferSnapshot = snapshot(tab);
-    const remote = await moveLocalDocumentToDrive(transferSnapshot, tab.document.name, folderId, accountId, drive);
-    if (!isCurrent()) return;
+    const remote = await moveLocalDocumentToDrive(transferSnapshot, tab.document.name, folderId, accountId, drive, indexedDb, logContext);
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
     if (!editorReadyForDocumentChange()) throw new Error(state.locale === 'ja' ? '日本語入力を確定してから再試行してください。' : 'Finish text composition before completing the move.');
     const replacement: OpenTab = { ...tab, document: remote, source: remote.source, revision: 0, accountId,
       persistedBase: { revision: 0, source: remote.source }, saveStatus: 'drive-saved' };
@@ -4981,13 +5313,15 @@ async function moveToDrive(tab = activeTab()): Promise<void> {
     else { state.tabs[state.tabs.indexOf(tab)] = replacement; state.activeKey = tabKey(replacement); }
     renderAll(); await persistSessions(); await renderExplorer();
     resultMessage = { text: state.locale === 'ja' ? 'Drive への移動が完了しました。' : 'Moved the score to Google Drive.', kind: 'info' };
+    outcome = 'success';
   } catch (error) {
-    if (!isCurrent()) return;
+    if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
     if (error instanceof LocalMoveConflictError) {
+      outcome = 'blocked'; code = 'conflict';
       let latestLoaded = false;
       try {
         const latest = await indexedDb.getDocument(tab.document.identity);
-        if (!isCurrent()) return;
+        if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
         if (latest) {
           tab.document = latest;
           tab.source = latest.source;
@@ -5006,14 +5340,21 @@ async function moveToDrive(tab = activeTab()): Promise<void> {
         : latestLoaded
           ? 'Drive contains the version captured at transfer start. The newer local version is loaded. Review both and save the version you need.'
           : 'Drive contains the version captured at transfer start. The local original remains. Review both and save the version you need.', kind: 'error' };
-    } else if (error instanceof MoveVerificationError) resultMessage = { text: state.locale === 'ja'
+    } else if (error instanceof MoveVerificationError) { outcome = 'failure'; code = 'invalid-response'; resultMessage = { text: state.locale === 'ja'
       ? 'Drive 上のファイルがローカル原本と一致しません。ローカル原本は保持されています。Drive とローカルの内容を確認してください。'
-      : 'The Drive file does not match the local original. The local original is kept. Review both versions before continuing.', kind: 'error' };
-    else if (error instanceof MoveRecoveryError) resultMessage = { text: state.locale === 'ja'
+      : 'The Drive file does not match the local original. The local original is kept. Review both versions before continuing.', kind: 'error' }; }
+    else if (error instanceof MoveRecoveryError) { outcome = 'blocked'; code = 'unknown'; resultMessage = { text: state.locale === 'ja'
       ? 'Drive 側のコピーは検証済みですが、ローカル原本は残っています。もう一度「Drive に移動」を選ぶと、重複作成せずに完了できます。'
-      : 'The Drive copy is verified and the local original remains. Retry Move to Drive to finish without creating a duplicate.', kind: 'error' };
-    else { markDriveAuthState(error); resultMessage = { text: shortError(error), kind: 'error' }; }
+      : 'The Drive copy is verified and the local original remains. Retry Move to Drive to finish without creating a duplicate.', kind: 'error' }; }
+    else {
+      outcome = 'failure';
+      code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
+        : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
+      markDriveAuthState(error); resultMessage = { text: shortError(error), kind: 'error' };
+    }
   } finally {
+    getWorkspaceLogger().emit({ event: 'drive.file.result', level: outcome === 'success' ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN',
+      operation: 'file.move', outcome, ...(code ? { code } : {}), durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
     moveToDriveInProgress = false;
     syncWorkspaceInteractionLock();
   }
@@ -5636,7 +5977,7 @@ function contextActionsFor(element: HTMLElement, keyboard = false): WorkspaceMen
         if (!rowIsCurrent()) { staleMenuTarget(); return; }
         const file = await state.drive?.getFile(itemId);
         if (!rowIsCurrent() || !file) { staleMenuTarget(); return; }
-        try { await downloadScorePdf(file.source, item.name, { pageSize: state.pageSize, orientation: state.orientation, expandPageBreakRepeats: state.expandPageBreakRepeats }); }
+        try { await exportPdfWithLog(file.source, item.name, { pageSize: state.pageSize, orientation: state.orientation, expandPageBreakRepeats: state.expandPageBreakRepeats }); }
         catch (error) { showMessage(`${state.locale === 'ja' ? 'PDFの書き出しに失敗しました: ' : 'PDF export failed: '}${shortError(error)}`, 'error'); }
       } },
       { label: t.openDriveInGoogle, run: openWeb },
@@ -5714,7 +6055,7 @@ function contextActionsFor(element: HTMLElement, keyboard = false): WorkspaceMen
           if (!target) return;
           try {
             if (import.meta.env.DEV) lastPdfInputForTest = target.source;
-            await downloadScorePdf(target.source, tab?.document.name ?? target.document.name, {
+            await exportPdfWithLog(target.source, tab?.document.name ?? target.document.name, {
               pageSize: tab?.pageSize ?? state.pageSize,
               orientation: tab?.orientation ?? state.orientation,
               expandPageBreakRepeats: state.expandPageBreakRepeats
@@ -6758,8 +7099,15 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
   if (!previewStopped) return fail('Preview の再生を停止できませんでした。停止後に更新してください。', 'Preview playback could not be stopped. Stop it before updating.');
   check = validate(true, true);
   if (!check.ok) return fail(check.reason, check.reason);
-  getWorkspaceLogger().emit({ event: 'pwa.update.flush', level: 'INFO', operation: 'logger.flush', outcome: 'started', correlationId: createCorrelationId() });
-  await getWorkspaceLogger().flush(1_200);
+  const flushContext: LogOperationContext = { correlationId: createCorrelationId(), operationNumber: updatePreparationGeneration };
+  const flushStartedAt = Date.now();
+  getWorkspaceLogger().emit({ event: 'pwa.update.flush', level: 'INFO', operation: 'logger.flush', outcome: 'started', ...flushContext });
+  let logsFlushed = false;
+  try { logsFlushed = await getWorkspaceLogger().flush(1_200); }
+  catch { logsFlushed = false; }
+  getWorkspaceLogger().emit({ event: 'pwa.update.flush', level: logsFlushed ? 'INFO' : 'WARN', operation: 'logger.flush',
+    outcome: logsFlushed ? 'success' : 'failure', ...(!logsFlushed ? { code: 'transaction-aborted' as const } : {}),
+    durationMs: Math.min(3_600_000, Date.now() - flushStartedAt), ...flushContext });
   check = validate(true, true);
   if (!check.ok) return fail(check.reason, check.reason);
   return { ok: true };

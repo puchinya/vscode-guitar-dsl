@@ -1,4 +1,6 @@
 import { documentIdentityKey, type DocumentIdentity, type DocumentSnapshot, type StorageKind } from '@guitardsl/document';
+import { createCorrelationId, type LogOperationContext, type SafeErrorCode } from '@guitardsl/logging';
+import { getWorkspaceLogger } from '../logging/workspaceLogger';
 
 const DATABASE_NAME = 'guitardsl-workspace';
 const DATABASE_VERSION = 1;
@@ -41,11 +43,40 @@ function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-function transactionDone(transaction: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = transaction.onerror = () => reject(transaction.error ?? new DOMException('IndexedDB transaction failed', 'UnknownError'));
+let storageOperationNumber = 0;
+
+function transactionDone(
+  transaction: IDBTransaction,
+  operation: 'storage.read' | 'storage.write' | 'storage.clear' = transaction.mode === 'readonly' ? 'storage.read' : 'storage.write',
+  logContext?: LogOperationContext
+): Promise<void> {
+  const completion = new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      const error = transaction.error;
+      // Explicit aborts are used for optimistic-concurrency rejection and stale
+      // operation guards. They are expected control flow, not storage failures.
+      if (error && error.name !== 'AbortError') {
+        const code: SafeErrorCode = error.name === 'QuotaExceededError' ? 'quota'
+          : error.name === 'NotSupportedError' || error.name === 'InvalidStateError' ? 'storage-unavailable'
+            : 'transaction-aborted';
+        try {
+          getWorkspaceLogger().emit({ event: 'storage.failure', level: 'WARN', operation, outcome: 'failure', code,
+            ...(logContext ? logContext : { correlationId: createCorrelationId(), operationNumber: ++storageOperationNumber }) });
+        } catch { /* Logging must not interfere with storage failure handling. */ }
+      }
+      reject(error ?? new DOMException('IndexedDB transaction failed', 'UnknownError'));
+    };
+    transaction.oncomplete = () => { settled = true; resolve(); };
+    transaction.onabort = fail;
+    transaction.onerror = fail;
   });
+  // Request promises may reject before their callers await this completion promise.
+  // Attach a handler now so an IndexedDB abort cannot become unhandled.
+  void completion.catch(() => undefined);
+  return completion;
 }
 
 let databasePromise: Promise<IDBDatabase> | undefined;
@@ -120,10 +151,10 @@ export const indexedDb = {
       : base;
   },
 
-  async getSavedDocument(identity: DocumentIdentity, accountId?: string): Promise<StoredDocument | undefined> {
+  async getSavedDocument(identity: DocumentIdentity, accountId?: string, logContext?: LogOperationContext): Promise<StoredDocument | undefined> {
     const db = await openDatabase();
     const tx = db.transaction(DOCUMENTS, 'readonly');
-    const done = transactionDone(tx);
+    const done = transactionDone(tx, 'storage.read', logContext);
     const row = await idbRequest<StoredDocument & { key: string } | undefined>(tx.objectStore(DOCUMENTS).get(identityKey(identity, accountId)));
     await done;
     if (!row) return undefined;
@@ -131,10 +162,10 @@ export const indexedDb = {
     return document;
   },
 
-  async getDraft(identity: DocumentIdentity, accountId?: string): Promise<DocumentSnapshot | undefined> {
+  async getDraft(identity: DocumentIdentity, accountId?: string, logContext?: LogOperationContext): Promise<DocumentSnapshot | undefined> {
     const db = await openDatabase();
     const tx = db.transaction(DRAFTS, 'readonly');
-    const done = transactionDone(tx);
+    const done = transactionDone(tx, 'storage.read', logContext);
     const draft = await idbRequest<DraftRecord | undefined>(tx.objectStore(DRAFTS).get(identityKey(identity, accountId)));
     await done;
     if (!draft) return undefined;
@@ -200,11 +231,11 @@ export const indexedDb = {
     return true;
   },
 
-  async commitLocal(snapshot: DocumentSnapshot, name?: string, expected?: PersistenceBase): Promise<StoredDocument | undefined> {
+  async commitLocal(snapshot: DocumentSnapshot, name?: string, expected?: PersistenceBase, logContext?: LogOperationContext): Promise<StoredDocument | undefined> {
     if (snapshot.identity.storage !== 'local') return undefined;
     const db = await openDatabase();
     const tx = db.transaction([DOCUMENTS, DRAFTS], 'readwrite');
-    const done = transactionDone(tx);
+    const done = transactionDone(tx, 'storage.write', logContext);
     const key = identityKey(snapshot.identity);
     const store = tx.objectStore(DOCUMENTS);
     const saved = await idbRequest<StoredDocument & { key: string } | undefined>(store.get(key));
@@ -227,13 +258,13 @@ export const indexedDb = {
     return updated;
   },
 
-  async upsertDriveDocument(document: StoredDocument, shouldContinue: () => boolean = () => true): Promise<boolean> {
+  async upsertDriveDocument(document: StoredDocument, shouldContinue: () => boolean = () => true, logContext?: LogOperationContext): Promise<boolean> {
     if (document.identity.storage !== 'drive') throw new TypeError('Drive documents must use Drive identity');
     if (!shouldContinue()) return false;
     const db = await openDatabase();
     if (!shouldContinue()) return false;
     const tx = db.transaction(DOCUMENTS, 'readwrite');
-    const done = transactionDone(tx);
+    const done = transactionDone(tx, 'storage.write', logContext);
     await idbRequest<StoredDocument & { key: string } | undefined>(
       tx.objectStore(DOCUMENTS).get(identityKey(document.identity, document.accountId))
     );
@@ -268,13 +299,13 @@ export const indexedDb = {
     return true;
   },
 
-  async completeLocalMove(snapshot: DocumentSnapshot, expectedName: string, remote: StoredDocument): Promise<boolean> {
+  async completeLocalMove(snapshot: DocumentSnapshot, expectedName: string, remote: StoredDocument, logContext?: LogOperationContext): Promise<boolean> {
     if (snapshot.identity.storage !== 'local' || remote.identity.storage !== 'drive') {
       throw new TypeError('A local document and verified Drive document are required');
     }
     const db = await openDatabase();
     const tx = db.transaction([DOCUMENTS, DRAFTS], 'readwrite');
-    const done = transactionDone(tx);
+    const done = transactionDone(tx, 'storage.write', logContext);
     const localKey = identityKey(snapshot.identity);
     const documents = tx.objectStore(DOCUMENTS);
     const local = await idbRequest<StoredDocument & { key: string } | undefined>(documents.get(localKey));
@@ -294,7 +325,7 @@ export const indexedDb = {
 
   async commitDriveDocument(
     document: StoredDocument, snapshot: DocumentSnapshot, preserveNewerDraft = false,
-    shouldCommit: () => boolean = () => true
+    shouldCommit: () => boolean = () => true, logContext?: LogOperationContext
   ): Promise<boolean> {
     if (document.identity.storage !== 'drive' || snapshot.identity.storage !== 'drive'
       || !sameIdentity(document.identity, snapshot.identity)) throw new TypeError('Drive document identities do not match');
@@ -302,7 +333,7 @@ export const indexedDb = {
     const db = await openDatabase();
     if (!shouldCommit()) return false;
     const tx = db.transaction([DOCUMENTS, DRAFTS], 'readwrite');
-    const done = transactionDone(tx);
+    const done = transactionDone(tx, 'storage.write', logContext);
     const key = identityKey(document.identity, document.accountId);
     const current = await idbRequest<StoredDocument & { key: string } | undefined>(tx.objectStore(DOCUMENTS).get(key));
     const draft = await idbRequest<DraftRecord | undefined>(tx.objectStore(DRAFTS).get(key));
@@ -454,11 +485,11 @@ export const indexedDb = {
     return true;
   },
 
-  async setPendingDriveFile(identity: DocumentIdentity, driveFileId: string, folderId: string): Promise<void> {
+  async setPendingDriveFile(identity: DocumentIdentity, driveFileId: string, folderId: string, logContext?: LogOperationContext): Promise<void> {
     if (identity.storage !== 'local') throw new TypeError('Only local documents can be transferred');
     const db = await openDatabase();
     const tx = db.transaction(DOCUMENTS, 'readwrite');
-    const done = transactionDone(tx);
+    const done = transactionDone(tx, 'storage.write', logContext);
     const store = tx.objectStore(DOCUMENTS);
     const key = identityKey(identity);
     const row = await idbRequest<StoredDocument & { key: string } | undefined>(store.get(key));

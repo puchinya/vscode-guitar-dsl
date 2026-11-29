@@ -34,14 +34,37 @@ test('Drive file HTTP records share correlation IDs and omit private request and
     group.push(record);
     groups.set(record.correlationId!, group);
   }
-  assert.equal(groups.size, 3);
+  assert.equal(groups.size, 1);
   for (const group of groups.values()) {
-    assert.equal(group.length, 4);
-    assert.ok(group.some(record => record.category === 'DriveHTTP' && record.outcome === 'started'));
-    assert.ok(group.some(record => record.category === 'DriveHTTP' && record.outcome === 'success'));
-    assert.ok(group.some(record => record.category === 'DriveFiles' && record.outcome === 'started'));
-    assert.ok(group.some(record => record.category === 'DriveFiles' && record.outcome === 'success'));
+    assert.equal(group.length, 12);
+    assert.equal(group.filter(record => record.category === 'DriveHTTP' && record.outcome === 'started').length, 3);
+    assert.equal(group.filter(record => record.category === 'DriveHTTP' && record.outcome === 'success').length, 3);
+    assert.equal(group.filter(record => record.category === 'DriveFiles' && record.outcome === 'started').length, 3);
+    assert.equal(group.filter(record => record.category === 'DriveFiles' && record.outcome === 'success').length, 3);
   }
+});
+
+test('a caller Drive operation context propagates through metadata, content, and verified metadata', async () => {
+  const records: LogRecord[] = [];
+  const logger = createDeveloperLogger(record => records.push(record), { sessionId: '123e4567-e89b-12d3-a456-426614174013' });
+  const api = new GoogleDriveApi({ tokenForRequest: () => 'private-access-token' } as unknown as GoogleOAuth, logger);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    if (url.searchParams.has('alt')) return new Response('private score source', { status: 200 });
+    return new Response(JSON.stringify({
+      id: 'private-drive-file-id', name: 'private-song.guitardsl', mimeType: 'text/plain', version: '1',
+      modifiedTime: 'private-time', parents: ['private-folder-id'], trashed: false
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  const context = { correlationId: '123e4567-e89b-12d3-a456-426614174015', generation: 7, operationNumber: 42 };
+  try { await api.getFile('private-drive-file-id', undefined, () => true, context); }
+  finally { globalThis.fetch = originalFetch; }
+
+  assert.equal(records.length, 12);
+  assert.ok(records.every(record => record.correlationId === context.correlationId
+    && record.generation === 7 && record.operationNumber === 42));
+  assert.equal(JSON.stringify(records).includes('private-access-token'), false);
 });
 
 test('Drive appData communications use their own category and safe operation names', async () => {
@@ -53,6 +76,31 @@ test('Drive appData communications use their own category and safe operation nam
   assert.deepEqual(records.map(record => record.category), ['DriveHTTP', 'DriveAppData', 'DriveHTTP', 'DriveAppData']);
   assert.ok(records.every(record => record.operation === 'appdata.read'));
   assert.equal(JSON.stringify(records).includes('private-appdata-token'), false);
+});
+
+test('appData read shares its runtime correlation ID with all HTTP and readback requests', async () => {
+  const records: LogRecord[] = [];
+  const logger = createDeveloperLogger(record => records.push(record), { sessionId: '123e4567-e89b-12d3-a456-426614174014' });
+  const file = { id: 'private-state-file', name: 'guitardsl-state-v1.json', mimeType: 'application/json',
+    createdTime: 'private-time', version: '1', modifiedTime: 'private-time' };
+  const state = { schemaVersion: 1, selectedFolderId: null, folderPrompt: 'unasked', openDriveFileIds: [], activeDriveFileId: null, recentDriveFileIds: [] };
+  const store = new DriveAppDataStore(
+    { tokenForRequest: () => 'private-appdata-token' } as unknown as GoogleOAuth,
+    async input => {
+      const url = new URL(String(input));
+      if (url.searchParams.get('alt') === 'media') return new Response(JSON.stringify(state), { status: 200 });
+      if (url.searchParams.has('q')) return new Response(JSON.stringify({ files: [file] }), { status: 200 });
+      return new Response(JSON.stringify(file), { status: 200 });
+    }, logger
+  );
+  assert.equal((await store.load())?.file.id, 'private-state-file');
+  assert.equal(new Set(records.map(record => record.correlationId)).size, 1);
+  assert.equal(records.filter(record => record.category === 'DriveHTTP' && record.outcome === 'started').length, 4);
+  assert.equal(records.filter(record => record.category === 'DriveAppData' && record.outcome === 'success').length, 4);
+  const serialized = JSON.stringify(records);
+  for (const privateValue of ['private-appdata-token', 'private-state-file', 'guitardsl-state-v1.json', 'private-time']) {
+    assert.equal(serialized.includes(privateValue), false, privateValue);
+  }
 });
 
 test('Drive appData records an HTTP status and stale-generation reason when a response arrives late', async () => {

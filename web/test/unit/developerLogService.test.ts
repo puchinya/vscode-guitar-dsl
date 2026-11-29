@@ -9,25 +9,70 @@ class MemoryLogDatabase implements DeveloperLogDatabase {
   nextSequence = 1;
   records: LogRecord[] = [];
   failAppend = false;
+  metadataCalls = 0;
+  contentLoads = 0;
+  metadataGate?: Promise<void>;
+  appendGate?: { started(): void; wait: Promise<void> };
+  clearGate?: { started(): void; wait: Promise<void> };
+
+  async metadata(): Promise<Pick<DeveloperLogDatabaseState, 'generation' | 'count' | 'latestSequence'>> {
+    this.metadataCalls += 1;
+    const gate = this.metadataGate;
+    if (gate) { this.metadataGate = undefined; await gate; }
+    return { generation: this.generation, count: this.records.length, latestSequence: this.nextSequence - 1 };
+  }
 
   async load(limit: number): Promise<DeveloperLogDatabaseState> {
+    this.contentLoads += 1;
     const records = this.records.slice(-limit);
     return { generation: this.generation, count: this.records.length, latestSequence: this.nextSequence - 1, records };
   }
 
+  async loadAfter(sequence: number, limit: number): Promise<DeveloperLogDatabaseState> {
+    const records = this.records.filter(record => (record.sequence ?? 0) > sequence).slice(0, limit);
+    return { generation: this.generation, count: this.records.length,
+      latestSequence: records.at(-1)?.sequence ?? sequence, records };
+  }
+
   async append(generation: number, records: readonly LogRecord[]): Promise<AppendResult> {
+    const gate = this.appendGate;
+    if (gate) { this.appendGate = undefined; gate.started(); await gate.wait; }
     if (generation !== this.generation) return { kind: 'stale', generation: this.generation };
     if (this.failAppend) throw new DOMException('fixture storage failure', 'UnknownError');
-    for (const record of records) this.records.push({ ...record, sequence: this.nextSequence++ });
+    const sequences: number[] = [];
+    for (const record of records) {
+      const sequence = this.nextSequence++;
+      sequences.push(sequence);
+      this.records.push({ ...record, sequence });
+    }
     if (this.records.length > 10_000) this.records = this.records.slice(-10_000);
-    return { kind: 'committed', generation: this.generation, latestSequence: this.nextSequence - 1, count: this.records.length };
+    return { kind: 'committed', generation: this.generation, latestSequence: this.nextSequence - 1,
+      count: this.records.length, sequences };
   }
 
   async clear(): Promise<number> {
     this.generation += 1;
     this.records = [];
-    return this.generation;
+    const generation = this.generation;
+    const gate = this.clearGate;
+    if (gate) { this.clearGate = undefined; gate.started(); await gate.wait; }
+    return generation;
   }
+}
+
+class TestBroadcastChannel {
+  static instances: TestBroadcastChannel[] = [];
+  onmessage: ((this: BroadcastChannel, event: MessageEvent) => unknown) | null = null;
+  constructor(_name: string) { TestBroadcastChannel.instances.push(this); }
+  postMessage(_message: unknown): void {}
+  close(): void {}
+  dispatch(data: unknown): void { this.onmessage?.call(this as unknown as BroadcastChannel, { data } as MessageEvent); }
+}
+
+function deferred(): { promise: Promise<void>; resolve(): void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
 }
 
 test('caps the uncommitted queue and flushes safe rows without blocking emit', async () => {
@@ -59,6 +104,127 @@ test('discards a tab-local pre-Clear batch after another tab advances the genera
     assert.equal(database.records.length, 0);
     assert.equal(second.snapshot().droppedCount, 1);
   } finally { first.dispose(); second.dispose(); }
+});
+
+test('keeps a new-generation row after a remote Clear and never mixes it with the old queued batch', async () => {
+  const database = new MemoryLogDatabase();
+  const first = createDeveloperLogService(database);
+  const second = createDeveloperLogService(database);
+  try {
+    await Promise.all([first.start(), second.start()]);
+    second.logger.emit({ event: 'drive.connect.result', level: 'INFO', operation: 'oauth.connect', outcome: 'success' });
+    assert.equal(await first.clear(), true);
+    await second.refresh();
+    second.logger.emit({ event: 'drive.picker.result', level: 'INFO', operation: 'picker.open', outcome: 'cancelled' });
+    assert.equal(await second.flush(), true);
+    assert.equal(database.records.length, 1);
+    assert.equal(database.records[0].event, 'drive.picker.result');
+    assert.equal(database.records[0].sequence, 1);
+    assert.equal(second.snapshot().droppedCount, 1);
+  } finally { first.dispose(); second.dispose(); }
+});
+
+test('drops pre-initialization records instead of binding them to the generation loaded after Clear', async () => {
+  const database = new MemoryLogDatabase();
+  const initialization = deferred();
+  database.metadataGate = initialization.promise;
+  const service = createDeveloperLogService(database);
+  try {
+    const started = service.start();
+    service.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success' });
+    assert.equal(service.snapshot().droppedCount, 1);
+    assert.equal(await service.clear(), true);
+    initialization.resolve();
+    await started;
+    service.logger.emit({ event: 'drive.picker.result', level: 'INFO', operation: 'picker.cancel', outcome: 'cancelled' });
+    assert.equal(await service.flush(), true);
+    assert.equal(database.generation, 1);
+    assert.equal(database.records.length, 1);
+    assert.equal(database.records[0].event, 'drive.picker.result');
+    assert.equal(database.records[0].sequence, 1);
+    assert.equal(service.snapshot().droppedCount, 1);
+  } finally { service.dispose(); }
+});
+
+test('serializes an in-flight old append with Clear and preserves a new-generation row', async () => {
+  const database = new MemoryLogDatabase();
+  const appendStarted = deferred();
+  const appendRelease = deferred();
+  database.appendGate = { started: appendStarted.resolve, wait: appendRelease.promise };
+  const service = createDeveloperLogService(database);
+  try {
+    await service.start();
+    service.logger.emit({ event: 'drive.http.result', level: 'INFO', operation: 'http.request', method: 'PATCH', status: 200, outcome: 'success' });
+    const oldFlush = service.flush();
+    await appendStarted.promise;
+    assert.equal(await service.clear(), true);
+    service.logger.emit({ event: 'drive.file.result', level: 'INFO', operation: 'file.update', outcome: 'success' });
+    appendRelease.resolve();
+    assert.equal(await oldFlush, false);
+    assert.equal(service.snapshot().queuedCount, 1);
+    assert.equal(await service.flush(), true);
+    assert.equal(database.generation, 1);
+    assert.equal(database.records.length, 1);
+    assert.equal(database.records[0].event, 'drive.file.result');
+    assert.equal(database.records[0].sequence, 1);
+    assert.equal(service.snapshot().droppedCount, 1);
+  } finally { service.dispose(); }
+});
+
+test('does not move back to an older generation when a remote Clear wins a local Clear race', async () => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel');
+  Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, writable: true, value: TestBroadcastChannel });
+  TestBroadcastChannel.instances = [];
+  const database = new MemoryLogDatabase();
+  const clearStarted = deferred();
+  const clearRelease = deferred();
+  database.clearGate = { started: clearStarted.resolve, wait: clearRelease.promise };
+  const service = createDeveloperLogService(database);
+  try {
+    await service.start();
+    const clearing = service.clear();
+    await clearStarted.promise;
+    database.generation = 2;
+    database.records = [];
+    TestBroadcastChannel.instances[0].dispatch({ type: 'clear', generation: 2, sequence: 0 });
+    clearRelease.resolve();
+    assert.equal(await clearing, true);
+    service.logger.emit({ event: 'drive.file.result', level: 'INFO', operation: 'file.update', outcome: 'success' });
+    assert.equal(await service.flush(), true);
+    assert.equal(database.generation, 2);
+    assert.equal(database.records.length, 1);
+    assert.equal(database.records[0].operation, 'file.update');
+  } finally {
+    service.dispose();
+    if (originalDescriptor) Object.defineProperty(globalThis, 'BroadcastChannel', originalDescriptor);
+    else Reflect.deleteProperty(globalThis, 'BroadcastChannel');
+  }
+});
+
+test('does not reload all rows for hidden appends and loads the latest rows on activation', async () => {
+  const database = new MemoryLogDatabase();
+  database.records = Array.from({ length: 10_000 }, (_, index) => ({
+    id: `row-${index}`, timestamp: new Date(index).toISOString(), level: 'INFO', category: 'Workspace',
+    event: 'workspace.operation.result', message: 'workspace.start', sessionId: 'test-session',
+    operation: 'workspace.start', outcome: 'success', operationNumber: index, sequence: index + 1
+  } as LogRecord));
+  database.nextSequence = 10_001;
+  const service = createDeveloperLogService(database);
+  try {
+    await service.start();
+    for (let batch = 0; batch < 4; batch += 1) {
+      for (let index = 0; index < 100; index += 1) {
+        service.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 10_000 + batch * 100 + index });
+      }
+      assert.equal(await service.flush(), true);
+    }
+    assert.equal(database.contentLoads, 0);
+    service.setVisible(true);
+    await new Promise(resolve => globalThis.setTimeout(resolve, 0));
+    assert.equal(database.contentLoads, 1);
+    assert.equal(service.snapshot().records.length, 10_000);
+    assert.equal(service.snapshot().records.at(-1)?.operationNumber, 10_399);
+  } finally { service.dispose(); }
 });
 
 test('reports persistence failure and drops the failed batch instead of throwing', async () => {
