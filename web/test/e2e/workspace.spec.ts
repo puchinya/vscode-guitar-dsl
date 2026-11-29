@@ -1067,6 +1067,9 @@ test('bounds a missing committed-frame lease ACK and safely reloads the retained
   const originalSrcdoc = await page.locator('#score-frame').getAttribute('srcdoc');
   const initialHistoryLength = await page.evaluate(() => history.length);
   const initialTab = await readFirstWorkspaceTab(page);
+  let mainNavigations = 0;
+  const mainFrame = page.mainFrame();
+  page.on('framenavigated', frame => { if (frame === mainFrame) mainNavigations += 1; });
 
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
   await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.leaseAcknowledged?.workspaceLockIds.length ?? 0)
@@ -1089,6 +1092,14 @@ test('bounds a missing committed-frame lease ACK and safely reloads the retained
   await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'false');
   await expect(page.locator('#preview-state')).toHaveText('Preview failed');
   await expect(page.locator('#preview-safe-reload')).toBeVisible();
+
+  const appUrl = page.url();
+  await page.locator('#preview-safe-reload').click();
+  await expect(page.locator('#app-message')).toContainText('Preview playback could not be stopped.');
+  expect(page.url()).toBe(appUrl);
+  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength);
+  expect(mainNavigations).toBe(0);
+  await expectEditorSource(page, 'title: Committed frame ACK loss\n\n[Verse]\nE | B | C#m | A |\n');
 
   await setPreviewAckDrop(page, false);
   const reloaded = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
