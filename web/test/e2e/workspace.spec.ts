@@ -837,6 +837,111 @@ test('keeps BFCache audio locks independent across held Ready, unlock, and the n
   await expect(preview.locator('#btn-play')).toBeEnabled();
 });
 
+test('reconciles a settled Preview when BFCache restores the bootstrap while Source view is hidden', async ({ page }) => {
+  test.setTimeout(30_000);
+  await installFakeAudio(page);
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const source = 'title: BFCache bootstrap restore\n\n[Verse]\nC | G | Am | F |\n';
+  await editor.fill(source);
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', /^local:/);
+  await expect(preview.locator('.spread-sheet svg').first()).toBeAttached();
+  const tab = await readFirstWorkspaceTab(page);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(tab!.revision));
+  await recordAudioTimeline(page);
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  const startsBeforeRestore = (await readAudioTimeline(page)).filter(event =>
+    event.kind === 'oscillator-started' && event.scope === 'preview').length;
+  const settled = await readPreviewDeliveryTestState(page);
+  expect(settled?.acknowledged?.documentVersion).toBe(tab!.revision);
+  expect(settled?.inFlight).toBeUndefined();
+  expect(settled?.pending).toBeUndefined();
+  expect(settled?.activeLeaseId).toBeUndefined();
+  const initialAttemptSequence = settled!.attemptSequence;
+  const initialAttemptId = settled?.acknowledgedAttemptId;
+  const bootstrapSrcdoc = await page.locator('#score-frame').getAttribute('srcdoc');
+  expect(bootstrapSrcdoc).toBeTruthy();
+  const initialHistoryLength = await page.evaluate(() => history.length);
+  const appUrl = page.url();
+  const mainFrame = page.mainFrame();
+  const previewFrame = page.frames().find(frame => frame.parentFrame() === mainFrame);
+  expect(previewFrame).toBeTruthy();
+  let mainNavigations = 0;
+  let previewNavigations = 0;
+  page.on('framenavigated', frame => {
+    if (frame === mainFrame) mainNavigations += 1;
+    else if (frame === previewFrame) previewNavigations += 1;
+  });
+
+  await page.locator('#view-source').click();
+  await expect(page.locator('#workspace')).toHaveClass(/view-source/);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', true);
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'true');
+  await expect(preview.locator('#btn-pause')).toBeDisabled();
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.leaseAcknowledged?.workspaceLockIds.length)
+    .toBe(1);
+
+  await preview.locator('body').evaluate(body => {
+    body.replaceChildren();
+    body.dataset.previewDocumentUri = '';
+    body.dataset.previewDocumentVersion = '-1';
+    body.dataset.previewGeneration = '-1';
+    body.removeAttribute('data-preview-attempt-id');
+  });
+  await postPreviewReadyFromFrame(page, { documentUri: '', documentVersion: -1, previewGeneration: -1 });
+  await expect.poll(async () => {
+    const state = await readPreviewDeliveryTestState(page);
+    return state?.acknowledged?.documentUri === '' && state.acknowledged.documentVersion === -1
+      && state.acknowledged.previewGeneration === -1 && !state.inFlight;
+  }).toBe(true);
+  const bootstrapState = await readPreviewDeliveryTestState(page);
+  expect(bootstrapState?.pending).toBeUndefined();
+  expect(bootstrapState?.desired).toBeUndefined();
+  expect(bootstrapState?.renderedKey).toBeUndefined();
+  expect(bootstrapState?.desiredKey).toBeUndefined();
+  expect(bootstrapState?.attemptSequence).toBe(initialAttemptSequence);
+  expect(bootstrapState?.activeLeaseId).toBeUndefined();
+  const previewNavigationsAtBootstrap = previewNavigations;
+  await expect(preview.locator('.spread-sheet svg')).toHaveCount(0);
+
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
+  await expect(page.locator('#workspace')).toHaveClass(/view-source/);
+  await expect(preview.locator('.spread-sheet svg')).toHaveCount(0);
+
+  await page.locator('#view-score').click();
+  await expect(page.locator('#workspace')).toHaveClass(/view-score/);
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', /^local:/);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(tab!.revision));
+  await expect(preview.locator('.spread-sheet svg').first()).toBeAttached();
+  await expect.poll(async () => {
+    const state = await readPreviewDeliveryTestState(page);
+    return state?.acknowledged?.documentVersion === tab!.revision && !state.inFlight && !state.pending
+      && state.attemptSequence === initialAttemptSequence + 1;
+  }).toBe(true);
+  const restored = await readPreviewDeliveryTestState(page);
+  expect(restored?.acknowledgedAttemptId).toBeTruthy();
+  expect(restored?.acknowledgedAttemptId).not.toBe(initialAttemptId);
+  expect(restored?.renderedKey).toBe(restored?.desiredKey);
+  expect(restored?.activeLeaseId).toBeUndefined();
+  expect(restored?.leaseAcknowledged?.workspaceLockIds).toEqual([]);
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'false');
+  await expect(preview.locator('#btn-play')).toBeEnabled();
+  await expect(preview.locator('#btn-pause')).toBeDisabled();
+  expect((await readAudioTimeline(page)).filter(event =>
+    event.kind === 'oscillator-started' && event.scope === 'preview')).toHaveLength(startsBeforeRestore);
+  expect(await page.locator('#score-frame').getAttribute('srcdoc')).toBe(bootstrapSrcdoc);
+  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength);
+  expect(page.url()).toBe(appUrl);
+  expect(mainNavigations).toBe(0);
+  expect(previewNavigations).toBe(previewNavigationsAtBootstrap);
+});
+
 test('fails closed after a lost lease-state ACK, then retries with a fresh attempt and rejects stale acknowledgements', async ({ page }) => {
   test.setTimeout(30_000);
   await page.goto('/?welcome=1');
@@ -2980,6 +3085,7 @@ type PreviewDeliveryTestState = {
   };
   activeLeaseId?: string;
   readyRecoveryRequestCount: number;
+  attemptSequence: number;
   renderedKey?: string;
   desiredKey?: string;
   failed: boolean;

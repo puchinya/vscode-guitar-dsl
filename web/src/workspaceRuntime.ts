@@ -672,6 +672,7 @@ if (import.meta.env.DEV) {
       leaseAcknowledged?: { identity: PreviewDocumentIdentity; attemptId: string; revision: number; leaseId?: string; workspaceLockIds: string[] };
       activeLeaseId?: string;
       readyRecoveryRequestCount: number;
+      attemptSequence: number;
       renderedKey?: string;
       desiredKey?: string;
       failed: boolean;
@@ -701,6 +702,7 @@ if (import.meta.env.DEV) {
     leaseAcknowledged: previewLeaseStateAcknowledged && { ...previewLeaseStateAcknowledged },
     activeLeaseId: progressionAudioLease.activeLeaseId,
     readyRecoveryRequestCount: previewReadyRecoveryRequestCount,
+    attemptSequence: previewDocumentAttemptSequence,
     renderedKey: renderedPreview?.key,
     desiredKey: desiredPreviewRender?.key,
     failed: previewRenderFailed
@@ -1873,14 +1875,16 @@ function handlePreviewDocumentReady(identity: PreviewDocumentIdentity, attemptId
     } else if (!attemptId && isPreviewBootstrapIdentity(identity)) {
       previewFrameRestorePending = false;
       previewFrameRestoreExpected = undefined;
-      const pendingRestore = previewDocumentUpdateInFlight;
       clearPreviewDeliveryWatchdog();
-      if (pendingRestore) pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate ?? pendingRestore;
+      pendingPreviewDocumentUpdate = undefined;
+      latestDesiredPreviewDocumentUpdate = undefined;
       previewDocumentUpdateInFlight = undefined;
       previewFrameReadyIdentity = identity;
       previewFrameReadyAttemptId = undefined;
       previewLeaseStateAcknowledged = undefined;
       renderedPreview = undefined;
+      desiredPreviewRender = undefined;
+      previewRetryRequested = false;
       window.clearTimeout(previewFrameReadyCheckTimer);
       previewFrameReadyCheckTimer = 0;
       const tab = activeTab();
