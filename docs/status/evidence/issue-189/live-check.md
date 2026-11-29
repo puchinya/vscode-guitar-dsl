@@ -30,6 +30,7 @@ Environment: macOS arm64, Node 26.7.0.
 - `npm ci`: PASS.
 - `npm run build:web`: PASS; existing Vite warning for the ~1.14 MB `workspaceRuntime` chunk.
 - Focused Chromium E2E (`frame-ancestors`, sandboxed document replacement/audio cleanup, top-level Back/Forward, Preview close): 4/4 PASS.
-- `npm run test:web`: unit 87/87 PASS; Playwright 321/322 PASS. The sole failure is the unchanged Issue #178 WebKit snackbar timing test at `web/test/e2e/workspace.spec.ts:3151`, which expected `#app-message` to remain visible after 3.5 seconds during the parallel suite. The command exits 1. Running that exact test alone with `--workers=1 --project=webkit` passed 1/1.
+- Focused WebKit Preview audio lifecycle regression repeated 10 times: 10/10 PASS. Final tree focused regression repeated three times per engine: Chromium/WebKit 6/6 PASS after waiting for the current document revision and generation across the source render debounce.
+- `npm run test:web`: unit 87/87 PASS; Playwright 321/322 PASS. All Issue #189 browser cases passed in Chromium and WebKit. The sole full-suite failure was an unrelated WebKit Drive menu test timing out while waiting for “Connect to Google Drive” during parallel execution; the same test passed alone with `--workers=1 --project=webkit` (1/1).
 - `npm run check:help`, `npm run check:ai`: PASS.
 - The focused history test records a `back_forward` navigation, zero beforeunload dialogs, and zero `Session History Item Has Been Marked Skippable` warnings after the fix.

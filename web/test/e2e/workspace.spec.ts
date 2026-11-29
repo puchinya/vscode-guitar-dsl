@@ -550,12 +550,29 @@ test('sandboxed Preview document replacement disposes old playback before new pl
   });
   const readAudioEvents = () => page.evaluate(() =>
     (window as Window & { __issue189AudioEvents?: Array<{ kind: string; id: string }> }).__issue189AudioEvents ?? []);
+  const waitForCurrentPreviewToSettle = async () => {
+    await expect.poll(async () => {
+      const tab = await readFirstWorkspaceTab(page);
+      const identity = await previewBody.evaluate(body => ({
+        version: body.dataset.previewDocumentVersion,
+        ready: body.dataset.previewInteractionsReady
+      }));
+      return Boolean(tab && identity.version === String(tab.revision) && identity.ready === 'true');
+    }).toBe(true);
+    const tab = await readFirstWorkspaceTab(page);
+    const generation = await previewBody.getAttribute('data-preview-generation');
+    // Let the 250 ms source render debounce and the frame-ready handshake finish before playback starts.
+    await page.waitForTimeout(350);
+    await expect(previewBody).toHaveAttribute('data-preview-document-version', String(tab!.revision));
+    await expect(previewBody).toHaveAttribute('data-preview-generation', generation ?? '');
+    await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+  };
   const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
   const preview = page.frameLocator('#score-frame');
   const previewBody = preview.locator('body');
   const firstSource = `title: Preview playback before redraw\n\n[Verse]\n${Array.from({ length: 8 }, () => 'C | G | Am | F |').join('\n')}\n`;
   await editor.fill(firstSource);
-  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+  await waitForCurrentPreviewToSettle();
   await preview.locator('#btn-play').click();
   await expect(preview.locator('#btn-pause')).toBeEnabled();
   await expect.poll(async () => (await readAudioEvents()).filter(event => event.kind === 'created').length).toBe(1);
@@ -564,6 +581,7 @@ test('sandboxed Preview document replacement disposes old playback before new pl
   const secondSource = `title: Preview playback after redraw\n\n[Verse]\n${Array.from({ length: 8 }, () => 'D | A | Bm | G |').join('\n')}\n`;
   await editor.fill(secondSource);
   await expect.poll(async () => Number(await previewBody.getAttribute('data-preview-document-version'))).toBeGreaterThan(firstVersion);
+  await waitForCurrentPreviewToSettle();
   await expect.poll(async () => (await readAudioEvents()).filter(event => event.kind === 'closed').length).toBe(1);
   await expect(preview.locator('#btn-play')).toBeEnabled();
 
