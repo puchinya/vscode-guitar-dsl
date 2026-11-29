@@ -1717,6 +1717,8 @@ function reportPreviewDocumentFailure(
   pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate;
   previewDocumentUpdateInFlight = undefined;
   previewRetryRequested = false;
+  previewLeaseStateRevision += 1;
+  previewLeaseStateAcknowledged = undefined;
   previewAudioLockAcknowledged = false;
   clearPreviewDeliveryWatchdog();
   previewRenderFailed = true;
