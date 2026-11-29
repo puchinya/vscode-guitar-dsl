@@ -569,3 +569,10 @@
 - [ ] **変則チューニング・7 弦のコードダイアグラム**: `chord` 定義と自動判定は 6 弦の標準チューニングのみ対応。
 - [ ] **Audio MIRでの高度な記譜の推定**: ローカルAudio MIRは転調・テンポ変化・拍子・奏法・強弱を推定しない（従来の範囲の DSL を出力する）。
 - [ ] **Guitar Pro 8 TAB 意味論の拡張**: 声部2〜4、長い音価、複雑な連符、部分カポ、追加奏法を既存の共有モデル階層へ追加する。
+
+
+### Cloudflare operational configuration (#189, 2026-11-29)
+
+- **管理設定確認済み**: zone active、Always Use HTTPS on、SSL Full、app apex の Previews 有効、dev 紹介サイトの custom domain、公開フォント CORS と frame-ancestors の既存2ルール (version 1) を API で確認。変更不要。
+- **未検証**: 公開 app host への curl は作業環境の DNS 解決失敗 (exit 6)。HTTP ヘッダー・sandbox font load・ブラウザ履歴/警告・production version の比較は未確認。本番紹介サイトの明示 custom domain は今回の一覧に存在せず、既存の production release 手順に従う。
+- **手順書**: [Cloudflare 設定・運用手順](../agents/cloudflare.md)。#189 のコード修正・E2E・live acceptance は残件。
