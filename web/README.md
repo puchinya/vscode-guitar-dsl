@@ -58,3 +58,7 @@ git push origin vX.Y.Z
 Only then inspect `Deploy Web to Cloudflare Workers`, the production version of `guitardsl` and `https://guitardsl.app`. Build/auth/permission/tag validation failures stop deployment without a fallback. Avoid environment rules that reject the intended release tags. The workflow matches all pushed tags: protect tag creation or require production reviewers to authorize releases.
 
 **Operational caveat:** Workers Previews uses the same named Worker with separate Preview versions; runtime settings/bindings must be assessed independently if server-side resources are ever added. The current Web SPA does not add such resources.
+
+### Cloudflare response-header operational configuration
+
+See [Cloudflare 設定・運用手順](../docs/agents/cloudflare.md) for the canonical operational runbook: zone-level public-font CORS and framing protection (#189), exact rule IDs/expressions, HTTPS and custom domains, release environments, API/HTTP/browser verification, and rollback. Do not duplicate these headers in static assets or create duplicate rules. The guide records configuration readback separately from live HTTP verification.
