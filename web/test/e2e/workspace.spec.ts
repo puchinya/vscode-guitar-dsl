@@ -265,6 +265,54 @@ test('closing Welcome invalidates a delayed viewport capture', async ({ page }) 
   await expect(page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true })).toHaveAttribute('aria-selected', 'true');
 });
 
+test('a delayed view-mode response after BFCache suspension cannot change mode or persist layout', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  await expect(page.frameLocator('#score-frame').locator('.spread-sheet svg').first()).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    return Boolean(await indexedDb.getValue('settings', 'web-layout-v1'));
+  })).toBe(true);
+  await page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    const original = indexedDb.setValue.bind(indexedDb);
+    const target = window as Window & { __issue196LayoutWriteCount?: number };
+    target.__issue196LayoutWriteCount = 0;
+    indexedDb.setValue = async (...args) => {
+      if (args[0] === 'settings' && args[1] === 'web-layout-v1') {
+        target.__issue196LayoutWriteCount = (target.__issue196LayoutWriteCount ?? 0) + 1;
+      }
+      return original(...args);
+    };
+  });
+  await page.waitForTimeout(350);
+  await expect(page.locator('#workspace')).toHaveClass(/view-split/);
+  await holdPreviewMessage(page, 'previewViewportStateCheckAcknowledged');
+  await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('#view-source')?.click();
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+  });
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196PreviewMessageHeld?: boolean;
+  }).__issue196PreviewMessageHeld)).toBe(true);
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', true);
+  await expect(page.locator('#workspace')).toHaveClass(/view-split/);
+  await page.waitForTimeout(300);
+  const suspendedWrites = await page.evaluate(() => (window as Window & {
+    __issue196LayoutWriteCount?: number;
+  }).__issue196LayoutWriteCount ?? 0);
+
+  await releasePreviewMessage(page);
+  await page.waitForTimeout(350);
+  await expect(page.locator('#workspace')).toHaveClass(/view-split/);
+  expect(await page.evaluate(() => (window as Window & {
+    __issue196LayoutWriteCount?: number;
+  }).__issue196LayoutWriteCount ?? 0)).toBe(suspendedWrites);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
+});
+
 test('Welcome document switches reuse a current Preview and report no unexpected console errors', async ({ page }, testInfo) => {
   const runtimeErrors: string[] = [];
   const consoleErrors = collectConsoleErrors(page);
@@ -1780,7 +1828,7 @@ async function installDriveBrowserMock(page: Page, accountSequence: string[], op
 
 async function installStatefulDriveSaveMock(
   page: Page,
-  options: { holdPatch?: boolean; patchStatus?: number; readbackMismatch?: boolean; includeMoveTarget?: boolean } = {}
+  options: { holdPatch?: boolean; holdTrash?: boolean; patchStatus?: number; readbackMismatch?: boolean; includeMoveTarget?: boolean } = {}
 ): Promise<{
   patchCalls: { fileId: string; source: string }[];
   metadataPatchCalls: { fileId: string; body: Record<string, unknown> }[];
@@ -1788,6 +1836,8 @@ async function installStatefulDriveSaveMock(
   moveCalls: { fileId: string; addParents: string | null; removeParents: string | null }[];
   patchStarted: Promise<void>;
   releasePatch(): void;
+  trashStarted: Promise<void>;
+  releaseTrash(): void;
   advanceVersion(source?: string): void;
   setMoveTargetState(state: { parents?: string[]; trashed?: boolean }): void;
   get createCount(): number;
@@ -1822,6 +1872,10 @@ async function installStatefulDriveSaveMock(
   const patchStarted = new Promise<void>(resolve => { startPatch = resolve; });
   let releasePatch!: () => void;
   const patchGate = new Promise<void>(resolve => { releasePatch = resolve; });
+  let startTrash!: () => void;
+  const trashStarted = new Promise<void>(resolve => { startTrash = resolve; });
+  let releaseTrash!: () => void;
+  const trashGate = new Promise<void>(resolve => { releaseTrash = resolve; });
   const headers = {
     'access-control-allow-origin': '*',
     'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
@@ -1902,7 +1956,13 @@ async function installStatefulDriveSaveMock(
         const removeParents = url.searchParams.get('removeParents');
         if (addParents || removeParents) moveCalls.push({ fileId: 'drive-save', addParents, removeParents });
         if (typeof body.name === 'string') remoteName = body.name;
-        if (typeof body.trashed === 'boolean') trashed = body.trashed;
+        if (typeof body.trashed === 'boolean') {
+          trashed = body.trashed;
+          if (body.trashed) {
+            startTrash();
+            if (options.holdTrash) await trashGate;
+          }
+        }
         version += 1;
         return route.fulfill({ headers, json: {
           id: 'drive-save', name: remoteName, mimeType: 'text/plain', version: String(version),
@@ -1949,7 +2009,7 @@ async function installStatefulDriveSaveMock(
     return route.fulfill({ status: 404, headers, json: { error: 'unhandled test Drive request' } });
   });
   return {
-    patchCalls, metadataPatchCalls, copyCalls, moveCalls, patchStarted, releasePatch,
+    patchCalls, metadataPatchCalls, copyCalls, moveCalls, patchStarted, releasePatch, trashStarted, releaseTrash,
     advanceVersion: source => { version += 1; if (source !== undefined) remoteSource = source; },
     setMoveTargetState: state => { moveTarget = { ...moveTarget, ...state }; },
     get createCount() { return createCount; }
@@ -6742,6 +6802,72 @@ test('trashing a dirty Drive score keeps the draft in a local copy', async ({ pa
   expect(local?.source).toBe(draftSource);
   expect(drive.patchCalls).toEqual([]);
   expect(drive.metadataPatchCalls).toContainEqual({ fileId: 'drive-save', body: { trashed: true } });
+});
+
+test('closing a Drive tab preserves its selected local copy when trash conversion wins the Preview stop race', async ({ page }) => {
+  const drive = await installStatefulDriveSaveMock(page, { holdTrash: true });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/');
+  await seedDriveSessions(page, [{
+    accountId: 'account-a', fileId: 'drive-save', name: 'Song.guitardsl', source: 'title: Drive saved\n'
+  }]);
+  await performAccountAction(page);
+  await page.locator('#storage-drive').click();
+  const row = page.locator('.drive-library-entry[data-file-id="drive-save"]');
+  await expect(row).toBeVisible();
+  const scoreTab = page.getByRole('tab', { name: 'Song.guitardsl', exact: true });
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  const previewBody = page.frameLocator('#score-frame').locator('body');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', 'drive:account-a:drive-save');
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+
+  const initialDraft = 'title: Draft before conversion\n';
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill(initialDraft);
+  await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+  const trashPrompt = page.waitForEvent('dialog').then(dialog => dialog.accept());
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move to trash', exact: true }).click();
+  await trashPrompt;
+  await drive.trashStarted;
+
+  await holdPreviewStopAcknowledgement(page);
+  await page.getByRole('button', { name: 'Close Song.guitardsl', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196PreviewStopHeld?: boolean;
+  }).__issue196PreviewStopHeld)).toBe(true);
+
+  const latestDraft = 'title: Draft after local copy creation\n\n[Verse]\nC | G | Am | F |\n';
+  await page.evaluate((source: string) => {
+    const replace = (window as Window & { __guitarDslReplaceSource?: (value: string) => boolean }).__guitarDslReplaceSource;
+    if (!replace?.(source)) throw new Error('Could not edit the score while Preview stop was pending.');
+  }, latestDraft);
+  await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+
+  drive.releaseTrash();
+  const readConvertedTab = () => page.evaluate((source: string) => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{
+      identity: { storage: 'local' | 'drive'; fileId: string };
+      accountId?: string;
+      source: string;
+    }>;
+  }).__guitarDslReadTabs?.().find(tab => tab.identity.storage === 'local' && tab.source === source), latestDraft);
+  await expect.poll(async () => (await readConvertedTab())?.identity.storage).toBe('local');
+  const localTab = await readConvertedTab();
+  expect(localTab?.identity.storage).toBe('local');
+  const localCopyTab = page.getByRole('tab', { name: 'Song (local copy).guitardsl', exact: true });
+  await expect(localCopyTab).toHaveAttribute('aria-selected', 'true');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', `local:${localTab!.identity.fileId}`);
+  await expect(previewBody.locator('.spread-sheet svg').first()).toBeVisible();
+  await expect.poll(() => readDraftForTab(page, localTab!.identity, localTab!.accountId)).toEqual({
+    source: latestDraft, revision: expect.any(Number)
+  });
+
+  await releasePreviewStopAcknowledgement(page);
+  await expect(localCopyTab).toBeVisible();
+  await expect(localCopyTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Song.guitardsl', exact: true })).toHaveCount(0);
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', `local:${localTab!.identity.fileId}`);
+  expect((await readDraftForTab(page, localTab!.identity))?.source).toBe(latestDraft);
 });
 
 test('waits for an in-flight Drive save before trashing and prevents another save to the trashed ID', async ({ page }) => {

@@ -447,6 +447,7 @@ function capturePageCacheBaseline(): void {
 function suspendWorkspaceForBfcache(): void {
   if (runtimeDisposed) return;
   workspaceOperationGeneration += 1;
+  workspaceModeTransitionSequence += 1;
   capturePageCacheBaseline();
   if (pageCacheSuspended) return;
   if (previewTimer) {
@@ -476,6 +477,7 @@ function suspendWorkspaceForBfcache(): void {
 async function resumeWorkspaceFromBfcache(): Promise<void> {
   if (runtimeDisposed || !pageCacheSuspended) return;
   workspaceOperationGeneration += 1;
+  workspaceModeTransitionSequence += 1;
   const resumeGeneration = workspaceOperationGeneration;
   const baseline = pageCacheBaseline;
   const tabs = [...state.tabs];
@@ -2123,16 +2125,23 @@ function saveLayoutNow(): void {
 }
 
 async function setWorkspaceViewMode(mode: WorkspaceViewMode, persist = true): Promise<void> {
+  if (runtimeDisposed || pageCacheSuspended || reloadPreparationActive) return;
   workspaceViewSelectionSequence += 1;
+  const operationGeneration = workspaceOperationGeneration;
+  const preparationGeneration = updatePreparationGeneration;
   const transitionSequence = ++workspaceModeTransitionSequence;
+  const transitionIsCurrent = () => !runtimeDisposed && !pageCacheSuspended && !reloadPreparationActive
+    && workspaceOperationIsCurrent(operationGeneration)
+    && updatePreparationGeneration === preparationGeneration
+    && transitionSequence === workspaceModeTransitionSequence;
   const previousMode = state.viewMode;
   const tabBeforeChange = activeTab();
   if (mode === 'source' && previousMode !== 'source' && tabBeforeChange && state.activeView === 'document') {
     const viewport = await requestPreviewViewportState(tabBeforeChange);
-    if (transitionSequence !== workspaceModeTransitionSequence) return;
+    if (!transitionIsCurrent()) return;
     savePreviewViewportState(tabBeforeChange, viewport);
   }
-  if (transitionSequence !== workspaceModeTransitionSequence) return;
+  if (!transitionIsCurrent()) return;
   state.viewMode = mode;
   applySplitRatio();
   if (persist) saveLayoutSoon();
@@ -2488,10 +2497,13 @@ function stopPreviewBeforeClosingTab(tab: OpenTab): Promise<void> {
 
 async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: () => boolean = () => true): Promise<void> {
   const operationGeneration = workspaceOperationGeneration;
-  const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration) && sessionIsCurrent();
   const key = tabKey(tab);
+  const identity = { ...tab.document.identity };
+  const accountId = tab.accountId;
+  const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration) && sessionIsCurrent()
+    && state.tabs.includes(tab) && tabKey(tab) === key && sameTabIdentity(tab, identity, accountId);
   const closeStartRevision = tab.revision;
-  if (!operationIsCurrent() || !state.tabs.includes(tab)) return;
+  if (!operationIsCurrent()) return;
   if (state.activeKey === key && !editorReadyForDocumentChange()) return;
   if (progressionAudioLease.activeSessionUri === activeIdentityLabel(tab)) await stopCandidateAudition();
   if (!operationIsCurrent()) return;
@@ -2500,7 +2512,7 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
     while (true) {
       if (state.activeKey === key && !editorReadyForDocumentChange()) return;
       const revision = tab.revision;
-      if (!await saveDraftNow(tab)) return;
+      if (!await saveDraftNow(tab, operationIsCurrent)) return;
       if (!operationIsCurrent()) return;
       if (state.activeKey === key && !editorReadyForDocumentChange()) return;
       if (tab.revision === revision) break;
@@ -2527,7 +2539,7 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
     while (true) {
       if (state.activeKey === key && !editorReadyForDocumentChange()) return;
       const revision = tab.revision;
-      if (!await saveDraftNow(tab)) return;
+      if (!await saveDraftNow(tab, operationIsCurrent)) return;
       if (!operationIsCurrent()) return;
       if (state.activeKey === key && !editorReadyForDocumentChange()) return;
       if (tab.revision === revision && !draftWrites.has(key)) break;
@@ -2556,12 +2568,13 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
     else pendingPreviewRender = undefined;
     renderAll({ preview: 'preserve' });
   } else renderAll();
-  await persistSessions(tab.accountId ? [tab.accountId] : []);
+  await persistSessions(accountId ? [accountId] : []);
 }
 
-async function saveDraftNow(tab: OpenTab): Promise<boolean> {
+async function saveDraftNow(tab: OpenTab, isApplicable: () => boolean = () => true): Promise<boolean> {
   const operationGeneration = workspaceOperationGeneration;
-  const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration);
+  const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration) && isApplicable();
+  if (!operationIsCurrent()) return false;
   if (!tab.persistable || !state.storageReady) return false;
   if (!editorReadyForSnapshot(tab)) return false;
   try {
@@ -2573,6 +2586,7 @@ async function saveDraftNow(tab: OpenTab): Promise<boolean> {
       if (!editorReadyForSnapshot(tab)) return false;
       if (draftWrites.get(key) === pendingWrite || !draftWrites.has(key)) break;
     }
+    if (!operationIsCurrent()) return false;
     const edit = snapshot(tab);
     const saved = await indexedDb.saveDraft(edit, tab.accountId, tab.persistedBase);
     if (!operationIsCurrent()) return false;
@@ -5885,6 +5899,7 @@ function handleSplitterCommand(command: Extract<WorkspaceCommand, { type: 'split
 function releaseReloadPreparation(): void {
   if (!reloadPreparationActive) return;
   reloadPreparationActive = false;
+  workspaceModeTransitionSequence += 1;
   reloadBaselineMatches = undefined;
   if (runtimeDisposed) return;
   releasePreviewAudioLock('reload');
@@ -5916,6 +5931,7 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
   // settle; an update attempt fails closed rather than reloading across an in-flight operation.
   reloadPreparationRemoteRestoreOutcome = undefined;
   updatePreparationGeneration += 1;
+  workspaceModeTransitionSequence += 1;
   reloadPreparationActive = true;
   if (previewTimer) {
     window.clearTimeout(previewTimer);
@@ -6070,6 +6086,7 @@ window.addEventListener('offline', () => {
 function disposeWorkspaceRuntime(): void {
   if (runtimeDisposed) return;
   runtimeDisposed = true;
+  workspaceModeTransitionSequence += 1;
   cancelPreviewRevealFrame();
   pendingPreviewRender = undefined;
   runtimeLifecycle.abort();
