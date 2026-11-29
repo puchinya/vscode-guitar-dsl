@@ -947,7 +947,6 @@ test('retries after permanent Ready loss without adding history and preserves on
   await page.evaluate(() => history.forward());
   await expect(page).toHaveURL(appUrl, { timeout: 5_000 });
   await expectEditorSource(page, 'title: Permanent Ready recovery\n\n[Verse]\nE | B | C#m | A |\n');
-  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
   await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute(
     'data-preview-document-version', String(tab!.revision + 1)
   );
