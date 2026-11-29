@@ -21,7 +21,6 @@ const i18n = createWebI18n(controller.snapshot().locale);
 useWorkspaceStore(pinia).attach(controller);
 useDeveloperLogStore(pinia).attach(developerLogs);
 createApp(App, { controller, developerLogs }).use(pinia).use(i18n).mount('#app');
-void developerLogs.start().catch(() => undefined).then(() => {
-  developerLogs.logger.emit({ event: 'app.started', level: 'INFO', operation: 'app.start', outcome: 'started', version: __WEB_VERSION__ });
-  void controller.start();
-});
+void developerLogs.start();
+developerLogs.logger.emit({ event: 'app.started', level: 'INFO', operation: 'app.start', outcome: 'started', version: __WEB_VERSION__ });
+void controller.start();

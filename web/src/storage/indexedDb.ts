@@ -203,10 +203,10 @@ export const indexedDb = {
     return document;
   },
 
-  async saveDraft(snapshot: DocumentSnapshot, accountId?: string, expected?: PersistenceBase): Promise<boolean> {
+  async saveDraft(snapshot: DocumentSnapshot, accountId?: string, expected?: PersistenceBase, logContext?: LogOperationContext): Promise<boolean> {
     const db = await openDatabase();
     const tx = db.transaction([DOCUMENTS, DRAFTS], 'readwrite');
-    const done = transactionDone(tx);
+    const done = transactionDone(tx, 'storage.write', logContext);
     const key = identityKey(snapshot.identity, accountId);
     const store = tx.objectStore(DOCUMENTS);
     const row = await idbRequest<StoredDocument & { key: string } | undefined>(store.get(key));

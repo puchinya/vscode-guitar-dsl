@@ -8010,6 +8010,150 @@ test('a Drive readback mismatch keeps the local draft and reports the save as un
   expect(JSON.stringify(saveLogs)).not.toContain('Bearer');
 });
 
+test('a failed Drive draft save has a correlated start and terminal result without sending HTTP', async ({ page }) => {
+  const drive = await installStatefulDriveSaveMock(page);
+  await page.goto('/');
+  await seedDriveSessions(page, [{
+    accountId: 'account-a', fileId: 'drive-save', name: 'Song.guitardsl', source: 'title: Drive saved\n'
+  }]);
+  await performAccountAction(page);
+  await expect(page.getByRole('tab', { name: 'Song.guitardsl' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill('title: Fail before Drive request\n');
+  await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+
+  await holdDraftSave(page, true);
+  await page.locator('#save-document').click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __draftSaveStarted?: boolean }).__draftSaveStarted)).toBe(true);
+  expect(drive.patchCalls).toHaveLength(0);
+  const readSaveLogs = () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records.filter(record =>
+      record.event === 'drive.file.result' && record.operation === 'file.update');
+  });
+  await expect.poll(async () => {
+    const records = await readSaveLogs();
+    return records.some(record => record.outcome === 'started')
+      && records.some(record => record.outcome === 'failure');
+  }).toBe(true);
+  const records = await readSaveLogs();
+  const started = records.find(record => record.outcome === 'started');
+  const terminal = records.find(record => record.outcome === 'failure');
+  expect(started?.correlationId).toBeTruthy();
+  expect(terminal?.correlationId).toBe(started?.correlationId);
+  expect(terminal?.code).toBe('storage-unavailable');
+});
+
+test('a Drive save with no verified library root records a correlated blocked result', async ({ page }) => {
+  const session: TestAppDataState = {
+    schemaVersion: 1, selectedFolderId: 'folder-account-a', folderPrompt: 'completed',
+    openDriveFileIds: ['drive-save'], activeDriveFileId: 'drive-save', recentDriveFileIds: ['drive-save']
+  };
+  const drive = await installDriveBrowserMock(page, ['account-a', 'account-a'], {
+    appDataState: session,
+    driveFiles: [{ id: 'drive-save', name: 'Song.guitardsl', version: '1', modifiedTime: 't1',
+      mimeType: 'text/plain', parents: ['folder-account-a'] }],
+    remoteFiles: { 'drive-save': { name: 'Song.guitardsl', source: 'title: Drive saved\n', version: '1' } }
+  });
+  await page.goto('/');
+  await seedDriveSessions(page, [{
+    accountId: 'account-a', fileId: 'drive-save', name: 'Song.guitardsl', source: 'title: Drive saved\n'
+  }]);
+  await performAccountAction(page);
+  const tab = page.getByRole('tab', { name: 'Song.guitardsl' });
+  await expect(tab).toBeVisible();
+  await performAccountAction(page);
+
+  // Remove the verified library between sessions while keeping the account's Drive tab open locally.
+  await page.route('https://www.googleapis.com/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const query = url.searchParams.get('q') ?? '';
+    if (request.method() === 'GET' && url.pathname === '/drive/v3/files'
+      && query.includes("name='GuitarDSL'") && query.includes("'root' in parents")) {
+      return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, json: { files: [] } });
+    }
+    if (request.method() === 'GET' && url.pathname === '/drive/v3/files/folder-account-a') {
+      return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, json: { error: 'folder removed' } });
+    }
+    return route.fallback();
+  });
+  await page.evaluate(async () => {
+    const { workspaceRuntimeController } = await import('/src/workspaceRuntime.ts');
+    void workspaceRuntimeController.dispatch({ type: 'drive.connect' });
+  });
+  const setup = page.getByRole('dialog');
+  await expect(setup).toBeVisible();
+  await setup.getByRole('button', { name: 'Later', exact: true }).click();
+  await expect(page.locator('#connect-drive')).toHaveAttribute('data-connected', 'true');
+  await expect(tab).toBeVisible();
+
+  await page.evaluate(async () => {
+    const { workspaceRuntimeController } = await import('/src/workspaceRuntime.ts');
+    await workspaceRuntimeController.dispatch({ type: 'document.save' });
+  });
+  const readSaveLogs = () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records.filter(record =>
+      record.event === 'drive.file.result' && record.operation === 'file.update');
+  });
+  await expect.poll(async () => {
+    const records = await readSaveLogs();
+    return records.some(record => record.outcome === 'started')
+      && records.some(record => record.outcome === 'blocked' && record.code === 'not-configured');
+  }).toBe(true);
+  const records = await readSaveLogs();
+  const started = records.find(record => record.outcome === 'started');
+  const terminal = records.find(record => record.outcome === 'blocked');
+  expect(started?.correlationId).toBeTruthy();
+  expect(terminal?.correlationId).toBe(started?.correlationId);
+  expect(drive.patchCalls).toHaveLength(0);
+});
+
+test('a Drive save against a tab owned by another account records a correlated blocked result', async ({ page }) => {
+  const drive = await installDriveBrowserMock(page, ['account-a', 'account-b'], {
+    driveFiles: [
+      { id: 'drive-a', name: 'Account A.guitardsl', version: '1', modifiedTime: 't1', mimeType: 'text/plain', parents: ['folder-account-a'] },
+      { id: 'drive-b', name: 'Account B.guitardsl', version: '1', modifiedTime: 't1', mimeType: 'text/plain', parents: ['folder-account-b'] }
+    ],
+    remoteFiles: {
+      'drive-a': { name: 'Account A.guitardsl', source: 'title: Account A\n', version: '1' },
+      'drive-b': { name: 'Account B.guitardsl', source: 'title: Account B\n', version: '1' }
+    }
+  });
+  await page.goto('/');
+  await seedDriveSessions(page, [
+    { accountId: 'account-a', fileId: 'drive-a', name: 'Account A.guitardsl', source: 'title: Account A\n' },
+    { accountId: 'account-b', fileId: 'drive-b', name: 'Account B.guitardsl', source: 'title: Account B\n' }
+  ]);
+  await performAccountAction(page);
+  await performAccountAction(page);
+  await performAccountAction(page);
+  const accountATab = page.getByRole('tab', { name: 'Account A.guitardsl' });
+  await expect(accountATab).toBeVisible();
+  await accountATab.click();
+  await expect(page.locator('#save-document')).toBeDisabled();
+  await page.evaluate(async () => {
+    const { workspaceRuntimeController } = await import('/src/workspaceRuntime.ts');
+    await workspaceRuntimeController.dispatch({ type: 'document.save' });
+  });
+  const readSaveLogs = () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records.filter(record =>
+      record.event === 'drive.file.result' && record.operation === 'file.update');
+  });
+  await expect.poll(async () => {
+    const records = await readSaveLogs();
+    return records.some(record => record.outcome === 'started')
+      && records.some(record => record.outcome === 'blocked' && record.code === 'permission-denied');
+  }).toBe(true);
+  const records = await readSaveLogs();
+  const started = records.find(record => record.outcome === 'started');
+  const terminal = records.find(record => record.outcome === 'blocked');
+  expect(started?.correlationId).toBeTruthy();
+  expect(terminal?.correlationId).toBe(started?.correlationId);
+  expect(drive.patchCalls).toHaveLength(0);
+});
+
 test('a local commit failure is logged as a failed Drive save after HTTP success', async ({ page }) => {
   const drive = await installStatefulDriveSaveMock(page, { holdPatch: true });
   await page.goto('/');
@@ -8923,6 +9067,48 @@ test('Developer Log collects in the background, filters, clears, and keeps Probl
   await page.locator('#settings-button').click();
   await page.getByRole('menuitemradio', { name: 'Show Developer Log', exact: true }).click();
   await expect(developerLogButton).toBeVisible();
+});
+
+test('Workspace starts and saves while Developer Log IndexedDB initialization is pending', async ({ page }) => {
+  await page.addInitScript(() => {
+    const target = window as Window & {
+      __developerLogOpenHeld?: boolean;
+      __releaseDeveloperLogOpen?: () => void;
+    };
+    const nativeOpen = IDBFactory.prototype.open;
+    let held = false;
+    IDBFactory.prototype.open = function(name: string, version?: number): IDBOpenDBRequest {
+      const request = nativeOpen.call(this, name, version);
+      if (name !== 'guitardsl-developer-logs' || held) return request;
+      held = true;
+      let successHandler: ((this: IDBOpenDBRequest, event: Event) => unknown) | null = null;
+      Object.defineProperty(request, 'onsuccess', {
+        configurable: true,
+        get: () => successHandler,
+        set: handler => { successHandler = handler as typeof successHandler; }
+      });
+      request.addEventListener('success', event => {
+        target.__developerLogOpenHeld = true;
+        target.__releaseDeveloperLogOpen = () => {
+          const handler = successHandler;
+          successHandler = null;
+          handler?.call(request, event);
+        };
+      }, { once: true });
+      return request;
+    };
+  });
+  await page.goto('/');
+  await waitForWorkspaceReady(page);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __developerLogOpenHeld?: boolean }).__developerLogOpenHeld)).toBe(true);
+  const source = 'title: Workspace starts before log storage\n';
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill(source);
+  await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+  await page.evaluate(() => (window as Window & { __releaseDeveloperLogOpen?: () => void }).__releaseDeveloperLogOpen?.());
+  await expect.poll(async () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records.some(record => record.event === 'app.started');
+  })).toBe(true);
 });
 
 test('Developer Log records real compiler, Preview, Inspector, and PDF operations', async ({ page }) => {

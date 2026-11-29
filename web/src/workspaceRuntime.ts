@@ -3196,7 +3196,9 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
   await persistSessions(accountId ? [accountId] : []);
 }
 
-async function saveDraftNow(tab: OpenTab, isApplicable: () => boolean = () => true): Promise<boolean> {
+async function saveDraftNow(
+  tab: OpenTab, isApplicable: () => boolean = () => true, logContext?: LogOperationContext
+): Promise<boolean> {
   const operationGeneration = workspaceOperationGeneration;
   const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration) && isApplicable();
   if (!operationIsCurrent()) return false;
@@ -3213,7 +3215,7 @@ async function saveDraftNow(tab: OpenTab, isApplicable: () => boolean = () => tr
     }
     if (!operationIsCurrent()) return false;
     const edit = snapshot(tab);
-    const saved = await indexedDb.saveDraft(edit, tab.accountId, tab.persistedBase);
+    const saved = await indexedDb.saveDraft(edit, tab.accountId, tab.persistedBase, logContext);
     if (!operationIsCurrent()) return false;
     if (!saved) throw new DOMException('Concurrent local edits were detected; export or reload to resolve', 'InvalidStateError');
     tab.persistedBase = { revision: edit.revision, source: edit.source };
@@ -3262,65 +3264,110 @@ async function saveActiveDocument(): Promise<void> {
   const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration);
   const tab = activeTab();
   if (!tab) return;
-  if (!tab.persistable || !state.storageReady) { showMessage(strings().unavailable, 'error'); return; }
-  if (!await saveDraftNow(tab)) return;
-  if (!operationIsCurrent()) return;
-  if (tab.document.identity.storage === 'local') {
-    try {
-      if (!editorReadyForSnapshot(tab)) return;
-      const edit = snapshot(tab);
-      const saved = await indexedDb.commitLocal(edit, undefined, tab.persistedBase);
-      if (!operationIsCurrent()) { deferredExplorerRefresh = true; return; }
-      if (!saved) throw new DOMException('A newer edit exists in another tab', 'InvalidStateError');
-      tab.document = saved;
-      tab.persistedBase = { revision: saved.revision, source: saved.source };
-      tab.saveStatus = 'local-saved';
-      renderStorageStatus();
-      showMessage(strings().saved);
-      void renderExplorer();
-    } catch (error) { if (operationIsCurrent()) showMessage(shortError(error), 'error'); }
-    return;
+  const driveOperation = tab.document.identity.storage === 'drive' ? {
+    context: { correlationId: createCorrelationId(), generation: state.driveGeneration,
+      operationNumber: ++appDataDesiredSequence },
+    startedAt: Date.now()
+  } : undefined;
+  const logger = driveOperation ? getWorkspaceLogger() : undefined;
+  let outcome: 'success' | 'failure' | 'blocked' | 'unavailable' | 'cancelled' | 'stale' = 'failure';
+  let code: SafeErrorCode | undefined;
+  let handedOffToDriveSave = false;
+  if (driveOperation) logger?.emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.update', outcome: 'started', ...driveOperation.context });
+  try {
+    if (!tab.persistable || !state.storageReady) {
+      showMessage(strings().unavailable, 'error');
+      outcome = 'unavailable'; code = 'storage-unavailable';
+      return;
+    }
+    if (!await saveDraftNow(tab, operationIsCurrent, driveOperation?.context)) {
+      if (!operationIsCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; }
+      else if (!editorReadyForSnapshot(tab)) { outcome = 'cancelled'; code = 'aborted'; }
+      else { outcome = 'failure'; code = tab.saveStatus === 'error' ? 'storage-unavailable' : 'conflict'; }
+      return;
+    }
+    if (!operationIsCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
+    if (tab.document.identity.storage === 'local') {
+      try {
+        if (!editorReadyForSnapshot(tab)) return;
+        const edit = snapshot(tab);
+        const saved = await indexedDb.commitLocal(edit, undefined, tab.persistedBase);
+        if (!operationIsCurrent()) { deferredExplorerRefresh = true; return; }
+        if (!saved) throw new DOMException('A newer edit exists in another tab', 'InvalidStateError');
+        tab.document = saved;
+        tab.persistedBase = { revision: saved.revision, source: saved.source };
+        tab.saveStatus = 'local-saved';
+        renderStorageStatus();
+        showMessage(strings().saved);
+        void renderExplorer();
+      } catch (error) { if (operationIsCurrent()) showMessage(shortError(error), 'error'); }
+      return;
+    }
+    if (tab.accountId !== state.account?.accountId) {
+      showMessage(strings().reconnectOwner, 'error');
+      outcome = 'blocked'; code = 'permission-denied';
+      return;
+    }
+    handedOffToDriveSave = true;
+    await saveDriveDocument(tab, driveOperation);
+  } catch {
+    if (!operationIsCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; }
+    else { outcome = 'failure'; code = 'storage-unavailable'; }
+  } finally {
+    if (driveOperation && !handedOffToDriveSave) {
+      logger?.emit({ event: 'drive.file.result', level: outcome === 'stale' || outcome === 'cancelled' ? 'DEBUG' : 'WARN',
+        operation: 'file.update', outcome, ...(code ? { code } : {}),
+        durationMs: Math.min(3_600_000, Date.now() - driveOperation.startedAt), ...driveOperation.context });
+    }
   }
-  if (tab.accountId !== state.account?.accountId) {
-    showMessage(strings().reconnectOwner, 'error');
-    return;
-  }
-  await saveDriveDocument(tab);
 }
 
-async function saveDriveDocument(tab: OpenTab): Promise<void> {
+async function saveDriveDocument(tab: OpenTab, driveOperation?: { context: LogOperationContext; startedAt: number }): Promise<void> {
   const operationGeneration = workspaceOperationGeneration;
   const drive = state.drive;
   const accountId = state.account?.accountId;
   const driveGeneration = state.driveGeneration;
-  if (!drive || !accountId) { showMessage(strings().connectHint, 'error'); return; }
-  if (tab.accountId !== accountId) { showMessage(strings().reconnectOwner, 'error'); return; }
-  if (tab.driveTrashPending || tab.driveTrashed) {
-    showMessage(state.locale === 'ja' ? 'ゴミ箱へ移動したファイルには保存できません。ローカルコピーを編集してください。'
-      : 'This file is being moved to trash or is already trashed. Edit its local copy instead.', 'error');
-    return;
-  }
-  const queuedFileId = tab.document.identity.fileId;
-  const sessionIsCurrent = () => workspaceOperationIsCurrent(operationGeneration)
-    && driveSessionIsCurrent(accountId, drive, driveGeneration) && state.tabs.includes(tab);
-  const operationIsCurrent = () => sessionIsCurrent() && tab.accountId === accountId
-    && tab.document.identity.storage === 'drive' && tab.document.identity.fileId === queuedFileId;
-  const libraryRootId = state.folderId;
-  if (!libraryRootId) {
-    showMessage(state.locale === 'ja' ? 'GuitarDSL ライブラリを確認できないため保存できません。'
-      : 'The GuitarDSL library folder is not confirmed, so this score cannot be saved.', 'error');
-    return;
-  }
-  const logContext: LogOperationContext = {
+  const logContext = driveOperation?.context ?? {
     correlationId: createCorrelationId(), generation: driveGeneration, operationNumber: ++appDataDesiredSequence
   };
-  const saveStartedAt = Date.now();
+  const saveStartedAt = driveOperation?.startedAt ?? Date.now();
   let saveOutcome: 'success' | 'failure' | 'blocked' | 'unavailable' | 'cancelled' | 'stale' = 'failure';
   let saveCode: SafeErrorCode | undefined;
   const logger = getWorkspaceLogger();
-  logger.emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.update', outcome: 'started', ...logContext });
+  if (!driveOperation) logger.emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.update', outcome: 'started', ...logContext });
   let identityChanged = false;
+  let sessionIsCurrent = () => false;
+  let operationIsCurrent = () => false;
+  let queuedFileId = '';
   try {
+    if (!drive || !accountId) {
+      saveOutcome = 'unavailable'; saveCode = 'not-configured';
+      showMessage(strings().connectHint, 'error');
+      return;
+    }
+    if (tab.accountId !== accountId) {
+      saveOutcome = 'blocked'; saveCode = 'permission-denied';
+      showMessage(strings().reconnectOwner, 'error');
+      return;
+    }
+    if (tab.driveTrashPending || tab.driveTrashed) {
+      saveOutcome = 'unavailable'; saveCode = 'permission-denied';
+      showMessage(state.locale === 'ja' ? 'ゴミ箱へ移動したファイルには保存できません。ローカルコピーを編集してください。'
+        : 'This file is being moved to trash or is already trashed. Edit its local copy instead.', 'error');
+      return;
+    }
+    queuedFileId = tab.document.identity.fileId;
+    sessionIsCurrent = () => workspaceOperationIsCurrent(operationGeneration)
+      && driveSessionIsCurrent(accountId, drive, driveGeneration) && state.tabs.includes(tab);
+    operationIsCurrent = () => sessionIsCurrent() && tab.accountId === accountId
+      && tab.document.identity.storage === 'drive' && tab.document.identity.fileId === queuedFileId;
+    const libraryRootId = state.folderId;
+    if (!libraryRootId) {
+      saveOutcome = 'blocked'; saveCode = 'not-configured';
+      showMessage(state.locale === 'ja' ? 'GuitarDSL ライブラリを確認できないため保存できません。'
+        : 'The GuitarDSL library folder is not confirmed, so this score cannot be saved.', 'error');
+      return;
+    }
     if (!sessionIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; return; }
     await withDriveOperation(() => serializeDriveSave(accountId, queuedFileId, async () => {
       if (!sessionIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; return; }

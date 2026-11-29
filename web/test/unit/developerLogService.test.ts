@@ -9,6 +9,7 @@ class MemoryLogDatabase implements DeveloperLogDatabase {
   nextSequence = 1;
   records: LogRecord[] = [];
   failAppend = false;
+  failClear = false;
   metadataCalls = 0;
   contentLoads = 0;
   metadataGate?: Promise<void>;
@@ -51,6 +52,10 @@ class MemoryLogDatabase implements DeveloperLogDatabase {
   }
 
   async clear(): Promise<number> {
+    if (this.failClear) {
+      this.failClear = false;
+      throw new DOMException('fixture Clear failure', 'AbortError');
+    }
     this.generation += 1;
     this.records = [];
     const generation = this.generation;
@@ -124,7 +129,24 @@ test('keeps a new-generation row after a remote Clear and never mixes it with th
   } finally { first.dispose(); second.dispose(); }
 });
 
-test('drops pre-initialization records instead of binding them to the generation loaded after Clear', async () => {
+test('buffers startup logs until the initial generation is known, then persists them', async () => {
+  const database = new MemoryLogDatabase();
+  const initialization = deferred();
+  database.metadataGate = initialization.promise;
+  const service = createDeveloperLogService(database);
+  try {
+    const started = service.start();
+    service.logger.emit({ event: 'app.started', level: 'INFO', operation: 'app.start', outcome: 'started' });
+    assert.equal(service.snapshot().queuedCount, 1);
+    assert.equal(service.snapshot().droppedCount, 0);
+    initialization.resolve();
+    await started;
+    assert.equal(await service.flush(), true);
+    assert.deepEqual(database.records.map(record => record.event), ['app.started']);
+  } finally { service.dispose(); }
+});
+
+test('drops pre-Clear initialization records and preserves only records emitted after Clear', async () => {
   const database = new MemoryLogDatabase();
   const initialization = deferred();
   database.metadataGate = initialization.promise;
@@ -132,8 +154,10 @@ test('drops pre-initialization records instead of binding them to the generation
   try {
     const started = service.start();
     service.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success' });
-    assert.equal(service.snapshot().droppedCount, 1);
+    assert.equal(service.snapshot().queuedCount, 1);
+    assert.equal(service.snapshot().droppedCount, 0);
     assert.equal(await service.clear(), true);
+    assert.equal(service.snapshot().droppedCount, 1);
     initialization.resolve();
     await started;
     service.logger.emit({ event: 'drive.picker.result', level: 'INFO', operation: 'picker.cancel', outcome: 'cancelled' });
@@ -143,6 +167,50 @@ test('drops pre-initialization records instead of binding them to the generation
     assert.equal(database.records[0].event, 'drive.picker.result');
     assert.equal(database.records[0].sequence, 1);
     assert.equal(service.snapshot().droppedCount, 1);
+  } finally { service.dispose(); }
+});
+
+test('times out a stuck log initialization, keeps a bounded buffer, and recovers without reload', async () => {
+  const database = new MemoryLogDatabase();
+  const initialization = deferred();
+  database.metadataGate = initialization.promise;
+  const service = createDeveloperLogService(database, { storageTimeoutMs: 20, retryDelayMs: 20 });
+  try {
+    await service.start();
+    service.logger.emit({ event: 'app.started', level: 'INFO', operation: 'app.start', outcome: 'started' });
+    assert.equal(service.snapshot().queuedCount, 1);
+    assert.equal(service.snapshot().persistenceAvailable, false);
+    await service.refresh();
+    assert.equal(service.snapshot().persistenceAvailable, true);
+    assert.equal(await service.flush(), true);
+    assert.deepEqual(database.records.map(record => record.event), ['app.started']);
+    initialization.resolve();
+  } finally { service.dispose(); }
+});
+
+test('recovers after a failed Clear without losing committed rows or stopping later writes', async () => {
+  const database = new MemoryLogDatabase();
+  database.records = [{ id: 'saved', timestamp: new Date(0).toISOString(), level: 'INFO', category: 'Workspace',
+    event: 'workspace.operation.result', message: 'workspace.start', sessionId: 'test', operation: 'workspace.start',
+    outcome: 'success', operationNumber: 1, sequence: 1 } as LogRecord];
+  database.nextSequence = 2;
+  database.failClear = true;
+  const service = createDeveloperLogService(database);
+  try {
+    await service.start();
+    service.setVisible(true);
+    await service.refresh();
+    assert.equal(service.snapshot().records.length, 1);
+    assert.equal(await service.clear(), false);
+    assert.equal(database.generation, 0);
+    assert.equal(database.records.length, 1);
+    assert.equal(service.snapshot().records[0]?.id, 'saved');
+    assert.equal(service.snapshot().persistenceAvailable, true);
+    assert.equal(service.snapshot().lastErrorCode, 'transaction-aborted');
+    service.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success' });
+    assert.equal(await service.flush(), true);
+    assert.equal(database.records.length, 2);
+    assert.deepEqual(service.snapshot().records.map(record => record.id), ['saved', database.records[1]?.id]);
   } finally { service.dispose(); }
 });
 
@@ -196,6 +264,66 @@ test('does not move back to an older generation when a remote Clear wins a local
     assert.equal(database.records[0].operation, 'file.update');
   } finally {
     service.dispose();
+    if (originalDescriptor) Object.defineProperty(globalThis, 'BroadcastChannel', originalDescriptor);
+    else Reflect.deleteProperty(globalThis, 'BroadcastChannel');
+  }
+});
+
+test('loads intervening tab rows when its own later append completes before the change notification', async () => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel');
+  Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, writable: true, value: TestBroadcastChannel });
+  TestBroadcastChannel.instances = [];
+  const database = new MemoryLogDatabase();
+  database.records = [{ id: 'row-1', timestamp: new Date(0).toISOString(), level: 'INFO', category: 'Workspace',
+    event: 'workspace.operation.result', message: 'workspace.start', sessionId: 'test', operation: 'workspace.start',
+    outcome: 'success', operationNumber: 1, sequence: 1 } as LogRecord];
+  database.nextSequence = 2;
+  const remote = createDeveloperLogService(database);
+  const visible = createDeveloperLogService(database);
+  try {
+    await Promise.all([remote.start(), visible.start()]);
+    visible.setVisible(true);
+    await visible.refresh();
+    remote.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 2 });
+    assert.equal(await remote.flush(), true);
+    visible.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 3 });
+    assert.equal(await visible.flush(), true);
+    TestBroadcastChannel.instances[1].dispatch({ type: 'changed', generation: 0, sequence: 3 });
+    await new Promise(resolve => globalThis.setTimeout(resolve, 60));
+    assert.deepEqual(visible.snapshot().records.map(record => record.sequence), [1, 2, 3]);
+  } finally {
+    remote.dispose(); visible.dispose();
+    if (originalDescriptor) Object.defineProperty(globalThis, 'BroadcastChannel', originalDescriptor);
+    else Reflect.deleteProperty(globalThis, 'BroadcastChannel');
+  }
+});
+
+test('reloads a visible log pane after another tab clears it and appends a new-generation row', async () => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel');
+  Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, writable: true, value: TestBroadcastChannel });
+  TestBroadcastChannel.instances = [];
+  const database = new MemoryLogDatabase();
+  database.records = [{ id: 'old', timestamp: new Date(0).toISOString(), level: 'INFO', category: 'Workspace',
+    event: 'workspace.operation.result', message: 'workspace.start', sessionId: 'test', operation: 'workspace.start',
+    outcome: 'success', operationNumber: 1, sequence: 1 } as LogRecord];
+  database.nextSequence = 2;
+  const remote = createDeveloperLogService(database);
+  const visible = createDeveloperLogService(database);
+  try {
+    await Promise.all([remote.start(), visible.start()]);
+    visible.setVisible(true);
+    await visible.refresh();
+    assert.deepEqual(visible.snapshot().records.map(record => record.id), ['old']);
+    assert.equal(await remote.clear(), true);
+    remote.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 2 });
+    assert.equal(await remote.flush(), true);
+    TestBroadcastChannel.instances[1].dispatch({ type: 'clear', generation: 1, sequence: 0 });
+    await new Promise(resolve => globalThis.setTimeout(resolve, 60));
+    assert.equal(visible.snapshot().committedCount, 1);
+    assert.equal(visible.snapshot().records.length, 1);
+    assert.equal(visible.snapshot().records[0]?.operationNumber, 2);
+  } finally {
+    remote.dispose(); visible.dispose();
     if (originalDescriptor) Object.defineProperty(globalThis, 'BroadcastChannel', originalDescriptor);
     else Reflect.deleteProperty(globalThis, 'BroadcastChannel');
   }
