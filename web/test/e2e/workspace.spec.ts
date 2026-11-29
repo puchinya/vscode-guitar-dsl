@@ -513,10 +513,15 @@ test('closing the document represented by the Preview stops playback and clears 
     target.__issue196PreviewCloseStopAcknowledged = false;
     const frame = document.querySelector<HTMLIFrameElement>('#score-frame');
     window.addEventListener('message', event => {
-      const envelope = event.data as { channel?: string; message?: { command?: string; leaseId?: string } } | null;
+      const envelope = event.data as {
+        channel?: string;
+        message?: { command?: string; workspaceLockIds?: string[] }
+      } | null;
       const data = envelope?.channel === 'guitardsl-preview' ? envelope.message : undefined;
-      if (event.source === frame?.contentWindow && data?.command === 'progressionAudioPreviewStopped'
-        && data.leaseId?.startsWith('workspace-close-')) target.__issue196PreviewCloseStopAcknowledged = true;
+      if (event.source === frame?.contentWindow && data?.command === 'progressionAudioLeaseStateAcknowledged'
+        && data.workspaceLockIds?.some(id => id.startsWith('workspace-close-'))) {
+        target.__issue196PreviewCloseStopAcknowledged = true;
+      }
     });
   });
 

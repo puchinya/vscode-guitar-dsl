@@ -5075,6 +5075,16 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
     if (!isCurrentPreviewCandidate(identity, attemptId) || Number(message.leaseRevision) !== previewLeaseStateRevision
       || leaseId !== progressionAudioLease.activeLeaseId || workspaceLockIds.length !== expectedLockIds.length
       || workspaceLockIds.some((id, index) => id !== expectedLockIds[index])) return;
+    if (import.meta.env.DEV && previewAudioLockId && workspaceLockIds.includes(previewAudioLockId)) {
+      const holdAcknowledgement = (window as Window & {
+        __guitarDslHoldPreviewAudioStopAcknowledgement?: (leaseId: string) => Promise<void> | undefined
+      }).__guitarDslHoldPreviewAudioStopAcknowledgement;
+      const held = holdAcknowledgement?.(previewAudioLockId);
+      if (held) {
+        void held.then(() => handlePreviewMessage(message, postToFrame), () => handlePreviewMessage(message, postToFrame));
+        return;
+      }
+    }
     previewLeaseStateAcknowledged = { identity, attemptId, revision: Number(message.leaseRevision), leaseId,
       workspaceLockIds: [...workspaceLockIds] };
     if (leaseId) progressionAudioLease.acknowledgePreviewStopped(leaseId);
