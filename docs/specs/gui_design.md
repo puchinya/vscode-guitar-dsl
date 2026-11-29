@@ -12,6 +12,7 @@
 - Related Issue: [Issue #178](https://github.com/puchinya/vscode-guitar-dsl/issues/178)
 - Related Issue: [Issue #180](https://github.com/puchinya/vscode-guitar-dsl/issues/180)
 - Related Issue: [Issue #196](https://github.com/puchinya/vscode-guitar-dsl/issues/196)
+- Related Issue: [Issue #202](https://github.com/puchinya/vscode-guitar-dsl/issues/202)
 - Related specification: [拡張機能仕様](extension.md)
 - Related specification: [Web application specification](web-app.md)
 
@@ -381,6 +382,14 @@ The selected workspace view and the active score context are independent. Closin
 Tutorial and Inspector are outer tabs inside the existing right pane. The selected pane uses the existing Inspector width and splitter. The tab bar provides accessible names and selected state in Japanese and English. The existing Inspector internal tabs and all controller-owned hosts remain mounted while Tutorial is visible. A Tutorial tool-window control selects or toggles the same pane. Responsive collapse and reopen use the existing Inspector behavior and never overwrite the saved width.
 
 The Tutorial panel shows one step at a time with Back, Next, Restart, and Finish controls. Only Finish on step 6 completes the chord-only A lesson; only Finish on step 10 completes melody lesson B. Next and Previous never change completion state. Step 7 directs the user to duplicate A into B or create B and copy the source; A remains unchanged. Code examples may be copied with the source's line grouping but are never inserted automatically. The panel keeps its current step and completion indicators on reload and locale change; score content and Drive state are not changed by navigation.
+
+### 5.7 Developer Log
+
+The bottom Tool Window keeps its existing shared splitter, panel height, and close/reopen behavior. Its header selects either **Problems** or **Developer Log**. The Developer Log selection does not replace or reset Problems content. A separate Developer Log control sits beside Problems in the Activity Bar and opens/selects the bottom Developer Log view. Both controls use localized accessible names and visible active state. Closing the bottom panel is separate from the Settings preference and does not stop collection.
+
+The Developer Log view uses the existing bottom panel width and a compact filter/search row above its virtualized record list. It provides level, category, and session filters, text search, tail-follow state, selected-row copy, full-retention `.log` export, committed record count, and Clear. A storage-failure or dropped-row status is visible in the view. Rows remain single-line and selectable; log text is English in both UI locales. The UI and controls use the current Light/Dark host palette and keyboard focus treatment.
+
+`Show Developer Log` appears in Settings as a localized per-device preference. Public builds default it off; development builds default it on. When off, hide the Developer Log header tab and Activity Bar control while leaving the Problems view and all existing workspace geometry functional. If disabled while active, select Problems and preserve the bottom panel's current open/closed state. The preference does not affect log collection or persistence.
 
 ## Observable behavior
 

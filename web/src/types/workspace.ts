@@ -80,6 +80,8 @@ export interface WorkspaceViewSnapshot {
   explorerOpen: boolean;
   inspectorOpen: boolean;
   problemsOpen: boolean;
+  bottomToolWindow: 'problems' | 'developerLog';
+  showDeveloperLog: boolean;
   explorerAutoHidden: boolean;
   inspectorAutoHidden: boolean;
   localExpanded: boolean;
@@ -137,6 +139,7 @@ export type WorkspaceCommand =
   | { type: 'panel.toggle'; panel: 'explorer' | 'inspector' | 'problems' }
   | { type: 'panel.set-open'; panel: 'explorer' | 'inspector' | 'problems'; open: boolean }
   | { type: 'panel.select-right'; pane: 'inspector' | 'tutorial'; mode: 'show' | 'toggle' }
+  | { type: 'panel.select-bottom'; pane: 'problems' | 'developerLog' }
   | { type: 'welcome.open' }
   | { type: 'welcome.close' }
   | { type: 'welcome.set-suppressed'; suppressed: boolean }
@@ -160,6 +163,7 @@ export type WorkspaceCommand =
   | { type: 'drive.library.open-web'; accountId: string; driveGeneration: number; itemId: string; kind: 'folder' | 'score'; webViewLink?: string }
   | { type: 'settings.set-locale'; locale: WorkspaceLocale }
   | { type: 'settings.set-theme'; theme: WorkspaceTheme }
+  | { type: 'settings.set-show-developer-log'; enabled: boolean }
   | { type: 'pwa.update' }
   | { type: 'pwa.later' }
   | { type: 'menu.open'; menu: 'file' | 'edit' | 'view' | 'help' | 'drive' | 'drive-root' | 'settings' | 'explorer' | 'inspector' }

@@ -77,6 +77,38 @@ export const en = {
     message: 'Message',
     empty: 'No problems'
   },
+  developerLog: {
+    title: 'Developer Log',
+    close: 'Close Developer Log',
+    show: 'Show Developer Log',
+    search: 'Search logs',
+    level: 'Level',
+    category: 'Category',
+    session: 'Session',
+    all: 'All',
+    copy: 'Copy selected',
+    export: 'Export all logs',
+    clear: 'Clear logs',
+    followTail: 'Follow latest logs',
+    empty: 'No log entries',
+    noMatches: 'No matching log entries',
+    persistenceUnavailable: 'Log storage is unavailable. The workspace is still available.',
+    dropped: '{count} uncommitted entries were dropped.',
+    queued: '{count} waiting to save',
+    committed: '{count} saved entries',
+    selected: '{count} selected',
+    clearConfirm: 'Clear all saved and displayed Developer Log entries?',
+    copyFailed: 'Could not copy the selected log entries.',
+    exportFailed: 'Could not export the log entries.',
+    clearFailed: 'Could not clear saved log entries.',
+    levelNames: { TRACE: 'Trace', DEBUG: 'Debug', INFO: 'Info', WARN: 'Warning', ERROR: 'Error' },
+    categoryNames: {
+      App: 'App', Workspace: 'Workspace', Storage: 'Storage', Compiler: 'Compiler', Preview: 'Preview',
+      Playback: 'Playback', Inspector: 'Inspector', PDF: 'PDF', AudioMIR: 'AudioMIR', PWA: 'PWA', System: 'System',
+      DriveOAuth: 'Drive OAuth', DriveSession: 'Drive session', DrivePicker: 'Drive Picker', DriveFiles: 'Drive files',
+      DriveAppData: 'Drive appData', DriveHTTP: 'Drive HTTP', Logger: 'Logger'
+    }
+  },
   workspace: {
     tools: 'Workspace tools',
     toggleExplorer: 'Toggle Explorer',
@@ -85,6 +117,7 @@ export const en = {
     resizeSourceAndScore: 'Resize source and score panes',
     resizeInspector: 'Resize Inspector',
     resizeProblems: 'Resize Problems',
+    resizeDeveloperLog: 'Resize Developer Log',
     toolWindows: 'Tool windows',
     toggleInspector: 'Toggle Inspector',
     toggleTutorial: 'Toggle Tutorial'

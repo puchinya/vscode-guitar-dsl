@@ -57,6 +57,13 @@ If you choose remote settings during an update check, the app cancels that updat
 
 Save Drive changes explicitly; a normal save updates the same Drive file. If stable remote content differs from both the last confirmed version and the content you are submitting, the app stops and lets you reload, save your draft as a new Drive file, or cancel. If Drive already has your submitted content, the app verifies it without another PATCH. If Drive still has the last confirmed content, a metadata-only change is adopted and saving continues. If metadata changes while the source is being read, the app sends no write and keeps the draft. If another device saves at nearly the same time after this check, its changes may be overwritten. When Drive cannot confirm a save, the local draft is kept and the app does not retry automatically. If a save returns 401, choose **Reconnect Drive**, review the remote file after reconnecting, and retry only if needed. A 403 is shown as an access-permission problem and does not start an automatic reconnect loop. **Move to Drive** keeps the local original until the uploaded file has been read back and verified. If another tab changes the local document during a move, both versions are kept for you to review.
 
+### Developer Log
+<!-- help-sources: web:13 -->
+
+The Web app collects English diagnostic logs from startup, including while the Developer Log view is hidden. In a public build, **Show Developer Log** is off by default; in a development build it is on. Change the preference in **Settings**. It controls whether the tab and Activity Bar button are shown, not whether logs are collected. Open **Developer Log** beside **Problems** in the Activity Bar, then switch between the two views in the bottom panel.
+
+Filter by level, category, or session, or search the log text. Scrolling into older history pauses automatic following; return to the bottom to follow new rows. Copy selected rows or export a `.log` file. Export includes all retained rows, even those hidden by filters. **Clear** deletes retained logs across this browser's open tabs. The browser keeps the newest 10,000 rows for this app origin. Logs and the display preference stay in this browser profile, are not synced to Google Drive, and are not sent to an external service. The logger omits credentials and score content. If browser storage is unavailable, the app remains usable and the Developer Log view reports the persistence problem; uncommitted rows may be lost.
+
 ### Using the app offline and applying updates
 <!-- help-sources: web:11 -->
 

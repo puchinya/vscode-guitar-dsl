@@ -36,6 +36,8 @@ import { downloadSource, importLocalFile, moveLocalDocumentToDrive, LocalMoveCon
 import { createWebIcon, setIconButton, WEB_ICON_SPRITE } from './icons';
 import { registerPwa, type PwaRuntime } from './pwa/registerPwa';
 import type { WebWorkspaceController, WorkspaceCommand, WorkspaceContextMenuRequest, WorkspaceDiagnosticSnapshot, WorkspaceFileSnapshot, DriveLibraryEntrySnapshot, WorkspaceMenuSnapshot, WorkspaceViewSnapshot, WorkspaceHostBindings } from './types/workspace';
+import { getWorkspaceLogger } from './logging/workspaceLogger';
+import { createCorrelationId, type SafeErrorCode, type SafeLogInput } from '@guitardsl/logging';
 
 type PreviewMode = 'normal' | 'edit' | 'practice';
 type InspectorTab = InspectorTabId;
@@ -105,6 +107,8 @@ interface AppState {
   explorerWidth: number;
   inspectorWidth: number;
   problemsOpen: boolean;
+  bottomToolWindow: 'problems' | 'developerLog';
+  showDeveloperLog: boolean;
   problemsHeight: number;
   authExpired: boolean;
   lastProgression?: {
@@ -364,13 +368,14 @@ const state: AppState = {
   scoreSettingsSection: 'capo',
     audioStatus: '',
     splitRatio: 0.4, viewMode: 'split', explorerOpen: true, inspectorOpen: true,
-    explorerWidth: 220, inspectorWidth: 300, problemsOpen: true, problemsHeight: 200, authExpired: false,
+    explorerWidth: 220, inspectorWidth: 300, problemsOpen: true, bottomToolWindow: 'problems',
+    showDeveloperLog: Boolean(import.meta.env.DEV), problemsHeight: 200, authExpired: false,
     driveGeneration: 0, appDataSync: 'idle'
 };
 const webScoreSettingsSections = {
   capo: new CapoSection(), beginner: new BeginnerSection(), transpose: new TransposeSection()
 };
-const auth = new GoogleOAuth();
+const auth = new GoogleOAuth(undefined, getWorkspaceLogger());
 const draftWrites = new Map<string, Promise<void>>();
 const closingTabs = new WeakMap<OpenTab, Promise<void>>();
 const previewModeDraftChecks = new Map<string, PreviewModeDraftCheck>();
@@ -396,8 +401,9 @@ let appDataPendingQueue: Promise<void> = Promise.resolve();
 let appDataDesiredSequence = 0;
 let latestAppDataDesired: {
   accountId: string; drive: GoogleDriveApi; generation: number; workspaceGeneration: number;
-  sequence: number; state: DriveAppDataState
+  sequence: number; correlationId: string; state: DriveAppDataState
 } | undefined;
+const appDataSyncAttempts = new WeakMap<NonNullable<typeof latestAppDataDesired>, number>();
 let appDataOfflinePending = false;
 let appDataUnknownOutcome = false;
 let restoringDriveSession = false;
@@ -408,6 +414,23 @@ let driveExpanded = true;
 let explorerAutoHidden = false;
 let inspectorAutoHidden = false;
 let mobileDockOpen = false;
+
+function logDriveAppData(input: Omit<SafeLogInput, 'event'>): void {
+  getWorkspaceLogger().emit({ event: 'drive.appdata.result', ...input });
+}
+
+function driveAppDataLogCode(error: unknown): SafeErrorCode {
+  if (error instanceof DOMException && error.name === 'AbortError') return 'aborted';
+  if (!(error instanceof DriveAppDataError)) return 'unknown';
+  switch (error.code) {
+    case 'network': return 'network';
+    case 'permission': return 'permission-denied';
+    case 'http': return error.status === 429 ? 'quota' : error.status && error.status >= 500 ? 'http-5xx' : 'http-4xx';
+    case 'invalid-json': case 'invalid-state': return 'invalid-response';
+    case 'conflict': return 'conflict';
+    default: return 'unknown';
+  }
+}
 let workspaceMessage: WorkspaceViewSnapshot['message'];
 let workspaceStorageStatus = '';
 let cursorPositionLabel = 'Ln 1, Col 1';
@@ -937,7 +960,8 @@ function workspaceSnapshot(): Readonly<WorkspaceViewSnapshot> {
     })),
     activeKey: state.activeKey, activeStorage: state.activeStorage, locale: state.locale, theme: state.theme,
     viewMode: state.viewMode, explorerOpen: state.explorerOpen, inspectorOpen: state.inspectorOpen || mobileDockOpen,
-    problemsOpen: state.problemsOpen, explorerAutoHidden, inspectorAutoHidden,
+    problemsOpen: state.problemsOpen, bottomToolWindow: state.bottomToolWindow, showDeveloperLog: state.showDeveloperLog,
+    explorerAutoHidden, inspectorAutoHidden,
     localExpanded, driveExpanded, explorerWidth: state.explorerWidth, inspectorWidth: state.inspectorWidth,
     problemsHeight: state.problemsHeight, splitRatio: state.splitRatio,
     welcomeOpen: state.welcomeOpen, welcomeActive: state.welcomeOpen && state.activeView === 'welcome', welcomeSuppressed: state.welcomeSuppressed,
@@ -1135,7 +1159,7 @@ function desiredDriveAppData(
     && sameDriveAppDataState(latest.state, normalized)) return latest;
   const desired = {
     accountId, drive, generation, workspaceGeneration: workspaceOperationGeneration,
-    sequence: ++appDataDesiredSequence, state: normalized
+    sequence: ++appDataDesiredSequence, correlationId: createCorrelationId(), state: normalized
   };
   latestAppDataDesired = desired;
   return desired;
@@ -1206,6 +1230,8 @@ function scheduleDriveAppDataSync(): void {
   if (reloadPreparationActive || pageCacheSuspended) {
     deferredAppDataSync = true;
     state.appDataSync = 'pending';
+    logDriveAppData({ level: 'DEBUG', operation: 'appdata.write', outcome: 'skipped', generation: state.driveGeneration,
+      operationNumber: ++appDataDesiredSequence, correlationId: createCorrelationId() });
     renderStorageStatus();
     return;
   }
@@ -1218,11 +1244,19 @@ function scheduleDriveAppDataSync(): void {
   if (previous === desired && !appDataUnknownOutcome) return;
   if (sameDriveAppDataState(next, state.appDataSnapshot.state) && !state.appDataPending
     && state.appDataSync === 'idle' && !appDataSyncTimer) return;
+  logDriveAppData({ level: 'DEBUG', operation: 'appdata.write', outcome: 'started', generation,
+    operationNumber: desired.sequence, correlationId: desired.correlationId });
   state.appDataSync = 'pending';
   renderStorageStatus();
   window.clearTimeout(appDataSyncTimer);
   void persistPendingDriveAppData(accountId, drive, generation, next, desired).then(saved => {
-    if (!saved || !isLatestAppDataDesired(desired)) return;
+    if (!saved || !isLatestAppDataDesired(desired)) {
+      logDriveAppData({ level: 'DEBUG', operation: 'appdata.write', outcome: 'stale', code: 'generation-mismatch', generation,
+        operationNumber: desired.sequence, correlationId: desired.correlationId });
+      return;
+    }
+    logDriveAppData({ level: 'DEBUG', operation: 'appdata.write', outcome: 'committed', generation,
+      operationNumber: desired.sequence, correlationId: desired.correlationId });
     window.clearTimeout(appDataSyncTimer);
     if (sameDriveAppDataState(next, state.appDataSnapshot!.state)) {
       void persistDriveAppData(next, desired);
@@ -1235,6 +1269,8 @@ function scheduleDriveAppDataSync(): void {
     }, 900);
   }).catch(error => {
     if (!isLatestAppDataDesired(desired)) return;
+    logDriveAppData({ level: 'WARN', operation: 'appdata.write', outcome: 'failure', code: 'storage-unavailable', generation,
+      operationNumber: desired.sequence, correlationId: desired.correlationId });
     state.appDataSync = 'error';
     state.appDataError = shortError(error);
     renderStorageStatus();
@@ -1243,9 +1279,12 @@ function scheduleDriveAppDataSync(): void {
 }
 
 async function restoreRemoteDriveAppData(
-  snapshot: DriveAppDataSnapshot, accountId: string, drive: GoogleDriveApi, generation: number, restoreTabs = true
+  snapshot: DriveAppDataSnapshot, accountId: string, drive: GoogleDriveApi, generation: number, restoreTabs = true,
+  correlationId = createCorrelationId(), operationNumber = ++appDataDesiredSequence
 ): Promise<boolean> {
   if (remoteAppDataRestoreInProgress || !driveSessionIsCurrent(accountId, drive, generation) || !state.appDataStore) return false;
+  const startedAt = Date.now();
+  logDriveAppData({ level: 'DEBUG', operation: 'appdata.restore', outcome: 'started', generation, operationNumber, correlationId });
   const cancelledReloadPreparation = reloadPreparationActive;
   remoteAppDataRestoreInProgress = true;
   syncWorkspaceInteractionLock();
@@ -1259,6 +1298,7 @@ async function restoreRemoteDriveAppData(
   }
 
   let succeeded = false;
+  let failureCode: SafeErrorCode = 'unknown';
   const previousPending = state.appDataPending;
   let pending = previousPending;
   try {
@@ -1339,6 +1379,7 @@ async function restoreRemoteDriveAppData(
     appDataUnknownOutcome = false;
     succeeded = true;
   } catch (error) {
+    failureCode = driveAppDataLogCode(error);
     if (driveSessionIsCurrent(accountId, drive, generation) && state.appDataStore) {
       state.appDataPending = pending ?? previousPending;
       state.appDataPendingChoice = 'remote';
@@ -1351,6 +1392,11 @@ async function restoreRemoteDriveAppData(
       showMessage(`${strings().appDataError}: ${state.appDataError}`, 'error');
     }
   } finally {
+    const current = driveSessionIsCurrent(accountId, drive, generation) && Boolean(state.appDataStore);
+    const outcome = succeeded ? 'success' as const : current ? 'failure' as const : 'stale' as const;
+    logDriveAppData({ level: succeeded ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN', operation: 'appdata.restore', outcome,
+      ...(succeeded ? {} : { code: outcome === 'stale' ? 'generation-mismatch' as const : failureCode }),
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), generation, operationNumber, correlationId });
     if (cancelledReloadPreparation) reloadPreparationRemoteRestoreOutcome = succeeded ? 'restored' : 'failed';
     remoteAppDataRestoreInProgress = false;
     deferredAppDataSync = false;
@@ -1396,6 +1442,11 @@ async function persistDriveAppData(
   if (requestedDesired && (requestedDesired.accountId !== accountId || requestedDesired.drive !== drive
     || requestedDesired.generation !== generation || !sameDriveAppDataState(requestedDesired.state, next))) return false;
   const desired = requestedDesired ?? desiredDriveAppData(accountId, drive, generation, next);
+  const retries = appDataSyncAttempts.get(desired) ?? 0;
+  appDataSyncAttempts.set(desired, retries + 1);
+  const startedAt = Date.now();
+  logDriveAppData({ level: 'DEBUG', operation: 'appdata.write', outcome: 'started', generation,
+    operationNumber: desired.sequence, retries, correlationId: desired.correlationId });
   const write = appDataSyncQueue.then(async () => {
     if (!appDataDesiredIsCurrent(desired, allowReloadPreparation) || state.appDataStore !== store) return false;
     const baseline = state.appDataSnapshot;
@@ -1445,6 +1496,8 @@ async function persistDriveAppData(
         return false;
       }
       while (result.kind === 'conflict') {
+        logDriveAppData({ level: 'WARN', operation: 'appdata.write', outcome: 'blocked', code: 'conflict', generation,
+          operationNumber: desired.sequence, retries, correlationId: desired.correlationId });
         const choice = await appDataConflictDialog();
         if (!appDataDesiredIsCurrent(desired, allowReloadPreparation) || state.appDataStore !== store) return false;
         if (choice === 'local') {
@@ -1469,7 +1522,8 @@ async function persistDriveAppData(
             return false;
           }
         } else {
-          const restored = await restoreRemoteDriveAppData(result.latest, accountId, drive, generation);
+          const restored = await restoreRemoteDriveAppData(result.latest, accountId, drive, generation, true,
+            desired.correlationId, desired.sequence);
           return restored;
         }
       }
@@ -1499,8 +1553,24 @@ async function persistDriveAppData(
       return false;
     }
   });
-  appDataSyncQueue = write.then(() => undefined, () => undefined);
-  return write;
+  const trackedWrite = write.then(result => {
+    const current = appDataDesiredIsCurrent(desired, allowReloadPreparation);
+    const outcome = result ? 'success' as const : !current ? 'stale' as const
+      : state.appDataSync === 'pending' ? 'unavailable' as const : 'failure' as const;
+    logDriveAppData({ level: result ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN', operation: 'appdata.write', outcome,
+      ...(result ? {} : { code: outcome === 'stale' ? 'generation-mismatch' as const
+        : outcome === 'unavailable' ? 'network' as const : 'unknown' as const }),
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), generation, operationNumber: desired.sequence, retries,
+      correlationId: desired.correlationId });
+    return result;
+  }, error => {
+    logDriveAppData({ level: 'WARN', operation: 'appdata.write', outcome: 'failure', code: driveAppDataLogCode(error),
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), generation, operationNumber: desired.sequence, retries,
+      correlationId: desired.correlationId });
+    throw error;
+  });
+  appDataSyncQueue = trackedWrite.then(() => undefined, () => undefined);
+  return trackedWrite;
 }
 
 async function flushDriveAppData(shouldContinue: () => boolean = () => true): Promise<boolean> {
@@ -2524,6 +2594,7 @@ interface WorkspaceLayoutPreference {
   explorerWidth: number;
   inspectorWidth: number;
   problemsOpen: boolean;
+  bottomToolWindow?: 'problems' | 'developerLog';
   problemsHeight: number;
   splitRatio: number;
   rightDockPane?: 'inspector' | 'tutorial';
@@ -2541,7 +2612,7 @@ function layoutSnapshot(): WorkspaceLayoutPreference {
   return {
     viewMode: state.viewMode, explorerOpen: state.explorerOpen, inspectorOpen: state.inspectorOpen,
     explorerWidth: state.explorerWidth, inspectorWidth: state.inspectorWidth,
-    problemsOpen: state.problemsOpen, problemsHeight: state.problemsHeight, splitRatio: state.splitRatio,
+    problemsOpen: state.problemsOpen, bottomToolWindow: state.bottomToolWindow, problemsHeight: state.problemsHeight, splitRatio: state.splitRatio,
     rightDockPane: state.rightDockPane
   };
 }
@@ -2642,9 +2713,11 @@ async function loadLayoutPreferences(): Promise<void> {
     if (typeof saved.explorerWidth === 'number' && Number.isFinite(saved.explorerWidth)) state.explorerWidth = Math.max(180, Math.min(420, saved.explorerWidth));
     if (typeof saved.inspectorWidth === 'number' && Number.isFinite(saved.inspectorWidth)) state.inspectorWidth = Math.max(260, Math.min(480, saved.inspectorWidth));
     if (typeof saved.problemsOpen === 'boolean') state.problemsOpen = saved.problemsOpen;
+    if (saved.bottomToolWindow === 'problems' || saved.bottomToolWindow === 'developerLog') state.bottomToolWindow = saved.bottomToolWindow;
     if (typeof saved.problemsHeight === 'number' && Number.isFinite(saved.problemsHeight)) state.problemsHeight = Math.max(140, Math.min(window.innerHeight * 0.45, saved.problemsHeight));
     if (typeof saved.splitRatio === 'number' && Number.isFinite(saved.splitRatio)) state.splitRatio = Math.max(0.24, Math.min(0.76, saved.splitRatio));
     if (saved.rightDockPane === 'inspector' || saved.rightDockPane === 'tutorial') state.rightDockPane = saved.rightDockPane;
+    if (!state.showDeveloperLog && state.bottomToolWindow === 'developerLog') state.bottomToolWindow = 'problems';
     // Narrow-screen dock visibility is ephemeral and is never restored from storage.
   } else {
     state.problemsHeight = Math.max(140, Math.min(window.innerHeight * 0.45, state.problemsHeight));
@@ -3520,9 +3593,20 @@ async function loadDriveAppData(
 ): Promise<{
   snapshot: DriveAppDataSnapshot; pending?: PendingDriveAppData; pendingChoice?: 'remote' | 'local'
 } | undefined> {
-  const store = new DriveAppDataStore(auth);
+  const correlationId = createCorrelationId();
+  const operationNumber = ++appDataDesiredSequence;
+  const logger = getWorkspaceLogger();
+  const startedAt = Date.now();
+  logger.emit({ event: 'drive.appdata.result', level: 'DEBUG', operation: 'appdata.read', outcome: 'started', generation, operationNumber, correlationId });
+  const store = new DriveAppDataStore(auth, undefined, logger);
   const isCurrent = () => shouldContinue() && driveSessionIsCurrent(accountId, drive, generation);
-  const [existing, pending] = await Promise.all([store.load(isCurrent), readPendingDriveAppData(accountId)]);
+  let existing: DriveAppDataSnapshot | undefined;
+  let pending: PendingDriveAppData | undefined;
+  try { [existing, pending] = await Promise.all([store.load(isCurrent), readPendingDriveAppData(accountId)]); }
+  catch (error) {
+    logger.emit({ event: 'drive.appdata.result', level: 'WARN', operation: 'appdata.read', outcome: 'failure', code: driveAppDataLogCode(error), durationMs: Math.min(3_600_000, Date.now() - startedAt), generation, operationNumber, correlationId });
+    throw error;
+  }
   if (!isCurrent()) return undefined;
   let snapshot = existing;
   let pendingChoice: 'remote' | 'local' | undefined;
@@ -3532,7 +3616,19 @@ async function loadDriveAppData(
     if (pending) pendingChoice = 'local';
   } else if (pending) {
     if (sameDriveAppDataState(pending.state, snapshot.state)) pendingChoice = 'remote';
-    else pendingChoice = (await appDataConflictDialog()) === 'local' ? 'local' : 'remote';
+    else {
+      const conflictCorrelationId = createCorrelationId();
+      const conflictOperationNumber = ++appDataDesiredSequence;
+      logger.emit({ event: 'drive.appdata.result', level: 'WARN', operation: 'appdata.restore', outcome: 'started', code: 'conflict',
+        generation, operationNumber: conflictOperationNumber, correlationId: conflictCorrelationId });
+      pendingChoice = (await appDataConflictDialog()) === 'local' ? 'local' : 'remote';
+      const current = isCurrent();
+      logger.emit({ event: 'drive.appdata.result', level: current ? 'INFO' : 'DEBUG', operation: 'appdata.restore',
+        outcome: current ? 'success' : 'stale', ...(!current ? { code: 'generation-mismatch' as const } : {}),
+        durationMs: Math.min(3_600_000, Date.now() - startedAt), generation,
+        operationNumber: conflictOperationNumber, correlationId: conflictCorrelationId });
+      if (!current) return undefined;
+    }
     if (!isCurrent()) return undefined;
   }
   if (!isCurrent()) return undefined;
@@ -3542,6 +3638,9 @@ async function loadDriveAppData(
   state.appDataPendingChoice = pendingChoice;
   state.appDataSync = pending ? 'pending' : 'idle';
   state.appDataError = undefined;
+  logger.emit({ event: 'drive.appdata.result', level: snapshot.duplicateCount > 1 ? 'WARN' : 'INFO', operation: 'appdata.read',
+    outcome: 'success', ...(snapshot.duplicateCount > 1 ? { code: 'conflict' as const } : {}),
+    count: snapshot.duplicateCount, durationMs: Math.min(3_600_000, Date.now() - startedAt), generation, operationNumber, correlationId });
   return { snapshot, pending, pendingChoice };
 }
 
@@ -3644,6 +3743,12 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
   const operationGeneration = workspaceOperationGeneration;
   const workspaceIsCurrent = () => workspaceOperationIsCurrent(operationGeneration);
   const attemptId = ++driveConnectAttemptSequence;
+  let targetGeneration = state.driveGeneration;
+  const correlationId = createCorrelationId();
+  let sessionOperation: 'session.restore' | 'session.disconnect' = state.account && !state.authExpired ? 'session.disconnect' : 'session.restore';
+  let sessionOutcome: 'success' | 'failure' | 'cancelled' | 'stale' = 'failure';
+  let sessionCode: SafeErrorCode | undefined;
+  getWorkspaceLogger().emit({ event: 'drive.session.result', level: 'DEBUG', operation: sessionOperation, outcome: 'started', generation: state.driveGeneration, operationNumber: attemptId, correlationId });
   const operationIsCurrent = () => workspaceIsCurrent() && driveConnectAttemptSequence === attemptId;
   const abortIfStale = (): boolean => {
     if (!workspaceIsCurrent()) driveConnectInterrupted = true;
@@ -3658,9 +3763,10 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
       if (!synchronized || state.appDataSync !== 'idle') {
         await appDataPendingQueue;
         if (abortIfStale()) return;
-        if (!window.confirm(strings().disconnectPendingConfirm)) return;
+        if (!window.confirm(strings().disconnectPendingConfirm)) { sessionOutcome = 'cancelled'; return; }
       }
       ++state.driveGeneration;
+      targetGeneration = state.driveGeneration;
       try { await auth.disconnect(); } catch { /* local drafts and tabs remain intact */ }
       if (abortIfStale()) return;
       state.account = undefined; state.drive = undefined; state.folderId = undefined; state.folderName = undefined;
@@ -3669,18 +3775,19 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
       state.appDataPendingChoice = undefined; state.appDataSync = 'idle'; state.appDataError = undefined;
       appDataOfflinePending = false;
       appDataUnknownOutcome = false;
-      renderAll(); await persistSessions(); return;
+      renderAll(); await persistSessions(); sessionOutcome = 'success'; return;
     }
     await flushDriveAppData();
     if (abortIfStale()) return;
     const generation = ++state.driveGeneration;
+    targetGeneration = generation;
     const previousAccount = state.account;
     const account = await auth.connect();
     if (abortIfStale() || state.driveGeneration !== generation) return;
     if (previousAccount && previousAccount.accountId !== account.accountId) {
       state.folderId = undefined; state.folderName = undefined;
     }
-    const drive = new GoogleDriveApi(auth);
+    const drive = new GoogleDriveApi(auth, getWorkspaceLogger());
     state.account = account; state.drive = drive;
     driveSessionInitializationInProgress = true;
     driveChildrenByParent.clear(); driveExpandedFolders.clear(); driveLoadingFolders.clear(); driveFolderErrors.clear(); driveChildRequestSequences.clear(); driveFileRows = [];
@@ -3731,7 +3838,15 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
       if (abortIfStale() || !driveSessionIsCurrent(account.accountId, drive, generation)) return;
       showMessage(importRecoveryMessage, hasUnresolved ? 'error' : 'info');
     }
+    sessionOutcome = 'success';
   } catch (error) {
+    sessionOutcome = error instanceof GoogleAuthError && error.code === 'cancelled' ? 'cancelled' : 'failure';
+    sessionCode = error instanceof GoogleAuthError
+      ? error.code === 'cancelled' ? 'aborted' : error.code === 'expired' ? 'expired'
+        : error.code === 'insufficient-scope' ? 'insufficient-scope' : error.code === 'not-configured' ? 'not-configured' : 'network'
+      : error instanceof DriveApiError ? (error.status === 403 ? 'permission-denied' : error.status >= 500 ? 'http-5xx' : 'http-4xx')
+        : error instanceof DriveAppDataError ? (error.code === 'permission' ? 'permission-denied' : error.code === 'network' ? 'network' : 'unknown')
+          : 'unknown';
     if (!workspaceIsCurrent()) driveConnectInterrupted = true;
     else if (driveConnectAttemptSequence === attemptId) {
       if (error instanceof DriveAppDataError) { state.appDataSync = 'error'; state.appDataError = error.message; }
@@ -3739,6 +3854,15 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
     }
   }
   finally {
+    if (!operationIsCurrent()) {
+      sessionOutcome = 'stale';
+      sessionCode = 'aborted';
+    } else if (targetGeneration !== state.driveGeneration) {
+      sessionOutcome = 'stale';
+      sessionCode = 'generation-mismatch';
+    }
+    getWorkspaceLogger().emit({ event: 'drive.session.result', level: sessionOutcome === 'success' ? 'INFO' : 'WARN', operation: sessionOperation,
+      outcome: sessionOutcome, ...(sessionCode ? { code: sessionCode } : {}), generation: state.driveGeneration, operationNumber: attemptId, correlationId });
     if (operationIsCurrent()) {
       driveConnectInProgress = false;
       driveSessionInitializationInProgress = false;
@@ -4903,13 +5027,17 @@ async function savePreferences(): Promise<void> {
 
 async function loadPreferences(): Promise<void> {
   const preferences = await indexedDb.getValue<Partial<AppState>>('settings', 'web-preferences').catch(() => undefined);
-  if (!preferences) return;
-  if (['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'].includes(String(preferences.pageSize))) state.pageSize = preferences.pageSize as PageSize;
-  if (preferences.orientation === 'portrait' || preferences.orientation === 'landscape') state.orientation = preferences.orientation;
-  if (typeof preferences.expandPageBreakRepeats === 'boolean') state.expandPageBreakRepeats = preferences.expandPageBreakRepeats;
-  if (preferences.locale === 'en' || preferences.locale === 'ja') state.locale = preferences.locale;
-  if (preferences.theme === 'system' || preferences.theme === 'light' || preferences.theme === 'dark') state.theme = preferences.theme;
-  if (typeof preferences.splitRatio === 'number' && preferences.splitRatio >= 0.25 && preferences.splitRatio <= 0.75) state.splitRatio = preferences.splitRatio;
+  if (preferences) {
+    if (['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'].includes(String(preferences.pageSize))) state.pageSize = preferences.pageSize as PageSize;
+    if (preferences.orientation === 'portrait' || preferences.orientation === 'landscape') state.orientation = preferences.orientation;
+    if (typeof preferences.expandPageBreakRepeats === 'boolean') state.expandPageBreakRepeats = preferences.expandPageBreakRepeats;
+    if (preferences.locale === 'en' || preferences.locale === 'ja') state.locale = preferences.locale;
+    if (preferences.theme === 'system' || preferences.theme === 'light' || preferences.theme === 'dark') state.theme = preferences.theme;
+    if (typeof preferences.splitRatio === 'number' && preferences.splitRatio >= 0.25 && preferences.splitRatio <= 0.75) state.splitRatio = preferences.splitRatio;
+  }
+  const showDeveloperLog = await indexedDb.getValue<boolean>('settings', 'web-show-developer-log-v1').catch(() => undefined);
+  if (typeof showDeveloperLog === 'boolean') state.showDeveloperLog = showDeveloperLog;
+  if (!state.showDeveloperLog && state.bottomToolWindow === 'developerLog') state.bottomToolWindow = 'problems';
 }
 
 async function restoreLocalSession(): Promise<void> {
@@ -5855,7 +5983,7 @@ function openEditMenu(): void {
 
 function resetWorkspaceLayout(): void {
   if (!window.confirm(strings().resetLayoutConfirm)) return;
-  state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true;
+  state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true; state.bottomToolWindow = 'problems';
   state.explorerWidth = 220; state.inspectorWidth = 300; state.problemsOpen = true; state.problemsHeight = 200;
   void setWorkspaceViewMode('split', false);
   applyWorkspaceLayout(); saveLayoutNow();
@@ -5867,7 +5995,30 @@ const toggleInspector = () => {
   else { state.inspectorOpen = !state.inspectorOpen; saveLayoutNow(); }
   applyWorkspaceLayout();
 };
-const toggleProblems = () => { state.problemsOpen = !state.problemsOpen; renderProblemsLabels(); saveLayoutSoon(); };
+const toggleProblems = () => {
+  if (state.problemsOpen && state.bottomToolWindow === 'problems') state.problemsOpen = false;
+  else { state.problemsOpen = true; state.bottomToolWindow = 'problems'; }
+  renderProblemsLabels(); saveLayoutSoon();
+};
+
+function selectBottomToolWindow(pane: 'problems' | 'developerLog'): void {
+  if (pane === 'developerLog' && !state.showDeveloperLog) return;
+  state.bottomToolWindow = pane;
+  state.problemsOpen = true;
+  renderProblemsLabels();
+  saveLayoutSoon();
+}
+
+function setShowDeveloperLog(enabled: boolean): Promise<void> {
+  return indexedDb.setValue('settings', 'web-show-developer-log-v1', enabled).then(() => {
+    state.showDeveloperLog = enabled;
+    if (!enabled && state.bottomToolWindow === 'developerLog') state.bottomToolWindow = 'problems';
+    saveLayoutSoon();
+    publishWorkspaceSnapshot();
+  }).catch(() => {
+    showMessage(state.locale === 'ja' ? '開発者ログの設定を保存できませんでした。' : 'Could not save the Developer Log setting.', 'error');
+  });
+}
 
 function openViewMenu(): void {
   const button = app.querySelector<HTMLButtonElement>('#menu-view-trigger')!;
@@ -6032,6 +6183,11 @@ function openSettingsMenu(): void {
       void savePreferences(); renderAll();
     } });
   }
+  actions.push({
+    label: state.locale === 'ja' ? '開発者ログを表示' : 'Show Developer Log',
+    checked: state.showDeveloperLog,
+    run: () => setShowDeveloperLog(!state.showDeveloperLog)
+  });
   showWorkspaceMenu(menu, rect.left, rect.bottom + 3, actions, button);
 }
 
@@ -6186,6 +6342,10 @@ async function loadAuxiliaryPreferences(): Promise<void> {
 }
 
 async function init(): Promise<void> {
+  const logger = getWorkspaceLogger();
+  const correlationId = createCorrelationId();
+  const startedAt = Date.now();
+  logger.emit({ event: 'workspace.operation.result', level: 'DEBUG', operation: 'workspace.start', outcome: 'started', correlationId });
   try {
     await loadPreferences();
     await loadLayoutPreferences();
@@ -6193,6 +6353,7 @@ async function init(): Promise<void> {
     state.storageReady = true;
     await restoreLocalSession();
   } catch (error) {
+    logger.emit({ event: 'storage.failure', level: 'ERROR', operation: 'storage.open', outcome: 'failure', code: 'storage-unavailable', durationMs: Math.min(3_600_000, Date.now() - startedAt), correlationId });
     state.storageReady = false;
     const doc: StoredDocument = { identity: { storage: 'local', fileId: crypto.randomUUID() }, name: 'Untitled.guitardsl', source: DEFAULT_SOURCE, revision: 0, createdAt: Date.now(), updatedAt: Date.now() };
     await openDocument(doc, doc.source, undefined, false);
@@ -6201,6 +6362,7 @@ async function init(): Promise<void> {
   state.welcomeOpen = !state.welcomeSuppressed;
   state.activeView = state.welcomeOpen ? 'welcome' : 'document';
   renderAll({ preview: state.activeView === 'welcome' ? 'preserve' : 'immediate' });
+  logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', durationMs: Math.min(3_600_000, Date.now() - startedAt), correlationId });
 }
 
 function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> {
@@ -6262,7 +6424,7 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
         if (workspace.clientWidth <= 680) mobileDockOpen = !mobileDockOpen;
         else state.inspectorOpen = !state.inspectorOpen;
       }
-      else state.problemsOpen = !state.problemsOpen;
+      else toggleProblems();
       applyWorkspaceLayout();
       if (command.panel !== 'inspector' || workspace.clientWidth > 680) saveLayoutNow();
       return;
@@ -6288,6 +6450,9 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       applyWorkspaceLayout();
       saveLayoutNow(); // Persists the selected pane but never the transient overlay state.
       return;
+    case 'panel.select-bottom':
+      selectBottomToolWindow(command.pane);
+      return;
     case 'welcome.open': return showWelcome();
     case 'welcome.close':
       workspaceViewSelectionSequence += 1;
@@ -6307,7 +6472,7 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
     case 'about.close': state.aboutOpen = false; publishWorkspaceSnapshot(); return;
     case 'layout.reset': {
       if (!window.confirm(strings().resetLayoutConfirm)) return;
-      state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true;
+      state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true; state.bottomToolWindow = 'problems';
       mobileDockOpen = false;
       state.explorerWidth = 220; state.inspectorWidth = 300; state.problemsOpen = true; state.problemsHeight = 200;
       void setWorkspaceViewMode('split', false);
@@ -6331,6 +6496,7 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       state.locale = command.locale; void savePreferences(); renderAll(); return;
     case 'settings.set-theme':
       state.theme = command.theme; void savePreferences(); renderAll(); return;
+    case 'settings.set-show-developer-log': return setShowDeveloperLog(command.enabled);
     case 'pwa.update': return pwaRuntime.applyUpdate();
     case 'pwa.later': pwaRuntime.dismissUpdate(); return;
     case 'menu.open':
@@ -6590,6 +6756,10 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
   }
   const previewStopped = await requestPreviewAudioLock('reload');
   if (!previewStopped) return fail('Preview の再生を停止できませんでした。停止後に更新してください。', 'Preview playback could not be stopped. Stop it before updating.');
+  check = validate(true, true);
+  if (!check.ok) return fail(check.reason, check.reason);
+  getWorkspaceLogger().emit({ event: 'pwa.update.flush', level: 'INFO', operation: 'logger.flush', outcome: 'started', correlationId: createCorrelationId() });
+  await getWorkspaceLogger().flush(1_200);
   check = validate(true, true);
   if (!check.ok) return fail(check.reason, check.reason);
   return { ok: true };

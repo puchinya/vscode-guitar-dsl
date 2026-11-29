@@ -6,6 +6,14 @@
 - **最終更新日**: 2026-11-29
 - **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。参考cropとv24 vector specimensの正確な対応は未確認として、現行の視覚検収対象から除外。
 
+## Issue #202: Web Developer Log と Drive 通信ログ
+
+- **状態**: 承認済み日本語 Implementation Contract comment `7254302285`（SHA-256 `0d26426ed3cd3fe79ce014dc262c0be0d226c484da68324d30f8b8b52f2deb79`）に基づき実装。branch `feature/202-google-drive-developer-log`、Milestone #1、対象バージョン `0.1.0`。
+- **実装**: 秘匿値を記録しない型付きロガーを追加し、Developer Log をIndexedDBへ非同期・バッチ保存する。保存上限は最新10,000件。Level/category/session/検索フィルター、仮想スクロール、tail-follow、選択行コピー、`.log`エクスポート、Clearを備え、英日表示とLight/Dark themeに対応する。ローカル設定で表示を切り替え、ログを外部送信しない。Google Drive接続・OAuth `/about` 検証・Picker・Drive file/HTTP・`appDataFolder` の読込／更新／同期／競合・retry・復元を相関IDとoperation結果で記録する。Driveのtoken、アカウント情報、file/request ID、path、body、headerは記録しない。世代が変わった遅延応答はstaleとして識別する。
+- **検証**: 最新コードで `npm test` がPASS（Help/AI/legal同期、build:packages、root unit **1,140/1,140**、VS Code/Electron E2E、Chromium/WebKit E2E **342/342**）。`npm run compile`、`npm run build:web`、Web unit **95/95**、`npm run vscode:prepublish`、`npx @vscode/vsce ls`、`validate-docs --issue 202`、`verify-implementation-contract 202`、`git diff --check`もPASS。Safari 26.6.2 smokeは最新コードで **7/7を2回連続PASS**。その前の実行では `mocked-google-oauth-picker-drive-api` のDriveコピーを開く操作が1回失敗したが、続く2回でOAuth・Picker・Drive API・コピー読込を確認した。実Google OAuth/Driveの資格情報を使った検証、iOS/iPadOS Safariは未実施。Viteの既存500 kB超chunk警告あり。
+- **画面証拠**: Chromiumで取得した1280×720の英語・Light [画像](evidence/issue-202/developer-log-en-light.png)と日本語・Dark [画像](evidence/issue-202/developer-log-ja-dark.png)。撮影条件は[evidence README](evidence/issue-202/README.md)を参照。
+- **文書オーナー**: `docs/specs/web-app.md`、`docs/specs/gui_design.md`、`docs/design/web-app.md`、英日Help、`docs/help/help-manifest.json`、本項。
+
 ## Issue #196: Welcome/楽譜タブ切替・Preview復帰と汎用TabView
 
 - **状態**: Issue #196の実装と追加レビュー修正を[PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200)でレビュー中。branchは`feature/196-web-tab-preview`。Implementation Contract comment `7243309596`（22,239 bytes、SHA-256 `02467397cba40b094bdddf914b09a392c9bc044030122b3af57aaa786b48008c`）を検証済み。Milestone #1、対象バージョン `0.1.0`。

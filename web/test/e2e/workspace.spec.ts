@@ -8804,3 +8804,83 @@ test('preserves the mounted workspace and locale across persisted page transitio
   expect(await page.locator('.cm-content').evaluate((element, original) => element === original, originalEditor)).toBe(true);
 });
 
+test('Developer Log collects in the background, filters, clears, and keeps Problems available', async ({ page }, testInfo) => {
+  await page.goto('/');
+  const developerLogButton = page.locator('#toggle-developer-log');
+  await expect(developerLogButton).toBeVisible();
+  await developerLogButton.click();
+  const panel = page.locator('#developer-log-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('.developer-log-row').first()).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('developer-log-en-light.png') });
+  await page.locator('#settings-button').click();
+  await page.getByRole('menuitemradio', { name: 'Theme: Dark', exact: true }).click();
+  await page.locator('#settings-button').click();
+  await page.getByRole('menuitemradio', { name: 'Language: 日本語', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+  await page.screenshot({ path: testInfo.outputPath('developer-log-ja-dark.png') });
+  await page.locator('#settings-button').click();
+  await page.getByRole('menuitemradio', { name: 'テーマ: ライト', exact: true }).click();
+  await page.locator('#settings-button').click();
+  await page.getByRole('menuitemradio', { name: 'Language: English', exact: true }).click();
+  await panel.getByRole('searchbox', { name: 'Search logs' }).fill('app.started');
+  await expect(panel.locator('.developer-log-row')).toHaveCount(1);
+  await panel.getByRole('searchbox', { name: 'Search logs' }).fill('');
+  await page.once('dialog', dialog => dialog.accept());
+  await panel.getByRole('button', { name: 'Clear logs' }).click();
+  await expect(panel.locator('.developer-log-empty')).toHaveText('No log entries');
+
+  await page.locator('#settings-button').click();
+  await page.getByRole('menuitemradio', { name: 'Show Developer Log', exact: true }).click();
+  await expect(developerLogButton).toBeHidden();
+  await expect(page.locator('#problems-panel')).toBeVisible();
+  await page.locator('#settings-button').click();
+  await page.getByRole('menuitemradio', { name: 'Show Developer Log', exact: true }).click();
+  await expect(developerLogButton).toBeVisible();
+});
+
+test('dedicated log IndexedDB trims 10,001 and 100,001 rows and makes Clear win queued writes', async ({ page }) => {
+  await page.goto('/');
+  await waitForWorkspaceReady(page);
+  const result = await page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    const firstTab = createDeveloperLogDatabase();
+    const secondTab = createDeveloperLogDatabase();
+    const start = await firstTab.load(10_000);
+    await firstTab.clear();
+    const generation = (await firstTab.load(10_000)).generation;
+    const appendRange = async (begin: number, count: number) => {
+      const rows = Array.from({ length: count }, (_, offset) => ({
+        id: `fixture-${begin + offset}`, timestamp: new Date(1_700_000_000_000 + begin + offset).toISOString(),
+        level: 'TRACE', category: 'System', event: 'system.lifecycle', message: `system.lifecycle operation_number=${begin + offset}`,
+        sessionId: 'fixture-session-0001', operationNumber: begin + offset
+      }));
+      return firstTab.append(generation, rows);
+    };
+    await appendRange(0, 10_001);
+    const atTenThousand = await firstTab.load(10_000);
+    for (let begin = 10_001; begin < 100_001; begin += 10_000) await appendRange(begin, 10_000);
+    const atHundredThousand = await firstTab.load(10_000);
+    const clearGeneration = atHundredThousand.generation;
+    const race = await Promise.all([
+      firstTab.append(clearGeneration, [{
+        id: 'fixture-race', timestamp: new Date().toISOString(), level: 'INFO', category: 'System', event: 'system.lifecycle',
+        message: 'system.lifecycle outcome=success', sessionId: 'fixture-session-0001'
+      }]),
+      secondTab.clear()
+    ]);
+    const afterRace = await firstTab.load(10_000);
+    return {
+      initialCount: start.count,
+      tenThousand: { count: atTenThousand.count, first: atTenThousand.records[0]?.operationNumber, last: atTenThousand.records.at(-1)?.operationNumber },
+      hundredThousand: { count: atHundredThousand.count, first: atHundredThousand.records[0]?.operationNumber, last: atHundredThousand.records.at(-1)?.operationNumber },
+      race: { appendKind: race[0].kind, generation: afterRace.generation, count: afterRace.count }
+    };
+  });
+  expect(result.tenThousand).toEqual({ count: 10_000, first: 1, last: 10_000 });
+  expect(result.hundredThousand).toEqual({ count: 10_000, first: 90_001, last: 100_000 });
+  expect(result.race.generation).toBeGreaterThan(0);
+  expect(result.race.count).toBe(0);
+  expect(['committed', 'stale']).toContain(result.race.appendKind);
+});
+

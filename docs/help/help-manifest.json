@@ -258,6 +258,12 @@
       "section": "12",
       "helpPage": "features",
       "reviewedSourceSha256": "c2e658bd34ff0ecfbe068fd819816fcb9dbcd6a1855f52a48cdc5a0a4bf35e83"
+    },
+    {
+      "source": "web",
+      "section": "13",
+      "helpPage": "features",
+      "reviewedSourceSha256": "3cf646ccf822df61cb6a190aa4077b5474dbfa0fe1f6d5daa8e9a2308cc07985"
     }
   ],
   "excludedSections": [

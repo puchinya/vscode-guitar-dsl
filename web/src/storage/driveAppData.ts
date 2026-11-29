@@ -1,4 +1,5 @@
 import type { GoogleOAuth } from '../auth/googleOAuth';
+import { createCorrelationId, type DeveloperLogger } from '@guitardsl/logging';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
@@ -148,7 +149,8 @@ function sameFileVersion(left: DriveAppDataFile, right: DriveAppDataFile): boole
 export class DriveAppDataStore {
   constructor(
     private readonly auth: Pick<GoogleOAuth, 'tokenForRequest'>,
-    private readonly fetcher: typeof fetch = (...args) => fetch(...args)
+    private readonly fetcher: typeof fetch = (...args) => fetch(...args),
+    private readonly logger?: DeveloperLogger
   ) {}
 
   async load(shouldContinue: () => boolean = () => true): Promise<DriveAppDataSnapshot | undefined> {
@@ -243,12 +245,13 @@ export class DriveAppDataStore {
     assertCanContinue(shouldContinue);
     options.onPatchStart?.();
     try {
-      response = await this.fetcher(`${UPLOAD_API}/files/${encodeURIComponent(snapshot.file.id)}?uploadType=media&fields=id,name,mimeType,createdTime,version,modifiedTime`, {
+      response = await this.fetchRequest(`${UPLOAD_API}/files/${encodeURIComponent(snapshot.file.id)}?uploadType=media&fields=id,name,mimeType,createdTime,version,modifiedTime`, {
         method: 'PATCH',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': `${DRIVE_APPDATA_MIME_TYPE}; charset=UTF-8` },
         body: serializedState(normalized)
-      });
+      }, shouldContinue);
     } catch {
+      if (!shouldContinue()) throw new DOMException('Drive app state update belongs to an older session.', 'AbortError');
       return this.reconcileUncertainUpdate(snapshot, normalized, token, shouldContinue);
     }
     if (response.status === 412 || response.status === 401 || response.status === 403
@@ -303,11 +306,11 @@ export class DriveAppDataStore {
     ]);
     let response: Response;
     try {
-      response = await this.fetcher(`${UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,createdTime,version,modifiedTime`, {
+      response = await this.fetchRequest(`${UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,createdTime,version,modifiedTime`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/related; boundary=${boundary}` },
         body
-      });
+      }, shouldContinue);
     } catch {
       if (!shouldContinue()) throw new DOMException('Drive app state creation was cancelled.', 'AbortError');
       return this.reconcileUncertainCreate(initial, shouldContinue);
@@ -394,14 +397,38 @@ export class DriveAppDataStore {
 
   private async fetchRequest(url: string, init: RequestInit, shouldContinue: () => boolean = () => true): Promise<Response> {
     assertCanContinue(shouldContinue);
+    const method = (String(init.method ?? 'GET').toUpperCase() === 'PATCH' ? 'PATCH'
+      : String(init.method ?? 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET') as 'GET' | 'POST' | 'PATCH';
+    const operation = method === 'GET' ? 'appdata.read' as const : 'appdata.write' as const;
+    const correlationId = createCorrelationId();
+    const startedAt = Date.now();
+    const startFields = { level: 'DEBUG' as const, operation, method, outcome: 'started' as const, correlationId };
+    this.logger?.emit({ event: 'drive.http.result', ...startFields });
+    this.logger?.emit({ event: 'drive.appdata.result', ...startFields });
+    let response: Response;
     try {
-      const response = await this.fetcher(url, init);
-      assertCanContinue(shouldContinue);
-      return response;
+      response = await this.fetcher(url, init);
     }
     catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      const aborted = error instanceof DOMException && error.name === 'AbortError';
+      const resultFields = { level: aborted ? 'DEBUG' as const : 'WARN' as const, operation, method, status: 0,
+        durationMs: Math.min(3_600_000, Date.now() - startedAt), retries: 0, outcome: aborted ? 'cancelled' as const : 'failure' as const,
+        code: aborted ? 'aborted' as const : 'network' as const, correlationId };
+      this.logger?.emit({ event: 'drive.http.result', ...resultFields });
+      this.logger?.emit({ event: 'drive.appdata.result', ...resultFields });
+      if (aborted) throw error;
       throw new DriveAppDataError('network', 'Google Drive app state is unavailable.');
     }
+    const stillCurrent = shouldContinue();
+    const resultFields = { level: !stillCurrent ? 'WARN' as const : response.ok ? 'INFO' as const : 'WARN' as const,
+      operation, method, status: response.status, durationMs: Math.min(3_600_000, Date.now() - startedAt), retries: 0,
+      outcome: !stillCurrent ? 'stale' as const : response.ok ? 'success' as const : 'failure' as const,
+      ...(!stillCurrent ? { code: 'generation-mismatch' as const }
+        : !response.ok ? { code: response.status === 429 ? 'quota' as const : response.status >= 500 ? 'http-5xx' as const : 'http-4xx' as const } : {}),
+      correlationId };
+    this.logger?.emit({ event: 'drive.http.result', ...resultFields });
+    this.logger?.emit({ event: 'drive.appdata.result', ...resultFields });
+    if (!stillCurrent) throw new DOMException('Drive app state response belongs to an older session.', 'AbortError');
+    return response;
   }
 }

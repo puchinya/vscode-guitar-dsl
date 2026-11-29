@@ -6,11 +6,13 @@ import SourceEditorHost from './SourceEditorHost.vue';
 import ScorePreviewHost from './ScorePreviewHost.vue';
 import InspectorHost from './InspectorHost.vue';
 import ProblemsPane from './ProblemsPane.vue';
+import DeveloperLogPane from './DeveloperLogPane.vue';
 import WelcomePage from './WelcomePage.vue';
 import GridSplitter from './GridSplitter.vue';
 import type { WorkspaceCommand, WorkspaceHostBindings, WorkspaceViewSnapshot } from '../types/workspace';
+import type { DeveloperLogService } from '../logging/developerLogService';
 
-defineProps<{ snapshot: Readonly<WorkspaceViewSnapshot>; controller: WorkspaceHostBindings }>();
+defineProps<{ snapshot: Readonly<WorkspaceViewSnapshot>; controller: WorkspaceHostBindings; developerLogs: DeveloperLogService }>();
 const emit = defineEmits<{ command: [command: WorkspaceCommand] }>();
 const { t } = useI18n({ useScope: 'global' });
 const maxProblemsHeight = () => Math.floor(window.innerHeight * 0.45);
@@ -35,7 +37,8 @@ const maxProblemsHeight = () => Math.floor(window.innerHeight * 0.45);
     <nav class="activity-bar" :aria-label="t('workspace.tools')">
       <button type="button" id="activity-explorer" :aria-label="t('workspace.toggleExplorer')" :title="t('workspace.toggleExplorer')" :aria-pressed="snapshot.explorerOpen" @click="emit('command', { type: 'panel.toggle', panel: 'explorer' })"><svg class="web-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-folder"></use></svg></button>
       <span class="activity-spacer"></span>
-      <button type="button" id="toggle-problems" :aria-label="t('problems.title')" :title="t('problems.title')" :aria-expanded="snapshot.problemsOpen" @click="emit('command', { type: 'panel.toggle', panel: 'problems' })"><svg class="web-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-problems"></use></svg><span id="tool-window-count" :hidden="snapshot.diagnostics.length === 0">{{ snapshot.diagnostics.length || '' }}</span><span class="sr-only">{{ t('problems.title') }}</span></button>
+      <button type="button" id="toggle-problems" :aria-label="t('problems.title')" :title="t('problems.title')" :aria-pressed="snapshot.problemsOpen && snapshot.bottomToolWindow === 'problems'" :aria-expanded="snapshot.problemsOpen && snapshot.bottomToolWindow === 'problems'" @click="emit('command', { type: 'panel.toggle', panel: 'problems' })"><svg class="web-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-problems"></use></svg><span id="tool-window-count" :hidden="snapshot.diagnostics.length === 0">{{ snapshot.diagnostics.length || '' }}</span><span class="sr-only">{{ t('problems.title') }}</span></button>
+      <button v-if="snapshot.showDeveloperLog" type="button" id="toggle-developer-log" :aria-label="t('developerLog.title')" :title="t('developerLog.title')" :aria-pressed="snapshot.problemsOpen && snapshot.bottomToolWindow === 'developerLog'" :aria-expanded="snapshot.problemsOpen && snapshot.bottomToolWindow === 'developerLog'" @click="emit('command', { type: 'panel.select-bottom', pane: 'developerLog' })"><svg class="web-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-developer-log"></use></svg><span class="sr-only">{{ t('developerLog.title') }}</span></button>
     </nav>
     <ExplorerPane :snapshot="snapshot" @command="emit('command', $event)" />
     <GridSplitter id="explorer-splitter" class="workspace-splitter" splitter="explorer" orientation="vertical" :label="t('workspace.resizeExplorer')" :min="180" :max="420" :value="snapshot.explorerWidth" @command="emit('command', $event)" />
@@ -50,8 +53,9 @@ const maxProblemsHeight = () => Math.floor(window.innerHeight * 0.45);
     </section>
     <GridSplitter id="inspector-splitter" class="workspace-splitter" splitter="inspector" orientation="vertical" :label="t('workspace.resizeInspector')" :min="260" :max="480" :value="snapshot.inspectorWidth" @command="emit('command', $event)" />
     <InspectorHost :snapshot="snapshot" :controller="controller" @command="emit('command', $event)" />
-    <GridSplitter id="problems-splitter" class="problems-splitter" splitter="problems" orientation="horizontal" :label="t('workspace.resizeProblems')" :min="140" :max="maxProblemsHeight()" :value="snapshot.problemsHeight" @command="emit('command', $event)" />
-    <ProblemsPane @command="emit('command', $event)" />
+    <GridSplitter id="problems-splitter" class="problems-splitter" splitter="problems" orientation="horizontal" :label="t(snapshot.bottomToolWindow === 'developerLog' ? 'workspace.resizeDeveloperLog' : 'workspace.resizeProblems')" :min="140" :max="maxProblemsHeight()" :value="snapshot.problemsHeight" @command="emit('command', $event)" />
+    <ProblemsPane v-show="snapshot.bottomToolWindow === 'problems'" @command="emit('command', $event)" />
+    <DeveloperLogPane v-show="snapshot.bottomToolWindow === 'developerLog'" :developer-logs="developerLogs" @command="emit('command', $event)" />
     <div class="tool-window-bar" role="group" :aria-label="t('workspace.toolWindows')"><button type="button" id="toggle-inspector" :aria-label="t('workspace.toggleInspector')" :title="t('workspace.toggleInspector')" :aria-pressed="snapshot.inspectorOpen && snapshot.rightDockPane === 'inspector'" @click="emit('command', { type: 'panel.select-right', pane: 'inspector', mode: 'toggle' })"><svg class="web-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-inspector"></use></svg><span class="sr-only">{{ t('workspace.toggleInspector') }}</span></button><button type="button" id="toggle-tutorial" :aria-label="t('workspace.toggleTutorial')" :title="t('workspace.toggleTutorial')" :aria-pressed="snapshot.inspectorOpen && snapshot.rightDockPane === 'tutorial'" @click="emit('command', { type: 'panel.select-right', pane: 'tutorial', mode: 'toggle' })"><svg class="web-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-help"></use></svg><span class="sr-only">{{ t('workspace.toggleTutorial') }}</span></button></div>
   </div>
 </template>

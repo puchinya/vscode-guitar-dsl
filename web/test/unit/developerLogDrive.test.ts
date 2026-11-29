@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createDeveloperLogger, type LogRecord } from '@guitardsl/logging';
+import type { GoogleOAuth } from '../../src/auth/googleOAuth';
+import { GoogleDriveApi } from '../../src/storage/googleDrive';
+import { DriveAppDataStore } from '../../src/storage/driveAppData';
+
+test('Drive file HTTP records share correlation IDs and omit private request and response data', async () => {
+  const records: LogRecord[] = [];
+  const logger = createDeveloperLogger(record => records.push(record), { sessionId: '123e4567-e89b-12d3-a456-426614174010' });
+  const api = new GoogleDriveApi({ tokenForRequest: () => 'private-access-token' } as unknown as GoogleOAuth, logger);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    if (url.searchParams.has('alt')) return new Response('private score source', { status: 200 });
+    return new Response(JSON.stringify({
+      id: 'private-drive-file-id', name: 'private-song.guitardsl', mimeType: 'text/plain', version: '1',
+      modifiedTime: 'private-modified-time', parents: ['private-folder-id'], trashed: false
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const result = await api.getFile('private-drive-file-id');
+    assert.equal(result.source, 'private score source');
+  } finally { globalThis.fetch = originalFetch; }
+
+  const privateValues = ['private-access-token', 'private-drive-file-id', 'private-song.guitardsl', 'private-folder-id', 'private score source', 'private-modified-time', 'Authorization'];
+  const serialized = JSON.stringify(records);
+  for (const value of privateValues) assert.equal(serialized.includes(value), false, value);
+  assert.equal(records.length, 12);
+  const groups = new Map<string, LogRecord[]>();
+  for (const record of records) {
+    assert.equal(record.sessionId, '123e4567-e89b-12d3-a456-426614174010');
+    const group = groups.get(record.correlationId!) ?? [];
+    group.push(record);
+    groups.set(record.correlationId!, group);
+  }
+  assert.equal(groups.size, 3);
+  for (const group of groups.values()) {
+    assert.equal(group.length, 4);
+    assert.ok(group.some(record => record.category === 'DriveHTTP' && record.outcome === 'started'));
+    assert.ok(group.some(record => record.category === 'DriveHTTP' && record.outcome === 'success'));
+    assert.ok(group.some(record => record.category === 'DriveFiles' && record.outcome === 'started'));
+    assert.ok(group.some(record => record.category === 'DriveFiles' && record.outcome === 'success'));
+  }
+});
+
+test('Drive appData communications use their own category and safe operation names', async () => {
+  const records: LogRecord[] = [];
+  const logger = createDeveloperLogger(record => records.push(record), { sessionId: '123e4567-e89b-12d3-a456-426614174011' });
+  const auth = { tokenForRequest: () => 'private-appdata-token' } as unknown as GoogleOAuth;
+  const store = new DriveAppDataStore(auth, async () => new Response(JSON.stringify({ files: [] }), { status: 200 }), logger);
+  assert.equal(await store.load(), undefined);
+  assert.deepEqual(records.map(record => record.category), ['DriveHTTP', 'DriveAppData', 'DriveHTTP', 'DriveAppData']);
+  assert.ok(records.every(record => record.operation === 'appdata.read'));
+  assert.equal(JSON.stringify(records).includes('private-appdata-token'), false);
+});
+
+test('Drive appData records an HTTP status and stale-generation reason when a response arrives late', async () => {
+  const records: LogRecord[] = [];
+  const logger = createDeveloperLogger(record => records.push(record), { sessionId: '123e4567-e89b-12d3-a456-426614174012' });
+  let current = true;
+  const store = new DriveAppDataStore(
+    { tokenForRequest: () => 'private-appdata-token' } as unknown as GoogleOAuth,
+    async () => { current = false; return new Response(JSON.stringify({ files: [] }), { status: 200 }); }, logger
+  );
+  await assert.rejects(store.load(() => current), { name: 'AbortError' });
+
+  const serialized = JSON.stringify(records);
+  assert.equal(serialized.includes('private-appdata-token'), false);
+  assert.equal(records.length, 4);
+  const correlationIds = new Set(records.map(record => record.correlationId));
+  assert.equal(correlationIds.size, 1);
+  assert.ok(records.some(record => record.category === 'DriveHTTP' && record.outcome === 'stale'
+    && record.status === 200 && record.code === 'generation-mismatch'));
+  assert.ok(records.some(record => record.category === 'DriveAppData' && record.outcome === 'stale'
+    && record.status === 200 && record.code === 'generation-mismatch'));
+});

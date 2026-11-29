@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createDeveloperLogger, type LogRecord } from '@guitardsl/logging';
 import { GoogleAuthError, GoogleOAuth } from '../../src/auth/googleOAuth';
 
 type TokenCallback = (response: { access_token?: string; expires_in?: number; scope?: string; error?: string }) => void;
@@ -157,6 +158,8 @@ test('disconnect invalidates a pending /about result and allows only the newer a
   const callbacks: TokenCallback[] = [];
   const firstLookup = deferred<Response>();
   const firstLookupStarted = deferred<void>();
+  const records: LogRecord[] = [];
+  const logger = createDeveloperLogger(record => records.push(record), { sessionId: '123e4567-e89b-12d3-a456-426614174013' });
   installQueuedGoogle(callbacks);
   globalThis.fetch = async (_input, init) => {
     const authorization = new Headers(init?.headers).get('Authorization');
@@ -168,7 +171,7 @@ test('disconnect invalidates a pending /about result and allows only the newer a
     return new Response(JSON.stringify({ user: { permissionId: 'account-b' } }), { status: 200 });
   };
   try {
-    const auth = new GoogleOAuth('public-client-id');
+    const auth = new GoogleOAuth('public-client-id', logger);
     const pendingA = auth.connect();
     await nextTurn();
     callbacks[0]!({ access_token: 'token-a', expires_in: 3600, scope: REQUIRED_SCOPE });
@@ -185,6 +188,12 @@ test('disconnect invalidates a pending /about result and allows only the newer a
     await assert.rejects(pendingA, error => error instanceof GoogleAuthError && error.code === 'cancelled');
     assert.deepEqual(auth.currentAccount, { accountId: 'account-b' });
     assert.equal(auth.tokenForRequest(), 'token-b');
+    const staleHttp = records.find(record => record.category === 'DriveHTTP' && record.outcome === 'stale');
+    assert.equal(staleHttp?.code, 'generation-mismatch');
+    assert.ok(records.some(record => record.correlationId === staleHttp?.correlationId
+      && record.category === 'DriveHTTP' && record.outcome === 'started'));
+    assert.equal(JSON.stringify(records).includes('token-a'), false);
+    assert.equal(JSON.stringify(records).includes('token-b'), false);
   } finally {
     globalThis.fetch = fetchOriginal;
     restoreGlobal('window', windowDescriptor);

@@ -1,4 +1,5 @@
 import type { DocumentIdentity } from '@guitardsl/document';
+import { createCorrelationId, type DeveloperLogger, type SafeOperation } from '@guitardsl/logging';
 import { GoogleOAuth, loadGooglePicker } from '../auth/googleOAuth';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -83,7 +84,67 @@ export function isSupportedDriveMimeType(mimeType: string | undefined): boolean 
 }
 
 export class GoogleDriveApi {
-  constructor(private readonly auth: GoogleOAuth) {}
+  constructor(private readonly auth: GoogleOAuth, private readonly logger?: DeveloperLogger) {}
+
+  private safeOperation(url: string, method: string): SafeOperation {
+    const parsed = new URL(url);
+    const path = parsed.pathname;
+    const appData = parsed.searchParams.get('spaces') === 'appData';
+    if (path.endsWith('/about')) return 'oauth.account-lookup';
+    if (path.endsWith('/files')) {
+      if (appData) return method === 'GET' ? 'appdata.read' : 'appdata.write';
+      if (method === 'GET') return 'file.list';
+      return 'file.create';
+    }
+    if (path.includes(':copy')) return 'file.duplicate';
+    if (/\/files\/[^/]+:export$/u.test(path)) return 'file.read';
+    if (/\/files\/[^/]+$/u.test(path)) {
+      if (method === 'GET') return 'file.read';
+      if (method === 'DELETE') return 'file.delete';
+      if (method === 'PATCH' && (parsed.searchParams.has('addParents') || parsed.searchParams.has('removeParents'))) return 'file.move';
+      if (method === 'PATCH' || method === 'PUT') return 'file.update';
+    }
+    return 'http.request';
+  }
+
+  private async fetchResponse(url: string, init: RequestInit, shouldContinue: () => boolean = () => true): Promise<Response> {
+    assertDriveOperationCurrent(shouldContinue);
+    const method = String(init.method ?? 'GET').toUpperCase();
+    const safeMethod = (['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] as const).find(candidate => candidate === method) ?? 'GET';
+    const operation = this.safeOperation(url, method);
+    const detailedEvent = operation.startsWith('file.') ? 'drive.file.result' as const
+      : operation.startsWith('appdata.') ? 'drive.appdata.result' as const : undefined;
+    const correlationId = createCorrelationId();
+    const startedAt = Date.now();
+    const attributes = { operation, method: safeMethod, outcome: 'started' as const, correlationId };
+    this.logger?.emit({ event: 'drive.http.result', level: 'DEBUG', ...attributes });
+    if (detailedEvent) this.logger?.emit({ event: detailedEvent, level: 'DEBUG', ...attributes });
+    let response: Response;
+    try { response = await fetch(url, init); }
+    catch (error) {
+      const aborted = error instanceof DOMException && error.name === 'AbortError';
+      const result = { level: aborted ? 'DEBUG' as const : 'WARN' as const, operation, method: safeMethod, status: 0,
+        durationMs: Math.min(3_600_000, Date.now() - startedAt), retries: 0, outcome: aborted ? 'cancelled' as const : 'failure' as const,
+        code: aborted ? 'aborted' as const : 'network' as const, correlationId };
+      this.logger?.emit({ event: 'drive.http.result', ...result });
+      if (detailedEvent) this.logger?.emit({ event: detailedEvent, ...result });
+      throw error;
+    }
+    const status = response.status;
+    const stillCurrent = shouldContinue();
+    const result = {
+      level: !stillCurrent ? 'WARN' as const : response.ok ? 'INFO' as const : 'WARN' as const,
+      operation, method: safeMethod, status, durationMs: Math.min(3_600_000, Date.now() - startedAt), retries: 0,
+      outcome: !stillCurrent ? 'stale' as const : response.ok ? 'success' as const : 'failure' as const,
+      ...(!stillCurrent ? { code: 'generation-mismatch' as const }
+        : !response.ok ? { code: status === 429 ? 'quota' as const : status >= 500 ? 'http-5xx' as const : 'http-4xx' as const } : {}),
+      correlationId
+    };
+    this.logger?.emit({ event: 'drive.http.result', ...result });
+    if (detailedEvent) this.logger?.emit({ event: detailedEvent, ...result });
+    if (!stillCurrent) throw new DOMException('Drive result belongs to an older session.', 'AbortError');
+    return response;
+  }
 
   private async request<T>(
     path: string, init: RequestInit = {}, token = this.auth.tokenForRequest(),
@@ -93,7 +154,7 @@ export class GoogleDriveApi {
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${token}`);
     if (!headers.has('Content-Type') && init.body && !(init.body instanceof Blob)) headers.set('Content-Type', 'application/json');
-    const response = await fetch(`${DRIVE_API}${path}`, { ...init, headers });
+    const response = await this.fetchResponse(`${DRIVE_API}${path}`, { ...init, headers }, shouldContinue);
     assertDriveOperationCurrent(shouldContinue);
     if (!response.ok) throw new DriveApiError(response.status, `Google Drive request failed (${response.status}).`);
     return response.status === 204 ? undefined as T : await response.json() as T;
@@ -318,7 +379,7 @@ export class GoogleDriveApi {
     const metadata = await this.request<DriveFile>(metadataPath, {}, token, shouldContinue);
     assertDriveOperationCurrent(shouldContinue);
     const headers = new Headers({ Authorization: `Bearer ${token}` });
-    const response = await fetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, { headers });
+    const response = await this.fetchResponse(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, { headers }, shouldContinue);
     assertDriveOperationCurrent(shouldContinue);
     if (!response.ok) throw new DriveApiError(response.status, `Google Drive download failed (${response.status}).`);
     const source = await response.text();
@@ -347,7 +408,7 @@ export class GoogleDriveApi {
       `\r\n--${boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n`, source,
       `\r\n--${boundary}--`
     ]);
-    const response = await fetch(`${UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,version,modifiedTime,parents,appProperties`, {
+    const response = await this.fetchResponse(`${UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,version,modifiedTime,parents,appProperties`, {
       method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/related; boundary=${boundary}` }, body
     });
     if (!response.ok) throw new DriveApiError(response.status, `Google Drive upload failed (${response.status}).`);
@@ -414,14 +475,14 @@ export class GoogleDriveApi {
     let response: Response;
     try {
       assertDriveOperationCurrent(shouldContinue);
-      response = await fetch(`${UPLOAD_API}/files/${encodeURIComponent(file.id)}?uploadType=media&fields=id,name,mimeType,version,modifiedTime,parents,appProperties`, {
+      response = await this.fetchResponse(`${UPLOAD_API}/files/${encodeURIComponent(file.id)}?uploadType=media&fields=id,name,mimeType,version,modifiedTime,parents,appProperties`, {
         method: 'PATCH', headers: {
           Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain; charset=UTF-8',
           // Use the ETag from the same stable read as the content comparison,
           // never the possibly stale baseline ETag after a metadata rebase.
           ...(latest.etag ? { 'If-Match': latest.etag } : {})
         }, body: source
-      });
+      }, shouldContinue);
     } catch {
       if (!shouldContinue()) return { kind: 'unknown' };
       const readback = await this.readAfterUncertainWrite(file.id, token, shouldContinue);
@@ -462,6 +523,15 @@ export class GoogleDriveApi {
   }
 
   async pickFile(): Promise<DrivePickerSelection | undefined> {
+    const correlationId = createCorrelationId();
+    const startedAt = Date.now();
+    this.logger?.emit({ event: 'drive.picker.result', level: 'INFO', operation: 'picker.open', outcome: 'started', correlationId });
+    const finish = (outcome: 'success' | 'cancelled' | 'failure', count = 0, code?: 'network' | 'unknown') => {
+      this.logger?.emit({ event: 'drive.picker.result', level: outcome === 'success' ? 'INFO' : outcome === 'cancelled' ? 'DEBUG' : 'WARN',
+        operation: outcome === 'cancelled' ? 'picker.cancel' : outcome === 'success' ? 'picker.select' : 'picker.open', outcome,
+        count, durationMs: Math.min(3_600_000, Date.now() - startedAt), ...(code ? { code } : {}), correlationId });
+    };
+    try {
     const token = this.auth.tokenForRequest();
     if (!APP_ID || !API_KEY) throw new Error('Google Drive Picker is not configured for this deployment.');
     await loadGooglePicker();
@@ -480,18 +550,29 @@ export class GoogleDriveApi {
         builder.enableFeature(picker.Feature.NAV_HIDDEN);
         builder.setCallback(data => {
           const action = data[picker.Response.ACTION];
-          if (action === picker.Action.CANCEL) resolve(undefined);
+          if (action === picker.Action.CANCEL) { finish('cancelled'); resolve(undefined); }
           else if (action === picker.Action.PICKED) {
             const item = (data[picker.Response.DOCUMENTS] as DrivePickerSelection[] | undefined)?.[0];
+            finish(item ? 'success' : 'cancelled', item ? 1 : 0);
             resolve(item);
           }
         });
         builder.build().setVisible(true);
-      } catch (error) { reject(error); }
+      } catch (error) { finish('failure', 0, 'unknown'); reject(error); }
     });
+    } catch (error) { finish('failure', 0, 'network'); throw error; }
   }
 
   async pickFiles(): Promise<DrivePickerSelection[] | undefined> {
+    const correlationId = createCorrelationId();
+    const startedAt = Date.now();
+    this.logger?.emit({ event: 'drive.picker.result', level: 'INFO', operation: 'picker.open', outcome: 'started', correlationId });
+    const finish = (outcome: 'success' | 'cancelled' | 'failure', count = 0, code?: 'network' | 'unknown') => {
+      this.logger?.emit({ event: 'drive.picker.result', level: outcome === 'success' ? 'INFO' : outcome === 'cancelled' ? 'DEBUG' : 'WARN',
+        operation: outcome === 'cancelled' ? 'picker.cancel' : outcome === 'success' ? 'picker.select' : 'picker.open', outcome,
+        count, durationMs: Math.min(3_600_000, Date.now() - startedAt), ...(code ? { code } : {}), correlationId });
+    };
+    try {
     const token = this.auth.tokenForRequest();
     if (!APP_ID || !API_KEY) throw new Error('Google Drive Picker is not configured for this deployment.');
     await loadGooglePicker();
@@ -513,15 +594,17 @@ export class GoogleDriveApi {
         builder.enableFeature(picker.Feature.MULTISELECT_ENABLED);
         builder.setCallback(data => {
           const action = data[picker.Response.ACTION];
-          if (action === picker.Action.CANCEL) resolve(undefined);
+          if (action === picker.Action.CANCEL) { finish('cancelled'); resolve(undefined); }
           else if (action === picker.Action.PICKED) {
             const items = data[picker.Response.DOCUMENTS] as DrivePickerSelection[] | undefined;
+            finish(items?.length ? 'success' : 'cancelled', items?.length ?? 0);
             resolve(items ?? []);
           }
         });
         builder.build().setVisible(true);
-      } catch (error) { reject(error); }
+      } catch (error) { finish('failure', 0, 'unknown'); reject(error); }
     });
+    } catch (error) { finish('failure', 0, 'network'); throw error; }
   }
 }
 
