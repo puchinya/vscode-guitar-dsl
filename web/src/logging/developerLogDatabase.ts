@@ -10,6 +10,8 @@ export interface DeveloperLogMetadata {
   generation: number;
   count: number;
   latestSequence: number;
+  clearId?: string;
+  clearBoundary?: number;
 }
 
 export interface DeveloperLogDatabaseState extends DeveloperLogMetadata {
@@ -17,14 +19,56 @@ export interface DeveloperLogDatabaseState extends DeveloperLogMetadata {
 }
 
 export type AppendResult = { kind: 'committed'; generation: number; latestSequence: number; count: number; sequences: number[] }
-  | { kind: 'stale'; generation: number };
+  | { kind: 'stale'; generation: number; clearId?: string; clearBoundary?: number };
+
+export interface ClearRequest {
+  clearId?: string;
+  clearBoundary?: number;
+  signal?: AbortSignal;
+}
+
+export interface ClearResult {
+  generation: number;
+  clearId: string;
+  clearBoundary: number;
+}
 
 export interface DeveloperLogDatabase {
   metadata(): Promise<DeveloperLogMetadata>;
   load(limit: number): Promise<DeveloperLogDatabaseState>;
   loadAfter(sequence: number, limit: number): Promise<DeveloperLogDatabaseState>;
   append(generation: number, records: readonly LogRecord[]): Promise<AppendResult>;
-  clear(): Promise<number>;
+  clear(request?: ClearRequest): Promise<ClearResult>;
+}
+
+interface PersistedGeneration {
+  key: string;
+  value: number;
+  clearId?: string;
+  clearBoundary?: number;
+}
+
+function readGenerationMeta(meta: PersistedGeneration | undefined): Pick<DeveloperLogMetadata, 'generation' | 'clearId' | 'clearBoundary'> {
+  return {
+    generation: Number(meta?.value) || 0,
+    ...(typeof meta?.clearId === 'string' ? { clearId: meta.clearId } : {}),
+    ...(typeof meta?.clearBoundary === 'number' && Number.isFinite(meta.clearBoundary) ? { clearBoundary: meta.clearBoundary } : {})
+  };
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('Developer Log operation aborted', 'AbortError');
+}
+
+function openAbortably(open: Promise<IDBDatabase>, signal?: AbortSignal): Promise<IDBDatabase> {
+  if (!signal) return open;
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise((resolve, reject) => {
+    const cleanup = (): void => signal.removeEventListener('abort', onAbort);
+    const onAbort = (): void => { cleanup(); reject(abortReason(signal)); };
+    signal.addEventListener('abort', onAbort, { once: true });
+    open.then(database => { cleanup(); resolve(database); }, error => { cleanup(); reject(error); });
+  });
 }
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
@@ -121,10 +165,10 @@ export function createDeveloperLogDatabase(factory: IDBFactory = indexedDB): Dev
       });
       const [[count, meta, latest]] = await settleRequests(done, [Promise.all([
         requestResult(logStore.count()),
-        requestResult<{ key: string; value: number } | undefined>(transaction.objectStore(META).get(GENERATION_KEY)),
+        requestResult<PersistedGeneration | undefined>(transaction.objectStore(META).get(GENERATION_KEY)),
         latestCursor
       ] as const)]);
-      return { generation: Number(meta?.value) || 0, count, latestSequence: typeof latest === 'number' ? latest : 0 };
+      return { ...readGenerationMeta(meta), count, latestSequence: typeof latest === 'number' ? latest : 0 };
     },
 
     async load(limit) {
@@ -134,12 +178,12 @@ export function createDeveloperLogDatabase(factory: IDBFactory = indexedDB): Dev
       const logStore = transaction.objectStore(LOGS);
       const [[count, meta, newest]] = await settleRequests(done, [Promise.all([
         requestResult(logStore.count()),
-        requestResult<{ key: string; value: number } | undefined>(transaction.objectStore(META).get(GENERATION_KEY)),
+        requestResult<PersistedGeneration | undefined>(transaction.objectStore(META).get(GENERATION_KEY)),
         cursorRows(logStore, null, 'prev', Math.max(0, limit))
       ] as const)]);
       const records = newest.records.map((record, index) => ({ ...record, sequence: Number(newest.keys[index]) || undefined }));
       const latestSequence = typeof newest.keys.at(-1) === 'number' ? newest.keys.at(-1) as number : 0;
-      return { generation: Number(meta?.value) || 0, count, latestSequence, records };
+      return { ...readGenerationMeta(meta), count, latestSequence, records };
     },
 
     async loadAfter(sequence, limit) {
@@ -150,12 +194,12 @@ export function createDeveloperLogDatabase(factory: IDBFactory = indexedDB): Dev
       const query = globalThis.IDBKeyRange.lowerBound(Math.max(0, sequence), true);
       const [[count, meta, changes]] = await settleRequests(done, [Promise.all([
         requestResult(logStore.count()),
-        requestResult<{ key: string; value: number } | undefined>(transaction.objectStore(META).get(GENERATION_KEY)),
+        requestResult<PersistedGeneration | undefined>(transaction.objectStore(META).get(GENERATION_KEY)),
         cursorRows(logStore, query, 'next', Math.max(0, limit))
       ] as const)]);
       const records = changes.records.map((record, index) => ({ ...record, sequence: Number(changes.keys[index]) || undefined }));
       const latestSequence = typeof changes.keys.at(-1) === 'number' ? changes.keys.at(-1) as number : sequence;
-      return { generation: Number(meta?.value) || 0, count, latestSequence, records };
+      return { ...readGenerationMeta(meta), count, latestSequence, records };
     },
 
     async append(generation, records) {
@@ -164,14 +208,14 @@ export function createDeveloperLogDatabase(factory: IDBFactory = indexedDB): Dev
       const done = transactionDone(transaction);
       const logStore = transaction.objectStore(LOGS);
       const metaStore = transaction.objectStore(META);
-      let meta: { key: string; value: number } | undefined;
-      try { meta = await requestResult<{ key: string; value: number } | undefined>(metaStore.get(GENERATION_KEY)); }
+      let meta: PersistedGeneration | undefined;
+      try { meta = await requestResult<PersistedGeneration | undefined>(metaStore.get(GENERATION_KEY)); }
       catch (error) { await done.catch(() => undefined); throw error; }
       const currentGeneration = Number(meta?.value) || 0;
       if (currentGeneration !== generation) {
         transaction.abort();
         await done.catch(() => undefined);
-        return { kind: 'stale', generation: currentGeneration };
+        return { kind: 'stale', ...readGenerationMeta(meta) };
       }
       const sequenceRequests = records.map(record => requestResult<IDBValidKey>(logStore.add(record)));
       const countRequest = requestResult<number>(logStore.count());
@@ -192,19 +236,35 @@ export function createDeveloperLogDatabase(factory: IDBFactory = indexedDB): Dev
       return { kind: 'committed', generation: currentGeneration, latestSequence, count: Math.min(count, 10_000), sequences };
     },
 
-    async clear() {
-      const database = await open();
+    async clear(request: ClearRequest = {}) {
+      const clearId = request.clearId || `clear-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const clearBoundary = Number.isFinite(request.clearBoundary) ? request.clearBoundary as number : Date.now();
+      if (request.signal?.aborted) throw abortReason(request.signal);
+      const database = await openAbortably(open(), request.signal);
+      if (request.signal?.aborted) throw abortReason(request.signal);
       const transaction = database.transaction([LOGS, META], 'readwrite');
       const done = transactionDone(transaction);
       const metaStore = transaction.objectStore(META);
-      let meta: { key: string; value: number } | undefined;
+      const abortTransaction = (): void => {
+        try { transaction.abort(); } catch { /* Commit already won; transaction completion remains authoritative. */ }
+      };
+      request.signal?.addEventListener('abort', abortTransaction, { once: true });
+      let meta: PersistedGeneration | undefined;
       try { meta = await requestResult<{ key: string; value: number } | undefined>(metaStore.get(GENERATION_KEY)); }
-      catch (error) { await done.catch(() => undefined); throw error; }
-      const generation = (Number(meta?.value) || 0) + 1;
-      transaction.objectStore(LOGS).clear();
-      metaStore.put({ key: GENERATION_KEY, value: generation });
-      await done;
-      return generation;
+      catch (error) { await done.catch(() => undefined); request.signal?.removeEventListener('abort', abortTransaction); throw error; }
+      try {
+        if (request.signal?.aborted) throw abortReason(request.signal);
+        const generation = (Number(meta?.value) || 0) + 1;
+        transaction.objectStore(LOGS).clear();
+        metaStore.put({ key: GENERATION_KEY, value: generation, clearId, clearBoundary });
+        await done;
+        return { generation, clearId, clearBoundary };
+      } catch (error) {
+        await done.catch(() => undefined);
+        throw error;
+      } finally {
+        request.signal?.removeEventListener('abort', abortTransaction);
+      }
     }
   };
 }

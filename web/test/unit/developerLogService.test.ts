@@ -1,44 +1,50 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { LogRecord } from '@guitardsl/logging';
-import type { AppendResult, DeveloperLogDatabase, DeveloperLogDatabaseState } from '../../src/logging/developerLogDatabase';
+import type { AppendResult, ClearRequest, ClearResult, DeveloperLogDatabase, DeveloperLogDatabaseState } from '../../src/logging/developerLogDatabase';
 import { createDeveloperLogService, LOG_QUEUE_LIMIT } from '../../src/logging/developerLogService';
 
 class MemoryLogDatabase implements DeveloperLogDatabase {
   generation = 0;
+  clearId?: string;
+  clearBoundary?: number;
   nextSequence = 1;
   records: LogRecord[] = [];
   failAppend = false;
   failClear = false;
+  failClearAfterGate = false;
   metadataCalls = 0;
   contentLoads = 0;
   metadataGate?: Promise<void>;
   appendGate?: { started(): void; wait: Promise<void> };
   clearGate?: { started(): void; wait: Promise<void> };
+  clearBeforeCommitGate?: { started(): void; wait: Promise<void> };
 
-  async metadata(): Promise<Pick<DeveloperLogDatabaseState, 'generation' | 'count' | 'latestSequence'>> {
+  async metadata(): Promise<Pick<DeveloperLogDatabaseState, 'generation' | 'count' | 'latestSequence' | 'clearId' | 'clearBoundary'>> {
     this.metadataCalls += 1;
     const gate = this.metadataGate;
     if (gate) { this.metadataGate = undefined; await gate; }
-    return { generation: this.generation, count: this.records.length, latestSequence: this.nextSequence - 1 };
+    return { generation: this.generation, clearId: this.clearId, clearBoundary: this.clearBoundary,
+      count: this.records.length, latestSequence: this.nextSequence - 1 };
   }
 
   async load(limit: number): Promise<DeveloperLogDatabaseState> {
     this.contentLoads += 1;
     const records = this.records.slice(-limit);
-    return { generation: this.generation, count: this.records.length, latestSequence: this.nextSequence - 1, records };
+    return { generation: this.generation, clearId: this.clearId, clearBoundary: this.clearBoundary,
+      count: this.records.length, latestSequence: this.nextSequence - 1, records };
   }
 
   async loadAfter(sequence: number, limit: number): Promise<DeveloperLogDatabaseState> {
     const records = this.records.filter(record => (record.sequence ?? 0) > sequence).slice(0, limit);
-    return { generation: this.generation, count: this.records.length,
+    return { generation: this.generation, clearId: this.clearId, clearBoundary: this.clearBoundary, count: this.records.length,
       latestSequence: records.at(-1)?.sequence ?? sequence, records };
   }
 
   async append(generation: number, records: readonly LogRecord[]): Promise<AppendResult> {
     const gate = this.appendGate;
     if (gate) { this.appendGate = undefined; gate.started(); await gate.wait; }
-    if (generation !== this.generation) return { kind: 'stale', generation: this.generation };
+    if (generation !== this.generation) return { kind: 'stale', generation: this.generation, clearId: this.clearId, clearBoundary: this.clearBoundary };
     if (this.failAppend) throw new DOMException('fixture storage failure', 'UnknownError');
     const sequences: number[] = [];
     for (const record of records) {
@@ -51,17 +57,35 @@ class MemoryLogDatabase implements DeveloperLogDatabase {
       count: this.records.length, sequences };
   }
 
-  async clear(): Promise<number> {
+  async clear(request: ClearRequest = {}): Promise<ClearResult> {
     if (this.failClear) {
       this.failClear = false;
       throw new DOMException('fixture Clear failure', 'AbortError');
     }
+    const beforeCommit = this.clearBeforeCommitGate;
+    if (beforeCommit) {
+      this.clearBeforeCommitGate = undefined;
+      beforeCommit.started();
+      if (request.signal) {
+        await Promise.race([beforeCommit.wait, new Promise<never>((_resolve, reject) => {
+          if (request.signal?.aborted) reject(request.signal.reason);
+          else request.signal?.addEventListener('abort', () => reject(request.signal?.reason), { once: true });
+        })]);
+      } else await beforeCommit.wait;
+    }
+    if (this.failClearAfterGate) {
+      this.failClearAfterGate = false;
+      throw new DOMException('fixture Clear failure after waiting', 'AbortError');
+    }
+    if (request.signal?.aborted) throw request.signal.reason;
     this.generation += 1;
     this.records = [];
-    const generation = this.generation;
+    this.clearId = request.clearId ?? `memory-clear-${this.generation}`;
+    this.clearBoundary = request.clearBoundary ?? Date.now();
+    const result = { generation: this.generation, clearId: this.clearId, clearBoundary: this.clearBoundary };
     const gate = this.clearGate;
     if (gate) { this.clearGate = undefined; gate.started(); await gate.wait; }
-    return generation;
+    return result;
   }
 }
 
@@ -146,6 +170,56 @@ test('buffers startup logs until the initial generation is known, then persists 
   } finally { service.dispose(); }
 });
 
+test('persists startup logs when a prior session already advanced the Clear generation', async () => {
+  const database = new MemoryLogDatabase();
+  database.generation = 2;
+  database.clearId = 'previous-session-clear';
+  database.clearBoundary = 50;
+  const service = createDeveloperLogService(database, { now: () => 100 });
+  try {
+    service.logger.emit({ event: 'app.started', level: 'INFO', operation: 'app.start', outcome: 'started' });
+    await service.start();
+    assert.equal(await service.flush(), true);
+    assert.equal(database.generation, 2);
+    assert.deepEqual(database.records.map(record => record.event), ['app.started']);
+  } finally { service.dispose(); }
+});
+
+test('treats a legacy generation-only metadata entry as the current startup baseline', async () => {
+  const database = new MemoryLogDatabase();
+  database.generation = 1;
+  const service = createDeveloperLogService(database, { now: () => 100 });
+  try {
+    service.logger.emit({ event: 'app.started', level: 'INFO', operation: 'app.start', outcome: 'started' });
+    await service.start();
+    assert.equal(await service.flush(), true);
+    assert.deepEqual(database.records.map(record => record.event), ['app.started']);
+  } finally { service.dispose(); }
+});
+
+test('uses the persisted Clear boundary when its startup notification arrives after metadata', async () => {
+  const database = new MemoryLogDatabase();
+  const initialization = deferred();
+  database.metadataGate = initialization.promise;
+  let clock = 100;
+  const service = createDeveloperLogService(database, { now: () => clock });
+  try {
+    const started = service.start();
+    service.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success' });
+    database.generation = 1;
+    database.clearId = 'remote-clear-1';
+    database.clearBoundary = 100.5;
+    database.records = [];
+    clock = 101;
+    service.logger.emit({ event: 'app.started', level: 'INFO', operation: 'app.start', outcome: 'started' });
+    initialization.resolve();
+    await started;
+    assert.equal(service.snapshot().droppedCount, 1);
+    assert.equal(await service.flush(), true);
+    assert.deepEqual(database.records.map(record => record.event), ['app.started']);
+  } finally { service.dispose(); }
+});
+
 test('drops pre-Clear initialization records and preserves only records emitted after Clear', async () => {
   const database = new MemoryLogDatabase();
   const initialization = deferred();
@@ -212,6 +286,72 @@ test('recovers after a failed Clear without losing committed rows or stopping la
     assert.equal(database.records.length, 2);
     assert.deepEqual(service.snapshot().records.map(record => record.id), ['saved', database.records[1]?.id]);
   } finally { service.dispose(); }
+});
+
+test('keeps the combined queued and pre-Clear buffer within 1,000 rows after Clear aborts', async () => {
+  const database = new MemoryLogDatabase();
+  const clearStarted = deferred();
+  const clearRelease = deferred();
+  database.clearBeforeCommitGate = { started: clearStarted.resolve, wait: clearRelease.promise };
+  let clock = 0;
+  const service = createDeveloperLogService(database, { now: () => ++clock, storageTimeoutMs: 500, retryDelayMs: 1_000 });
+  try {
+    await service.start();
+    service.suspend();
+    for (let index = 0; index < LOG_QUEUE_LIMIT; index += 1) {
+      service.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: index });
+    }
+    const clearing = service.clear();
+    await clearStarted.promise;
+    service.resume();
+    await service.refresh();
+    assert.equal(await service.flush(), false);
+    let maximumQueued = service.snapshot().queuedCount;
+    for (let index = LOG_QUEUE_LIMIT; index < LOG_QUEUE_LIMIT * 2; index += 1) {
+      service.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: index });
+      maximumQueued = Math.max(maximumQueued, service.snapshot().queuedCount);
+    }
+    assert.equal(maximumQueued, LOG_QUEUE_LIMIT);
+    assert.equal(service.snapshot().droppedCount, LOG_QUEUE_LIMIT);
+    assert.equal(await clearing, false);
+    assert.equal(database.generation, 0);
+    assert.equal(service.snapshot().queuedCount, LOG_QUEUE_LIMIT);
+    clearRelease.resolve();
+    service.resume();
+    await service.refresh();
+    assert.equal(await service.flush(5_000), true);
+    assert.equal(database.records.length, LOG_QUEUE_LIMIT);
+    assert.equal(database.records[0]?.operationNumber, LOG_QUEUE_LIMIT);
+    assert.equal(database.records.at(-1)?.operationNumber, LOG_QUEUE_LIMIT * 2 - 1);
+  } finally { clearRelease.resolve(); service.dispose(); }
+});
+
+test('does not report success when a different tab advances the generation during this Clear', async () => {
+  const database = new MemoryLogDatabase();
+  const clearStarted = deferred();
+  const clearRelease = deferred();
+  database.clearBeforeCommitGate = { started: clearStarted.resolve, wait: clearRelease.promise };
+  database.failClearAfterGate = true;
+  let clock = 100;
+  const service = createDeveloperLogService(database, { now: () => clock });
+  try {
+    await service.start();
+    service.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success' });
+    const clearing = service.clear();
+    await clearStarted.promise;
+    database.generation = 1;
+    database.clearId = 'other-tab-clear';
+    database.clearBoundary = 100.5;
+    database.records = [];
+    clearRelease.resolve();
+    assert.equal(await clearing, false);
+    assert.equal(service.snapshot().committedCount, 0);
+    assert.equal(service.snapshot().droppedCount, 1);
+    clock = 101;
+    service.logger.emit({ event: 'app.started', level: 'INFO', operation: 'app.start', outcome: 'started' });
+    assert.equal(await service.flush(), true);
+    assert.deepEqual(database.records.map(record => record.event), ['app.started']);
+  } finally { clearRelease.resolve(); service.dispose(); }
 });
 
 test('serializes an in-flight old append with Clear and preserves a new-generation row', async () => {

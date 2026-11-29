@@ -1,7 +1,9 @@
 import {
   createDeveloperLogger, LOG_CATEGORIES, LOG_LEVELS, type DeveloperLogger, type LogCategory, type LogLevel, type LogRecord
 } from '@guitardsl/logging';
-import { createDeveloperLogDatabase, type AppendResult, type DeveloperLogDatabase } from './developerLogDatabase';
+import {
+  createDeveloperLogDatabase, type AppendResult, type ClearResult, type DeveloperLogDatabase, type DeveloperLogMetadata
+} from './developerLogDatabase';
 
 export const LOG_QUEUE_LIMIT = 1_000;
 export const LOG_RETENTION_LIMIT = 10_000;
@@ -10,10 +12,11 @@ const BATCH_LIMIT = 100;
 const CHANGE_DEBOUNCE_MS = 40;
 const STORAGE_TIMEOUT_MS = 5_000;
 
-interface QueuedRecord { generation?: number; bufferEpoch: number; record: LogRecord }
+interface QueuedRecord { generation?: number; bufferEpoch: number; queuedAt: number; record: LogRecord }
 export interface DeveloperLogServiceOptions {
   storageTimeoutMs?: number;
   retryDelayMs?: number;
+  now?: () => number;
 }
 export interface DeveloperLogSnapshot {
   records: readonly LogRecord[];
@@ -51,18 +54,39 @@ function withStorageTimeout<T>(operation: Promise<T>, timeoutMs: number): Promis
   return Promise.race([operation, deadline]).finally(() => globalThis.clearTimeout(timeout));
 }
 
+function eventClockNow(): number {
+  const performance = globalThis.performance;
+  if (performance && Number.isFinite(performance.timeOrigin)) return performance.timeOrigin + performance.now();
+  return Date.now();
+}
+
+function monotonicNow(): number {
+  return globalThis.performance?.now() ?? Date.now();
+}
+
+function createClearId(): string {
+  try { return globalThis.crypto.randomUUID(); }
+  catch { return `clear-${Date.now()}-${Math.random().toString(36).slice(2)}`; }
+}
+
 export function createDeveloperLogService(database?: DeveloperLogDatabase, options: DeveloperLogServiceOptions = {}): DeveloperLogService {
   const storage = database ?? (typeof indexedDB === 'undefined' ? undefined : createDeveloperLogDatabase());
   const storageTimeoutMs = Math.max(1, options.storageTimeoutMs ?? STORAGE_TIMEOUT_MS);
   const retryDelayMs = Math.max(1, options.retryDelayMs ?? 5_000);
+  const now = options.now ?? eventClockNow;
+  const serviceCreatedAt = now();
   let state: Readonly<DeveloperLogSnapshot> = emptySnapshot;
   let generation = 0;
+  let clearId: string | undefined;
+  let clearBoundary: number | undefined;
+  let initialStorageStateLoaded = false;
   let latestSequence = 0;
   let loadedSequence = 0;
   let bufferEpoch = 0;
   let recordsLoaded = false;
   let visible = false;
   let queue: QueuedRecord[] = [];
+  let clearingQueue: QueuedRecord[] = [];
   let timer = 0;
   let changeTimer = 0;
   let generationRetryTimer = 0;
@@ -85,52 +109,98 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
     }
   };
 
-  const updateQueueView = (): void => publish({ queuedCount: queue.length });
-  const announce = (sequence: number, cleared = false): void => {
-    try { channel?.postMessage({ type: cleared ? 'clear' : 'changed', generation, sequence }); } catch { /* Cross-tab refresh is best effort. */ }
+  const updateQueueView = (): void => publish({ queuedCount: clearingQueue.length + queue.length });
+  const announce = (sequence: number, cleared?: ClearResult): void => {
+    try {
+      channel?.postMessage(cleared
+        ? { type: 'clear', generation: cleared.generation, sequence, clearId: cleared.clearId, clearBoundary: cleared.clearBoundary }
+        : { type: 'changed', generation, sequence });
+    } catch { /* Cross-tab refresh is best effort. */ }
   };
 
-  const bindBufferedRecords = (epoch: number, nextGeneration: number): void => {
-    queue = queue.map(item => item.generation === undefined && item.bufferEpoch === epoch
-      ? { ...item, generation: nextGeneration } : item);
-  };
-
-  const discardBeforeGeneration = (nextGeneration: number): number => {
-    const retained = queue.filter(item => item.generation !== undefined && item.generation >= nextGeneration);
-    const dropped = queue.length - retained.length;
+  const reconcilePending = (nextGeneration: number, boundary?: number, preserveUnknown = false): void => {
+    const pending = [...clearingQueue, ...queue];
+    clearingQueue = [];
+    const retained: QueuedRecord[] = [];
+    let dropped = 0;
+    for (const item of pending) {
+      if (boundary !== undefined) {
+        if (item.queuedAt > boundary) retained.push({ ...item, generation: nextGeneration, bufferEpoch });
+        else dropped += 1;
+      } else if (item.generation === nextGeneration) retained.push(item);
+      else if (item.generation === undefined && preserveUnknown) retained.push({ ...item, generation: nextGeneration, bufferEpoch });
+      else dropped += 1;
+    }
     queue = retained;
     if (dropped) publish({ droppedCount: state.droppedCount + dropped });
-    return dropped;
+    updateQueueView();
   };
 
-  const adoptGeneration = (nextGeneration: number, count = 0, sequence = 0): boolean => {
+  const discardPendingBeforeEpoch = (epoch: number): void => {
+    const pending = [...clearingQueue, ...queue];
+    clearingQueue = [];
+    queue = pending.filter(item => item.bufferEpoch >= epoch);
+    const dropped = pending.length - queue.length;
+    if (dropped) publish({ droppedCount: state.droppedCount + dropped });
+    updateQueueView();
+  };
+
+  const adoptGeneration = (
+    nextGeneration: number,
+    count = 0,
+    sequence = 0,
+    marker: Pick<DeveloperLogMetadata, 'clearId' | 'clearBoundary'> = {},
+    options: { initialBaseline?: boolean; forceReconcile?: boolean; ignoreBoundary?: boolean } = {}
+  ): boolean => {
     if (nextGeneration < generation) return false;
-    if (nextGeneration === generation) {
+    const changed = nextGeneration > generation;
+    if (changed) {
+      bufferEpoch += 1;
+      generation = nextGeneration;
+      latestSequence = sequence;
+      loadedSequence = 0;
+      generationReady = true;
+      recordsLoaded = false;
+    }
+    if (typeof marker.clearId === 'string') clearId = marker.clearId;
+    if (typeof marker.clearBoundary === 'number' && Number.isFinite(marker.clearBoundary)) clearBoundary = marker.clearBoundary;
+
+    if (marker.clearBoundary !== undefined && Number.isFinite(marker.clearBoundary) && !options.ignoreBoundary) {
+      reconcilePending(nextGeneration, marker.clearBoundary);
+    } else if (options.initialBaseline || (changed && !options.initialBaseline) || options.forceReconcile) {
+      reconcilePending(nextGeneration, undefined, options.initialBaseline === true || options.forceReconcile === true);
+    }
+
+    if (!changed) {
       latestSequence = Math.max(latestSequence, sequence);
       publish({ committedCount: count, persistenceAvailable: true, lastErrorCode: undefined });
       return false;
     }
-    bufferEpoch += 1;
-    generation = nextGeneration;
-    latestSequence = sequence;
-    loadedSequence = 0;
-    generationReady = true;
-    recordsLoaded = false;
-    discardBeforeGeneration(nextGeneration);
     publish({ records: [], committedCount: count, persistenceAvailable: true, lastErrorCode: undefined, queuedCount: queue.length });
     return true;
+  };
+
+  const applyStorageMetadata = (metadata: DeveloperLogMetadata): boolean => {
+    const initialBaseline = !initialStorageStateLoaded;
+    const changed = adoptGeneration(metadata.generation, metadata.count, metadata.latestSequence, metadata, {
+      initialBaseline,
+      ignoreBoundary: initialBaseline && metadata.clearBoundary !== undefined && metadata.clearBoundary <= serviceCreatedAt
+    });
+    initialStorageStateLoaded = true;
+    generation = metadata.generation;
+    latestSequence = metadata.latestSequence;
+    generationReady = true;
+    return changed;
   };
 
   const loadContents = async (): Promise<void> => {
     if (!storage || disposed) return;
     const requestGeneration = ++refreshGeneration;
-    const requestEpoch = bufferEpoch;
     try {
       const loaded = await withStorageTimeout(storage.load(DISPLAY_LIMIT), storageTimeoutMs);
       if (requestGeneration !== refreshGeneration || disposed || loaded.generation < generation) return;
-      const changed = adoptGeneration(loaded.generation, loaded.count, loaded.latestSequence);
+      const changed = applyStorageMetadata(loaded);
       if (loaded.generation !== generation) return;
-      if (requestEpoch === bufferEpoch) bindBufferedRecords(requestEpoch, loaded.generation);
       generationReady = true;
       generation = loaded.generation;
       latestSequence = loaded.latestSequence;
@@ -151,14 +221,12 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
   const loadMetadata = async (): Promise<void> => {
     if (!storage || disposed) return;
     const requestGeneration = ++refreshGeneration;
-    const requestEpoch = bufferEpoch;
     try {
       const metadata = await withStorageTimeout(storage.metadata(), storageTimeoutMs);
       if (requestGeneration !== refreshGeneration || disposed || metadata.generation < generation) return;
-      const changed = adoptGeneration(metadata.generation, metadata.count, metadata.latestSequence);
+      const changed = applyStorageMetadata(metadata);
       generation = metadata.generation;
       latestSequence = metadata.latestSequence;
-      if (requestEpoch === bufferEpoch) bindBufferedRecords(requestEpoch, metadata.generation);
       generationReady = true;
       publish({ committedCount: metadata.count, persistenceAvailable: true, lastErrorCode: undefined });
       if (generationRetryTimer) { globalThis.clearTimeout(generationRetryTimer); generationRetryTimer = 0; }
@@ -208,9 +276,12 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
       const changes = await withStorageTimeout(storage.loadAfter(loadedSequence, DISPLAY_LIMIT), storageTimeoutMs);
       if (requestGeneration !== refreshGeneration || disposed || changes.generation < generation) return;
       if (changes.generation > generation) {
-        adoptGeneration(changes.generation, changes.count, changes.latestSequence);
+        adoptGeneration(changes.generation, changes.count, changes.latestSequence, changes);
         if (visible) await loadContents();
         return;
+      }
+      if (changes.clearId !== clearId || changes.clearBoundary !== clearBoundary) {
+        adoptGeneration(changes.generation, changes.count, changes.latestSequence, changes, { forceReconcile: true });
       }
       latestSequence = Math.max(latestSequence, changes.latestSequence);
       const missing = changes.latestSequence - loadedSequence > changes.records.length;
@@ -264,7 +335,8 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
       try {
         const result: AppendResult = await storage.append(batchGeneration, batch.map(item => item.record));
         if (result.kind === 'stale') {
-          const changed = adoptGeneration(result.generation, state.committedCount, latestSequence);
+          const changed = adoptGeneration(result.generation, state.committedCount, latestSequence, result);
+          initialStorageStateLoaded = true;
           publish({ droppedCount: state.droppedCount + batch.length, lastErrorCode: 'generation-mismatch' });
           if (changed && visible) await loadContents();
         } else if (result.generation < generation) {
@@ -301,104 +373,109 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
 
   const logger = createDeveloperLogger(record => {
     if (disposed) return;
-    if (queue.length >= LOG_QUEUE_LIMIT) {
-      queue.shift();
+    if (queue.length + clearingQueue.length >= LOG_QUEUE_LIMIT) {
+      if (clearingQueue.length) clearingQueue.shift();
+      else queue.shift();
       publish({ droppedCount: state.droppedCount + 1 });
     }
-    queue.push(generationReady && !clearing
-      ? { generation, bufferEpoch, record }
-      : { bufferEpoch, record });
+    queue.push({
+      ...(generationReady && !clearing ? { generation } : {}),
+      bufferEpoch,
+      queuedAt: now(),
+      record
+    });
     updateQueueView();
     schedule(record.level === 'ERROR');
   });
 
   const performClear = async (): Promise<boolean> => {
     if (!storage || disposed) return false;
+    const operationId = createClearId();
+    const boundary = now();
     refreshGeneration += 1;
-    const queuedBeforeClear = queue;
+    clearingQueue = [...clearingQueue, ...queue];
     queue = [];
-    const clearEpoch = ++bufferEpoch;
     const generationBeforeClear = generation;
+    const clearIdBeforeClear = clearId;
+    ++bufferEpoch;
     if (timer) { globalThis.clearTimeout(timer); timer = 0; }
     if (generationRetryTimer) { globalThis.clearTimeout(generationRetryTimer); generationRetryTimer = 0; }
     clearing = true;
     generationReady = false;
     updateQueueView();
 
-    const finishCommittedClear = (committedGeneration: number, countDropped: number): void => {
-      bindBufferedRecords(clearEpoch, committedGeneration);
-      if (committedGeneration > generation) adoptGeneration(committedGeneration, 0, 0);
-      else {
+    const finishCommittedClear = async (committed: ClearResult): Promise<void> => {
+      initialStorageStateLoaded = true;
+      adoptGeneration(committed.generation, 0, 0, committed);
+      if (generation === committed.generation && clearId === committed.clearId) {
+        generationReady = true;
         latestSequence = 0;
         loadedSequence = 0;
-        recordsLoaded = false;
+        recordsLoaded = visible;
+        publish({ records: [], committedCount: 0, persistenceAvailable: true, lastErrorCode: undefined });
+        announce(0, committed);
+      } else if (visible) {
+        await loadContents();
       }
-      generation = Math.max(generation, committedGeneration);
-      generationReady = true;
-      latestSequence = 0;
-      loadedSequence = 0;
-      recordsLoaded = visible;
-      const retained = queue.filter(item => item.generation === generation);
-      const droppedAfterClear = queue.length - retained.length;
-      queue = retained;
-      publish({ records: [], committedCount: 0, queuedCount: queue.length,
-        droppedCount: state.droppedCount + countDropped + droppedAfterClear,
-        persistenceAvailable: true, lastErrorCode: undefined });
-      announce(0, true);
     };
 
+    const controller = new AbortController();
+    const clearDeadline = monotonicNow() + storageTimeoutMs;
+    const abortTimer = globalThis.setTimeout(() => {
+      controller.abort(new DOMException('Developer Log Clear timed out', 'TimeoutError'));
+    }, storageTimeoutMs);
     try {
-      const clearedGeneration = await withStorageTimeout(storage.clear(), storageTimeoutMs);
-      if (clearedGeneration <= generationBeforeClear && generation <= generationBeforeClear) {
-        throw new DOMException('Clear did not advance the committed generation', 'UnknownError');
-      }
-      finishCommittedClear(Math.max(generation, clearedGeneration), queuedBeforeClear.length);
+      const result = await storage.clear({ clearId: operationId, clearBoundary: boundary, signal: controller.signal });
+      if (result.clearId !== operationId) throw new DOMException('Clear result belongs to a different operation', 'UnknownError');
+      await finishCommittedClear(result);
       return true;
     } catch {
       try {
-        const metadata = await withStorageTimeout(storage.metadata(), storageTimeoutMs);
-        if (metadata.generation > generationBeforeClear) {
-          finishCommittedClear(metadata.generation, queuedBeforeClear.length);
-          if (visible) await loadContents();
-          else publish({ committedCount: metadata.count, persistenceAvailable: true, lastErrorCode: undefined });
+        const metadata = await withStorageTimeout(storage.metadata(), Math.max(1, clearDeadline - monotonicNow()));
+        if (metadata.clearId === operationId && metadata.clearBoundary !== undefined) {
+          await finishCommittedClear({ generation: metadata.generation, clearId: operationId, clearBoundary: metadata.clearBoundary });
           return true;
         }
-        if (metadata.generation === generationBeforeClear && bufferEpoch === clearEpoch) {
-          generation = metadata.generation;
-          generationReady = true;
-          bindBufferedRecords(clearEpoch, metadata.generation);
-          const restorable = queuedBeforeClear.filter(item => item.generation === metadata.generation);
-          const dropped = queuedBeforeClear.length - restorable.length;
-          queue = [...restorable, ...queue];
-          latestSequence = Math.max(latestSequence, metadata.latestSequence);
-          if (visible) await loadContents();
-          else publish({ committedCount: metadata.count, persistenceAvailable: true, lastErrorCode: 'transaction-aborted' });
-          publish({ droppedCount: state.droppedCount + dropped, persistenceAvailable: true, lastErrorCode: 'transaction-aborted' });
+        if (metadata.generation < generation) {
+          queue = [...clearingQueue, ...queue];
+          clearingQueue = [];
           updateQueueView();
+          if (visible) await loadContents();
           return false;
         }
 
-        if (metadata.generation > generation) adoptGeneration(metadata.generation, metadata.count, metadata.latestSequence);
-        generationReady = metadata.generation >= generation;
-        if (visible && generationReady) await loadContents();
-        else if (generationReady) publish({ committedCount: metadata.count, persistenceAvailable: true, lastErrorCode: 'transaction-aborted' });
-        const dropped = queuedBeforeClear.length + queue.filter(item => item.generation === undefined).length;
-        queue = queue.filter(item => item.generation !== undefined && item.generation >= generation);
-        publish({ droppedCount: state.droppedCount + dropped, queuedCount: queue.length,
-          persistenceAvailable: generationReady, lastErrorCode: 'transaction-aborted' });
+        const anotherClearCommitted = metadata.generation > generationBeforeClear
+          || (metadata.generation === generationBeforeClear && metadata.clearId !== clearIdBeforeClear);
+        if (anotherClearCommitted) {
+          adoptGeneration(metadata.generation, metadata.count, metadata.latestSequence, metadata);
+          initialStorageStateLoaded = true;
+          if (visible) await loadContents();
+          else publish({ committedCount: metadata.count, persistenceAvailable: true, lastErrorCode: 'transaction-aborted' });
+          return false;
+        }
+
+        const wasInitial = !initialStorageStateLoaded;
+        adoptGeneration(metadata.generation, metadata.count, metadata.latestSequence, metadata, {
+          forceReconcile: true,
+          initialBaseline: wasInitial
+        });
+        initialStorageStateLoaded = true;
+        generationReady = true;
+        if (visible) await loadContents();
+        else publish({ committedCount: metadata.count, persistenceAvailable: true, lastErrorCode: 'transaction-aborted' });
+        publish({ persistenceAvailable: true, lastErrorCode: 'transaction-aborted' });
         return false;
       } catch {
-        const dropped = queuedBeforeClear.length;
-        queue = queue.filter(item => item.generation === undefined && item.bufferEpoch === clearEpoch);
+        queue = [...clearingQueue, ...queue];
+        clearingQueue = [];
         generationReady = false;
-        recordsLoaded = false;
-        loadedSequence = 0;
-        publish({ records: [], droppedCount: state.droppedCount + dropped,
-          persistenceAvailable: false, lastErrorCode: 'transaction-aborted' });
+        publish({ persistenceAvailable: false, lastErrorCode: 'transaction-aborted' });
+        updateQueueView();
         scheduleGenerationRetry();
         return false;
       }
     } finally {
+      globalThis.clearTimeout(abortTimer);
       clearing = false;
       updateQueueView();
       if (queue.length) schedule();
@@ -420,19 +497,35 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
         try {
           channel = new BroadcastChannel('guitardsl-developer-logs-v1');
           channel.onmessage = event => {
-            const message = event.data as { type?: string; generation?: number; sequence?: number } | undefined;
+            const message = event.data as {
+              type?: string; generation?: number; sequence?: number; clearId?: string; clearBoundary?: number
+            } | undefined;
             if (!message || !Number.isInteger(message.generation)) return;
-            if (message.generation! > generation) {
+            if (message.type === 'clear') {
               refreshGeneration += 1;
-              adoptGeneration(message.generation!, message.type === 'clear' ? 0 : state.committedCount,
-                message.type === 'clear' ? 0 : (message.sequence ?? 0));
-            } else if (message.type === 'clear' && message.generation === generation) {
-              recordsLoaded = false;
-              loadedSequence = 0;
-              latestSequence = 0;
-              publish({ records: [] });
+              const hasBoundary = Number.isFinite(message.clearBoundary);
+              const duplicateClear = message.generation === generation
+                && message.clearId !== undefined && message.clearId === clearId;
+              if (!hasBoundary && !duplicateClear) ++bufferEpoch;
+              adoptGeneration(message.generation!, 0, 0, {
+                ...(message.clearId ? { clearId: message.clearId } : {}),
+                ...(hasBoundary ? { clearBoundary: message.clearBoundary } : {})
+              }, { forceReconcile: message.generation === generation && hasBoundary });
+              if (!hasBoundary && !duplicateClear) discardPendingBeforeEpoch(bufferEpoch);
+              generationReady = true;
+              initialStorageStateLoaded = true;
+              if (message.generation === generation) {
+                recordsLoaded = false;
+                loadedSequence = 0;
+                latestSequence = 0;
+                publish({ records: [] });
+              }
             } else if (message.type === 'changed' && message.generation === generation) {
               latestSequence = Math.max(latestSequence, message.sequence ?? 0);
+            } else if (message.type === 'changed' && message.generation! > generation) {
+              refreshGeneration += 1;
+              adoptGeneration(message.generation!, state.committedCount, message.sequence ?? 0);
+              initialStorageStateLoaded = true;
             }
             if (message.type === 'changed' || message.type === 'clear') scheduleChangeRefresh();
           };
@@ -441,7 +534,8 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange);
       if (!storage) {
         generationReady = true;
-        bindBufferedRecords(bufferEpoch, generation);
+        queue = queue.map(item => item.generation === undefined ? { ...item, generation, bufferEpoch } : item);
+        updateQueueView();
       }
       else await refresh();
       if (queue.length) schedule();
@@ -455,6 +549,7 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
     async flush(timeoutMs = 1_500) {
       if (disposed) return true;
       if (suspended) return false;
+      if (clearing || clearingQueue.length) return false;
       if (!queue.length && !pumpPromise) return true;
       if (timer) { globalThis.clearTimeout(timer); timer = 0; }
       const flushWork = (async (): Promise<boolean> => {
@@ -519,6 +614,7 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
       channel = undefined;
       listeners.clear();
       queue = [];
+      clearingQueue = [];
     }
   };
 
