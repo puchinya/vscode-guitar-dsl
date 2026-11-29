@@ -100,9 +100,10 @@ export function createDeveloperLogDatabase(factory: IDBFactory = indexedDB): Dev
         await done.catch(() => undefined);
         return { kind: 'stale', generation: currentGeneration };
       }
-      let latestSequence = 0;
-      for (const record of records) latestSequence = Number(await requestResult<IDBValidKey>(logStore.add(record))) || latestSequence;
-      const count = await requestResult<number>(logStore.count());
+      const sequenceRequests = records.map(record => requestResult<IDBValidKey>(logStore.add(record)));
+      const countRequest = requestResult<number>(logStore.count());
+      const [sequences, count] = await Promise.all([Promise.all(sequenceRequests), countRequest]);
+      const latestSequence = Number(sequences.at(-1)) || 0;
       if (count > 10_000) {
         const keys = await requestResult<IDBValidKey[]>(logStore.getAllKeys());
         for (const key of keys.slice(0, count - 10_000)) logStore.delete(key);

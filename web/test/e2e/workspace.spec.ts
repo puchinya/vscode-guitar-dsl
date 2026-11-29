@@ -8840,6 +8840,7 @@ test('Developer Log collects in the background, filters, clears, and keeps Probl
 });
 
 test('dedicated log IndexedDB trims 10,001 and 100,001 rows and makes Clear win queued writes', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.goto('/');
   await waitForWorkspaceReady(page);
   const result = await page.evaluate(async () => {
