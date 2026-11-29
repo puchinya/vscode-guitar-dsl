@@ -36,6 +36,8 @@ export interface CompileHtmlOptions {
   beginner?: BeginnerPreviewUiModel;
   /** Host-owned Inspector progression-audition lease; locks playback on newly rendered Preview pages. */
   progressionAudioLeaseId?: string;
+  /** Keep Web Preview audio disabled until its host synchronizes the current generation's lease. */
+  requireProgressionAudioLeaseSync?: boolean;
   /** Production Webview CSP source; omitted by non-Webview/test callers. */
   cspSource?: string;
   /** Fresh production nonce for the executable script and main style element. */
@@ -124,6 +126,7 @@ interface PlaybackHtmlData {
   labels: Record<string, string>;
   error?: string;
   progressionAudioLeaseId?: string;
+  requireProgressionAudioLeaseSync?: boolean;
 }
 
 interface PracticeGuideDiagram {
@@ -269,6 +272,7 @@ export function compileGuitarDslToHtml(dslContent: string, options?: CompileHtml
     && previewEditFocusControlIds.has(options.restoreVisualEditFocusId) ? options.restoreVisualEditFocusId : null);
   const playback = buildPlaybackHtmlData(score, msgs);
   if (options?.progressionAudioLeaseId) playback.progressionAudioLeaseId = options.progressionAudioLeaseId;
+  if (options?.requireProgressionAudioLeaseSync) playback.requireProgressionAudioLeaseSync = true;
   const playbackJson = escapeJsonForHtml(JSON.stringify(playback));
   const nonceAttribute = options?.nonce ? ` nonce="${escapeXml(options.nonce)}"` : '';
   const cspMeta = options?.cspSource && options.nonce
@@ -1804,6 +1808,9 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
       let audioLabels = playbackData.labels || {};
       let progressionAudioLeaseId = typeof playbackData.progressionAudioLeaseId === 'string'
         ? playbackData.progressionAudioLeaseId : '';
+      const requiresProgressionAudioLeaseSync = playbackData.requireProgressionAudioLeaseSync === true;
+      let progressionAudioLeaseSynchronized = !requiresProgressionAudioLeaseSync;
+      let progressionAudioLeaseRevision = -1;
       let transport = 'stopped';
       let positionSeconds = 0;
       let scoreAnchorAudioTime = 0;
@@ -3252,25 +3259,26 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
       function updatePracticeUi() {
         body.classList.toggle('has-practice-row', practiceEnabled);
         updatePracticeGuideUi();
+        const audioLeaseUnavailable = requiresProgressionAudioLeaseSync && !progressionAudioLeaseSynchronized;
         for (const button of previewModeButtons) {
           const mode = button.getAttribute('data-preview-ui-mode');
           button.setAttribute('aria-pressed', String(mode === previewUiMode));
           button.setAttribute('tabindex', mode === previewUiMode ? '0' : '-1');
-          button.disabled = mode === 'practice' && (!playbackAvailable || disposed || !!progressionAudioLeaseId);
+          button.disabled = mode === 'practice' && (!playbackAvailable || disposed || !!progressionAudioLeaseId || audioLeaseUnavailable);
         }
         if (previewModeSelect) previewModeSelect.value = previewUiMode;
         const practiceOption = previewModeSelect?.querySelector?.('option[value="practice"]');
-        if (practiceOption) practiceOption.disabled = !playbackAvailable || disposed || !!progressionAudioLeaseId;
+        if (practiceOption) practiceOption.disabled = !playbackAvailable || disposed || !!progressionAudioLeaseId || audioLeaseUnavailable;
         if (practiceSpeedSelect) {
           practiceSpeedSelect.value = String(practiceSpeed);
-          practiceSpeedSelect.disabled = !playbackAvailable || disposed || !practiceEnabled || !!progressionAudioLeaseId;
+          practiceSpeedSelect.disabled = !playbackAvailable || disposed || !practiceEnabled || !!progressionAudioLeaseId || audioLeaseUnavailable;
         }
         if (practiceLoopSelect) {
           practiceLoopSelect.value = loopMode;
-          practiceLoopSelect.disabled = !playbackAvailable || disposed || !practiceEnabled || !!progressionAudioLeaseId;
+          practiceLoopSelect.disabled = !playbackAvailable || disposed || !practiceEnabled || !!progressionAudioLeaseId || audioLeaseUnavailable;
         }
         for (const button of [practiceSetAButton, practiceSetBButton, practiceClearButton, practiceFollowButton]) {
-          if (button) button.disabled = !playbackAvailable || disposed || !practiceEnabled || !!progressionAudioLeaseId;
+          if (button) button.disabled = !playbackAvailable || disposed || !practiceEnabled || !!progressionAudioLeaseId || audioLeaseUnavailable;
         }
         if (practiceFollowButton) practiceFollowButton.setAttribute('aria-pressed', String(followEnabled));
         if (practiceStatus) {
@@ -3283,6 +3291,7 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
       }
 
       function updatePlaybackUi() {
+        const audioLeaseUnavailable = requiresProgressionAudioLeaseSync && !progressionAudioLeaseSynchronized;
         const shownTime = transport === 'playing' || transport === 'counting-in'
           ? scoreTimeFromAudioClock()
           : positionSeconds;
@@ -3292,9 +3301,11 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
           const playLabel = transport === 'paused' ? audioLabels.resume : audioLabels.play;
           playBtn.setAttribute('aria-label', playLabel || 'Play');
           playBtn.title = playLabel || 'Play';
-          playBtn.disabled = !playbackAvailable || startPending || disposed || !!progressionAudioLeaseId || transport === 'playing' || transport === 'counting-in';
+          playBtn.disabled = !playbackAvailable || startPending || disposed || !!progressionAudioLeaseId || audioLeaseUnavailable
+            || transport === 'playing' || transport === 'counting-in';
         }
-        if (pauseBtn) pauseBtn.disabled = disposed || !!progressionAudioLeaseId || (transport !== 'playing' && transport !== 'counting-in');
+        if (pauseBtn) pauseBtn.disabled = disposed || !!progressionAudioLeaseId || audioLeaseUnavailable
+          || (transport !== 'playing' && transport !== 'counting-in');
         if (stopBtn) stopBtn.disabled = disposed || transport === 'stopped';
         updatePracticeUi();
         updateScoreOverlay();
@@ -3637,7 +3648,8 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
       }
 
       async function startFromPosition(scoreSeconds, useCountIn) {
-        if (startPending || disposed || !playbackAvailable) return;
+        if (startPending || disposed || !playbackAvailable
+          || requiresProgressionAudioLeaseSync && !progressionAudioLeaseSynchronized) return;
         startPending = true;
         clearScheduler();
         stopVisualLoop();
@@ -3680,7 +3692,8 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
       }
 
       async function playOrResume() {
-        if (progressionAudioLeaseId || transport === 'playing' || transport === 'counting-in' || startPending || disposed) return;
+        if (progressionAudioLeaseId || requiresProgressionAudioLeaseSync && !progressionAudioLeaseSynchronized
+          || transport === 'playing' || transport === 'counting-in' || startPending || disposed) return;
         if (transport === 'paused') {
           await startFromPosition(positionSeconds, false);
           return;
@@ -3931,7 +3944,7 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
       }
 
       function performPlaybackAction(action) {
-        if (progressionAudioLeaseId && action !== 'stop') return;
+        if ((progressionAudioLeaseId || requiresProgressionAudioLeaseSync && !progressionAudioLeaseSynchronized) && action !== 'stop') return;
         if (!playbackAvailable && action !== 'stop') {
           announcePractice(audioLabels.practiceUnavailable || audioLabels.audioUnavailable);
           return;
@@ -4059,16 +4072,51 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
       });
       window.addEventListener('message', (event) => {
         const message = event && event.data;
+        if (message && message.command === 'progressionAudioLeaseState'
+          && message.documentUri === previewIdentity.documentUri
+          && message.documentVersion === previewIdentity.documentVersion
+          && message.previewGeneration === previewIdentity.previewGeneration
+          && Number.isSafeInteger(message.leaseRevision)
+          && (message.leaseId === null || typeof message.leaseId === 'string')) {
+          const revision = Number(message.leaseRevision);
+          if (revision < progressionAudioLeaseRevision) return;
+          if (revision === progressionAudioLeaseRevision
+            && (message.leaseId ?? '') !== progressionAudioLeaseId) return;
+          progressionAudioLeaseRevision = revision;
+          progressionAudioLeaseId = message.leaseId ?? '';
+          progressionAudioLeaseSynchronized = true;
+          body.dataset.progressionAudioLocked = String(!!progressionAudioLeaseId);
+          body.dataset.progressionAudioSynchronized = 'true';
+          if (progressionAudioLeaseId) stopPlayback();
+          updatePlaybackUi();
+          if (host) {
+            const identity = { documentUri: previewIdentity.documentUri, documentVersion: previewIdentity.documentVersion,
+              previewGeneration: previewIdentity.previewGeneration };
+            if (progressionAudioLeaseId) host.postMessage({ command: 'progressionAudioPreviewStopped',
+              leaseId: progressionAudioLeaseId, leaseRevision: progressionAudioLeaseRevision, ...identity });
+            host.postMessage({ command: 'progressionAudioLeaseStateAcknowledged', leaseId: progressionAudioLeaseId || null,
+              leaseRevision: progressionAudioLeaseRevision, ...identity });
+          }
+          return;
+        }
         if (message && message.command === 'progressionAudioLock' && typeof message.leaseId === 'string') {
+          if (message.documentUri !== undefined && (message.documentUri !== previewIdentity.documentUri
+            || message.documentVersion !== previewIdentity.documentVersion
+            || message.previewGeneration !== previewIdentity.previewGeneration)) return;
           if (progressionAudioLeaseId && progressionAudioLeaseId !== message.leaseId) return;
           progressionAudioLeaseId = message.leaseId;
           body.dataset.progressionAudioLocked = 'true';
           updatePlaybackUi();
           stopPlayback();
-          if (host) host.postMessage({ command: 'progressionAudioPreviewStopped', leaseId: progressionAudioLeaseId });
+          if (host) host.postMessage({ command: 'progressionAudioPreviewStopped', leaseId: progressionAudioLeaseId,
+            leaseRevision: progressionAudioLeaseRevision, documentUri: previewIdentity.documentUri,
+            documentVersion: previewIdentity.documentVersion, previewGeneration: previewIdentity.previewGeneration });
           return;
         }
-        if (message && message.command === 'progressionAudioUnlock' && message.leaseId === progressionAudioLeaseId) {
+        if (message && message.command === 'progressionAudioUnlock' && message.leaseId === progressionAudioLeaseId
+          && (message.documentUri === undefined || message.documentUri === previewIdentity.documentUri
+            && message.documentVersion === previewIdentity.documentVersion
+            && message.previewGeneration === previewIdentity.previewGeneration)) {
           progressionAudioLeaseId = '';
           body.dataset.progressionAudioLocked = 'false';
           updatePlaybackUi();
@@ -4448,9 +4496,12 @@ ${options?.hostStyle ? `<style${nonceAttribute}>${options.hostStyle}</style>` : 
       updateView();
       restoreLayoutFocus();
       body.dataset.progressionAudioLocked = String(!!progressionAudioLeaseId);
+      body.dataset.progressionAudioSynchronized = String(progressionAudioLeaseSynchronized);
       if (progressionAudioLeaseId && host) {
         stopPlayback();
-        host.postMessage({ command: 'progressionAudioPreviewStopped', leaseId: progressionAudioLeaseId });
+        host.postMessage({ command: 'progressionAudioPreviewStopped', leaseId: progressionAudioLeaseId,
+          leaseRevision: progressionAudioLeaseRevision, documentUri: previewIdentity.documentUri,
+          documentVersion: previewIdentity.documentVersion, previewGeneration: previewIdentity.previewGeneration });
       }
       document.body.dataset.previewInteractionsReady = 'true';
     })();

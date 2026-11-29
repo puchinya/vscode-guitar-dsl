@@ -13,6 +13,12 @@ Checked on 2026-11-29 (UTC), from macOS arm64 with Playwright Chromium 158.0.812
 - Dev Bold `/assets/NotoSansJP-Bold-Da5JtPdP.ttf` returned HTTP/2 200, `Content-Type: font/ttf`, 5,319,680 bytes, `Access-Control-Allow-Origin: *`, and no `Access-Control-Allow-Credentials`.
 - The production app root returned HTTP/2 200 with `Content-Type: text/html` but a zero-byte body. The two current dev font URLs return HTTP 404 on production (the response has the rule's ACAO header, but no font body); therefore production font acceptance is **blocked by the currently served production content** and is not counted as a pass.
 
+### Reviewer follow-up readback (2026-11-29 04:23 UTC)
+
+Read-only GETs via `curl -sS -D <headers-file> -o <body-file>` on macOS arm64 confirmed the production blocker and checked the requested host boundaries. The production response remains HTTP/2 200 (`text/html`, 0-byte body, `cf-cache-status: HIT`, CSP `frame-ancestors 'none'`). Production `/favicon.ico` and `/manifest.webmanifest` both return HTTP/2 404 with 0-byte bodies, so the production asset manifest and expected font paths cannot be established from the live site. `www.guitardsl.app` returns HTTP/2 404 with `x-preview-user-error: true`; `wwwdev.guitardsl.app` returns HTTP/2 200. These readbacks do not imply that either marketing hostname should serve the app.
+
+The separate [production content and asset delivery investigation #205](https://github.com/puchinya/vscode-guitar-dsl/issues/205) is open and assigned to `puchinya`, identified from the existing production release Issue #169 / PR #170 ownership. It tracks production deployment/version, asset manifest, and marketing-host routing diagnosis. No deployment, Cloudflare configuration, tag, or DNS change was made. Issue #189 production acceptance remains outstanding.
+
 ## Browser observations
 
 - The live dev Preview reported `document.fonts.status === "loaded"`; both Regular and Bold `FontFace` entries were loaded, `document.fonts.check('16px "GuitarDSL Noto Sans JP"')` was true, and no font request failed. The actual font responses above were HTTP 200 with wildcard CORS.
@@ -34,3 +40,17 @@ Environment: macOS arm64, Node 26.7.0.
 - `npm run test:web`: unit 87/87 PASS; Playwright 321/322 PASS. All Issue #189 browser cases passed in Chromium and WebKit. The sole full-suite failure was an unrelated WebKit Drive menu test timing out while waiting for “Connect to Google Drive” during parallel execution; the same test passed alone with `--workers=1 --project=webkit` (1/1).
 - `npm run check:help`, `npm run check:ai`: PASS.
 - The focused history test records a `back_forward` navigation, zero beforeunload dialogs, and zero `Session History Item Has Been Marked Skippable` warnings after the fix.
+
+## Reviewer remediation verification (2026-11-29)
+
+Environment: macOS arm64, Node 26.7.0. The code under test was unchanged after these runs; later edits updated only this evidence/status text.
+
+- `npm run compile`: PASS.
+- `npm run build:web`: PASS; generated the production manifest, JS/CSS, and both font assets. The existing Vite warning for the ~1.14 MB `workspaceRuntime` chunk remains.
+- New Lease ordering and delayed-Ready browser regressions in `npm run test:web`: PASS in both Chromium and WebKit (4/4 combined). They cover both Inspector lease orderings, disabled Preview audio until the matching identity/revision ACK, overlapping audio-context prevention, one bounded Ready request, stale Ready rejection, latest queued document delivery, close, and unchanged iframe history.
+- `npm test`: the verification chain passed Help, AI, legal, package build, unit tests, and 130 Extension E2Es; 6 Extension E2Es were pending. It then failed the unrelated Issue #162 crossfade-coordinate assertion. The one permitted isolated diagnostic passed 1/1; the Web suite was run separately afterward.
+- `npm run test:web`: Web unit tests passed; Playwright finished 324/326. The two WebKit failures were the Issue #178 notification timing assertion and `applies Preview edits to source and rerenders the edited score` observing an already-cleared transient status after the source edit had taken effect. A single isolated run of the latter passed 1/1. No product change was made for these load-sensitive, out-of-scope failures.
+- `npm run vscode:prepublish`: PASS (WASM build, compile, and extension bundle). `wasm-pack` used its documented Cargo fallback for `wasm-bindgen`; it exited successfully.
+- `npm run check:help`, `npm run check:ai`, `npm run check:legal`, `python3 -m agent_workflow validate-docs --issue 189`, `git diff --check`, and `npx @vscode/vsce ls`: PASS. The VSIX list includes all five curated scores, both Help pages, and the AI instruction/skill/syntax reference, with no docs/tests/src/agent-state/TypeScript-source entries.
+
+These local runs do not replace the current-HEAD GitHub required checks. Production acceptance remains blocked on live content delivery and is tracked separately by Issue #205.
