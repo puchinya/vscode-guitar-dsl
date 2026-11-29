@@ -42,6 +42,8 @@ type InspectorTab = InspectorTabId;
 type ScoreSettingsSectionId = 'capo' | 'beginner' | 'transpose';
 type MobilePane = 'source' | 'preview';
 type WorkspaceViewMode = 'source' | 'split' | 'score';
+type ActiveView = 'welcome' | 'document';
+type PreviewRenderPolicy = 'immediate' | 'after-reveal' | 'preserve';
 
 interface WorkspaceSession {
   tabs: string[];
@@ -88,7 +90,7 @@ interface AppState {
   expandPageBreakRepeats: boolean;
   storageReady: boolean;
   welcomeOpen: boolean;
-  welcomeActive: boolean;
+  activeView: ActiveView;
   welcomeSuppressed: boolean;
   rightDockPane: 'inspector' | 'tutorial';
   tutorialStepIndex: number;
@@ -125,6 +127,25 @@ interface AppState {
 interface PreviewModeDraftCheck {
   identity: { documentUri: string; documentVersion: number; previewGeneration: number };
   resolve: (hasDraft: boolean | undefined) => void;
+}
+interface PreviewRenderInputs {
+  key: string;
+  identity: string;
+  revision: number;
+  source: string;
+  locale: AppState['locale'];
+  pageSize: PageSize;
+  orientation: PageOrientation;
+  previewMode: PreviewMode;
+  expandPageBreakRepeats: boolean;
+  progressionAudioLeaseId?: string;
+}
+interface PreviewViewportState {
+  key: string;
+  identity: string;
+  revision: number;
+  generation: number;
+  scrollTop: number;
 }
 
 const DEFAULT_SOURCE = 'title: My song\n\ntempo: 96\n\n[Verse]\nC | G | Am | F |\n';
@@ -262,11 +283,28 @@ let pageCacheBaseline: { activeKey: string | null; identity: DocumentIdentity; a
 let deferredExplorerRefresh = false;
 let deferredAppDataSync = false;
 let previewAudioLockId: string | undefined;
-let previewAudioLockPurpose: 'reload' | 'bfcache' | undefined;
+let previewAudioLockPurpose: 'reload' | 'bfcache' | 'close' | undefined;
 let previewAudioLockAcknowledged = false;
 let previewAudioLockSequence = 0;
 const previewAudioStopWaiters = new Map<string, { resolve(stopped: boolean): void; timeout: number }>();
+let previewCloseStopQueue: Promise<void> = Promise.resolve();
+let previewViewportCheckSequence = 0;
+let previewViewportRestoreSequence = 0;
+const previewViewportChecks = new Map<string, {
+  key: string;
+  identity: PreviewModeDraftCheck['identity'];
+  resolve: (state: PreviewViewportState | undefined) => void;
+  timeout: number;
+}>();
+let savedPreviewViewportState: PreviewViewportState | undefined;
+let pendingPreviewViewportRestore: (PreviewViewportState & { requestId: string }) | undefined;
+let workspaceViewSelectionSequence = 0;
+let workspaceModeTransitionSequence = 0;
 let workspaceResizeObserver: ResizeObserver | undefined;
+let previewRevealFrame = 0;
+let previewRevealSequence = 0;
+let pendingPreviewRender: { tab: OpenTab; key: string; revision: number } | undefined;
+let renderedPreview: { key: string; inputs: PreviewRenderInputs; generation: number } | undefined;
 let removePreviewMessageListener = () => {};
 let unsubscribePwaRuntime = () => {};
 // Do not accept edits or create documents until the persisted workspace has loaded.
@@ -280,7 +318,7 @@ const state: AppState = {
   tabs: [], activeKey: null, activeStorage: 'local', inspectorTab: 'variables', mobilePane: 'source',
   locale: navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en', theme: 'system', pageSize: 'A4',
     orientation: 'portrait', expandPageBreakRepeats: true, storageReady: false,
-    welcomeOpen: false, welcomeActive: false, welcomeSuppressed: false,
+    welcomeOpen: false, activeView: 'document', welcomeSuppressed: false,
     rightDockPane: 'inspector', tutorialStepIndex: 0, tutorialChordOnlyCompleted: false, tutorialMelodyCompleted: false, aboutOpen: false,
     previewGeneration: 0,
     progressionBars: 4, progressionOperation: 'append', progressionAuditionMode: 'bars', progressionSide: 'B', progressionSpeed: 100,
@@ -358,7 +396,7 @@ function syncWorkspaceInteractionLock(): void {
   else app.removeAttribute('aria-busy');
 }
 
-function requestPreviewAudioLock(purpose: 'reload' | 'bfcache'): Promise<boolean> {
+function requestPreviewAudioLock(purpose: 'reload' | 'bfcache' | 'close'): Promise<boolean> {
   if (!activeTab()) return Promise.resolve(true);
   if (previewAudioLockId) return Promise.resolve(previewAudioLockAcknowledged);
   const frame = scoreFrame.contentWindow;
@@ -379,7 +417,7 @@ function requestPreviewAudioLock(purpose: 'reload' | 'bfcache'): Promise<boolean
   });
 }
 
-function releasePreviewAudioLock(purpose: 'reload' | 'bfcache'): void {
+function releasePreviewAudioLock(purpose: 'reload' | 'bfcache' | 'close'): void {
   const leaseId = previewAudioLockId;
   if (!leaseId || previewAudioLockPurpose !== purpose) return;
   scoreFrame.contentWindow?.postMessage({ command: 'progressionAudioUnlock', leaseId }, '*');
@@ -409,8 +447,16 @@ function capturePageCacheBaseline(): void {
 function suspendWorkspaceForBfcache(): void {
   if (runtimeDisposed) return;
   workspaceOperationGeneration += 1;
+  workspaceModeTransitionSequence += 1;
   capturePageCacheBaseline();
   if (pageCacheSuspended) return;
+  if (previewTimer) {
+    window.clearTimeout(previewTimer);
+    previewTimer = 0;
+    const tab = activeTab();
+    if (tab) rememberPendingPreview(tab);
+  }
+  cancelPreviewRevealFrame();
   if (driveConnectInProgress || driveSessionInitializationInProgress) {
     driveConnectInterrupted = true;
     driveConnectInProgress = false;
@@ -431,6 +477,7 @@ function suspendWorkspaceForBfcache(): void {
 async function resumeWorkspaceFromBfcache(): Promise<void> {
   if (runtimeDisposed || !pageCacheSuspended) return;
   workspaceOperationGeneration += 1;
+  workspaceModeTransitionSequence += 1;
   const resumeGeneration = workspaceOperationGeneration;
   const baseline = pageCacheBaseline;
   const tabs = [...state.tabs];
@@ -525,6 +572,10 @@ async function resumeWorkspaceFromBfcache(): Promise<void> {
     };
   }
   publishWorkspaceSnapshot();
+  const restoredTab = activeTab();
+  if (restoredTab && state.activeView === 'document' && state.viewMode !== 'source' && pendingPreviewRender) {
+    schedulePreviewAfterReveal(restoredTab);
+  }
   for (const tab of retryDrafts) {
     if (state.tabs.includes(tab) && hasUnpersistedDraft(tab)) scheduleDraft(tab);
   }
@@ -557,6 +608,7 @@ if (import.meta.env.DEV) {
     __guitarDslSetCursor?: (offset: number) => void;
     __guitarDslUndo?: () => boolean;
     __guitarDslRedo?: () => boolean;
+    __guitarDslHoldPreviewAudioStopAcknowledgement?: (leaseId: string) => Promise<void> | undefined;
   };
   testWindow.__guitarDslReadSource = () => sourceEditor.getSource();
   testWindow.__guitarDslReplaceSource = source => sourceEditor.replaceSource(source);
@@ -778,7 +830,7 @@ function workspaceSnapshot(): Readonly<WorkspaceViewSnapshot> {
     problemsOpen: state.problemsOpen, explorerAutoHidden, inspectorAutoHidden,
     localExpanded, driveExpanded, explorerWidth: state.explorerWidth, inspectorWidth: state.inspectorWidth,
     problemsHeight: state.problemsHeight, splitRatio: state.splitRatio,
-    welcomeOpen: state.welcomeOpen, welcomeActive: state.welcomeActive, welcomeSuppressed: state.welcomeSuppressed,
+    welcomeOpen: state.welcomeOpen, welcomeActive: state.welcomeOpen && state.activeView === 'welcome', welcomeSuppressed: state.welcomeSuppressed,
     rightDockPane: state.rightDockPane, tutorialStepIndex: state.tutorialStepIndex,
     tutorialChordOnlyCompleted: state.tutorialChordOnlyCompleted, tutorialMelodyCompleted: state.tutorialMelodyCompleted,
     aboutOpen: state.aboutOpen,
@@ -919,19 +971,24 @@ async function setActive(key: string, isCurrent?: () => boolean): Promise<void> 
   const operationGeneration = workspaceOperationGeneration;
   const next = state.tabs.find(tab => tabKey(tab) === key);
   if (!next || isCurrent && !isCurrent()) return;
-  if (state.activeKey !== key && !editorReadyForDocumentChange()) return;
+  const selectionSequence = ++workspaceViewSelectionSequence;
+  if (state.activeKey === key && state.activeView === 'document') return;
+  if ((state.activeKey !== key || state.activeView === 'welcome') && !editorReadyForDocumentChange()) return;
   if (state.activeKey !== key) resetWebScoreSettings();
   if (progressionAudioLease.activeSessionUri && progressionAudioLease.activeSessionUri !== activeIdentityLabel(next)) {
     await stopCandidateAudition();
   }
-  if (!workspaceOperationIsCurrent(operationGeneration) || isCurrent && !isCurrent()) return;
-  if (state.activeKey !== key && !editorReadyForDocumentChange()) return;
+  if (!workspaceOperationIsCurrent(operationGeneration) || selectionSequence !== workspaceViewSelectionSequence
+    || isCurrent && !isCurrent()) return;
+  if ((state.activeKey !== key || state.activeView === 'welcome') && !editorReadyForDocumentChange()) return;
+  const returningFromWelcome = state.welcomeOpen && state.activeView === 'welcome';
+  cancelPreviewRevealFrame();
   state.activeKey = key;
-  state.welcomeActive = false;
+  state.activeView = 'document';
   const tab = activeTab();
   if (!tab) return;
   state.activeStorage = tab.document.identity.storage;
-  renderAll();
+  renderAll({ preview: returningFromWelcome ? 'after-reveal' : 'immediate' });
   void persistSessions();
 }
 
@@ -1450,6 +1507,29 @@ function renderDiagnostics(score: ParsedScore | undefined): void {
   publishWorkspaceSnapshot();
 }
 
+function previewRenderInputs(tab: OpenTab): PreviewRenderInputs {
+  return {
+    key: tabKey(tab), identity: activeIdentityLabel(tab), revision: tab.revision, source: tab.source,
+    locale: state.locale, pageSize: tab.pageSize, orientation: tab.orientation, previewMode: tab.previewMode,
+    expandPageBreakRepeats: state.expandPageBreakRepeats,
+    progressionAudioLeaseId: progressionAudioLease.activeLeaseId
+  };
+}
+
+function samePreviewRenderInputs(left: PreviewRenderInputs, right: PreviewRenderInputs): boolean {
+  return left.key === right.key && left.identity === right.identity && left.revision === right.revision
+    && left.source === right.source && left.locale === right.locale && left.pageSize === right.pageSize
+    && left.orientation === right.orientation && left.previewMode === right.previewMode
+    && left.expandPageBreakRepeats === right.expandPageBreakRepeats
+    && left.progressionAudioLeaseId === right.progressionAudioLeaseId;
+}
+
+function previewMatchesCurrentDocument(tab: OpenTab): boolean {
+  const current = renderedPreview;
+  return Boolean(current && current.key === tabKey(tab)
+    && samePreviewRenderInputs(current.inputs, previewRenderInputs(tab)));
+}
+
 function previewHtml(tab: OpenTab, score: ParsedScore): string {
   const generation = ++state.previewGeneration;
   return compileGuitarDslToHtml(tab.source, {
@@ -1469,6 +1549,9 @@ function previewHtml(tab: OpenTab, score: ParsedScore): string {
 
 function renderPreview(tab: OpenTab | undefined): void {
   if (!tab) {
+    renderedPreview = undefined;
+    savedPreviewViewportState = undefined;
+    pendingPreviewViewportRestore = undefined;
     previewStatusLabel = strings().previewEmpty;
     scoreFrame.srcdoc = `<!doctype html><meta charset="utf-8"><p style="font:14px system-ui;padding:24px;color:#6b7280">${strings().previewEmpty}</p>`;
     publishWorkspaceSnapshot();
@@ -1482,12 +1565,131 @@ function renderPreview(tab: OpenTab | undefined): void {
     return;
   }
   previewStatusLabel = score.diagnostics.some(item => item.severity === 'error') ? strings().previewCheck : strings().previewReady;
-  try { scoreFrame.srcdoc = previewHtml(tab, score); }
+  const inputs = previewRenderInputs(tab);
+  if (renderedPreview?.key === inputs.key && samePreviewRenderInputs(renderedPreview.inputs, inputs)) {
+    publishWorkspaceSnapshot();
+    return;
+  }
+  try {
+    scoreFrame.srcdoc = previewHtml(tab, score);
+    renderedPreview = { key: inputs.key, inputs, generation: state.previewGeneration };
+  }
   catch (error) {
     previewStatusLabel = strings().previewFailed;
     showMessage(`Preview could not be rendered: ${shortError(error)}`, 'error');
   }
   publishWorkspaceSnapshot();
+}
+
+function cancelPreviewRevealFrame(): void {
+  previewRevealSequence += 1;
+  if (previewRevealFrame) window.cancelAnimationFrame(previewRevealFrame);
+  previewRevealFrame = 0;
+}
+
+function rememberPendingPreview(tab: OpenTab): void {
+  pendingPreviewRender = { tab, key: tabKey(tab), revision: tab.revision };
+}
+
+function previewIsVisible(tab: OpenTab): boolean {
+  if (runtimeDisposed || reloadPreparationActive || pageCacheSuspended
+    || state.activeView !== 'document' || state.viewMode === 'source'
+    || activeTab() !== tab || state.activeKey !== tabKey(tab)) return false;
+  const split = app.querySelector<HTMLElement>('.split-view');
+  const pane = app.querySelector<HTMLElement>('#score-pane');
+  if (!split || !pane || !split.getClientRects().length || !pane.getClientRects().length) return false;
+  const splitRect = split.getBoundingClientRect();
+  const paneRect = pane.getBoundingClientRect();
+  return splitRect.width > 0 && splitRect.height > 0 && paneRect.width > 0 && paneRect.height > 0;
+}
+
+function requestPreviewViewportState(tab: OpenTab): Promise<PreviewViewportState | undefined> {
+  const rendered = renderedPreview;
+  if (!rendered || rendered.key !== tabKey(tab) || !previewIsVisible(tab)) return Promise.resolve(undefined);
+  const requestId = `preview-viewport-${++previewViewportCheckSequence}`;
+  const identity = {
+    documentUri: activeIdentityLabel(tab), documentVersion: tab.revision, previewGeneration: rendered.generation
+  };
+  return new Promise(resolve => {
+    const timeout = window.setTimeout(() => {
+      previewViewportChecks.delete(requestId);
+      resolve(undefined);
+    }, 500);
+    previewViewportChecks.set(requestId, { key: tabKey(tab), identity, resolve, timeout });
+    try { scoreFrame.contentWindow?.postMessage({ command: 'previewViewportStateCheck', requestId, ...identity }, '*'); }
+    catch {
+      window.clearTimeout(timeout);
+      previewViewportChecks.delete(requestId);
+      resolve(undefined);
+    }
+  });
+}
+
+function savePreviewViewportState(tab: OpenTab, viewport: PreviewViewportState | undefined): void {
+  if (!viewport || activeTab() !== tab || state.activeKey !== tabKey(tab)
+    || viewport.key !== tabKey(tab) || viewport.identity !== activeIdentityLabel(tab)
+    || viewport.revision !== tab.revision || renderedPreview?.generation !== viewport.generation) return;
+  savedPreviewViewportState = viewport;
+}
+
+function restorePreviewViewport(tab: OpenTab): void {
+  const saved = savedPreviewViewportState;
+  const rendered = renderedPreview;
+  if (!saved || !rendered || saved.scrollTop <= 0 || rendered.key !== tabKey(tab)
+    || saved.key !== rendered.key || saved.identity !== activeIdentityLabel(tab)
+    || saved.revision !== tab.revision || saved.generation !== rendered.generation) return;
+  const requestId = `preview-viewport-restore-${++previewViewportRestoreSequence}`;
+  pendingPreviewViewportRestore = { ...saved, requestId };
+  scoreFrame.contentWindow?.postMessage({
+    command: 'previewViewportStateRestore', requestId,
+    documentUri: saved.identity, documentVersion: saved.revision,
+    previewGeneration: saved.generation, scrollTop: saved.scrollTop
+  }, '*');
+}
+
+function schedulePreviewAfterReveal(tab: OpenTab): void {
+  rememberPendingPreview(tab);
+  cancelPreviewRevealFrame();
+  const requested = pendingPreviewRender;
+  if (!requested) return;
+  const sequence = previewRevealSequence;
+  previewRevealFrame = window.requestAnimationFrame(() => {
+    previewRevealFrame = 0;
+    if (runtimeDisposed || reloadPreparationActive || pageCacheSuspended || sequence !== previewRevealSequence
+      || pendingPreviewRender !== requested || activeTab() !== requested.tab
+      || state.activeKey !== requested.key || state.activeView !== 'document'
+      || requested.tab.revision !== requested.revision) return;
+    if (!previewIsVisible(requested.tab)) return;
+    pendingPreviewRender = undefined;
+    if (previewMatchesCurrentDocument(requested.tab)) {
+      restorePreviewViewport(requested.tab);
+      return;
+    }
+    renderPreview(requested.tab);
+  });
+}
+
+function requestPreviewRender(tab: OpenTab, policy: PreviewRenderPolicy = 'immediate'): void {
+  if (policy === 'preserve') return;
+  if (runtimeDisposed || reloadPreparationActive || pageCacheSuspended) {
+    rememberPendingPreview(tab);
+    return;
+  }
+  if (state.activeView !== 'document' || activeTab() !== tab || state.activeKey !== tabKey(tab)) {
+    rememberPendingPreview(tab);
+    return;
+  }
+  if (policy === 'after-reveal') {
+    schedulePreviewAfterReveal(tab);
+    return;
+  }
+  if (!previewIsVisible(tab)) {
+    rememberPendingPreview(tab);
+    return;
+  }
+  cancelPreviewRevealFrame();
+  pendingPreviewRender = undefined;
+  renderPreview(tab);
 }
 
 async function renderExplorer(): Promise<void> {
@@ -1767,12 +1969,12 @@ function renderInspector(): void {
   } else if (state.inspectorTab === 'settings') {
     addInspectorHeading(inspectorContent, t.settings);
     addInspectorSelect(inspectorContent, t.pageSize, ['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'], tab.pageSize,
-      value => { tab.pageSize = value as PageSize; state.pageSize = tab.pageSize; savePreferences(); renderPreview(tab); });
+      value => { tab.pageSize = value as PageSize; state.pageSize = tab.pageSize; savePreferences(); requestPreviewRender(tab); });
     addInspectorSelect(inspectorContent, t.orientation, ['portrait', 'landscape'], tab.orientation,
-      value => { tab.orientation = value as PageOrientation; state.orientation = tab.orientation; savePreferences(); renderPreview(tab); });
+      value => { tab.orientation = value as PageOrientation; state.orientation = tab.orientation; savePreferences(); requestPreviewRender(tab); });
     const label = document.createElement('label'); label.className = 'inspector-check';
     const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = state.expandPageBreakRepeats;
-    checkbox.addEventListener('change', () => { state.expandPageBreakRepeats = checkbox.checked; savePreferences(); renderPreview(tab); renderInspector(); });
+    checkbox.addEventListener('change', () => { state.expandPageBreakRepeats = checkbox.checked; savePreferences(); requestPreviewRender(tab); renderInspector(); });
     label.append(checkbox, document.createTextNode(state.locale === 'ja' ? '改ページリピートを展開' : 'Expand page-break repeats'));
     inspectorContent.append(label);
     renderWebScoreSettings(tab, inspectorContent);
@@ -1922,11 +2124,36 @@ function saveLayoutNow(): void {
   });
 }
 
-function setWorkspaceViewMode(mode: WorkspaceViewMode, persist = true): void {
+async function setWorkspaceViewMode(mode: WorkspaceViewMode, persist = true): Promise<void> {
+  if (runtimeDisposed || pageCacheSuspended || reloadPreparationActive) return;
+  workspaceViewSelectionSequence += 1;
+  const operationGeneration = workspaceOperationGeneration;
+  const preparationGeneration = updatePreparationGeneration;
+  const transitionSequence = ++workspaceModeTransitionSequence;
+  const transitionIsCurrent = () => !runtimeDisposed && !pageCacheSuspended && !reloadPreparationActive
+    && workspaceOperationIsCurrent(operationGeneration)
+    && updatePreparationGeneration === preparationGeneration
+    && transitionSequence === workspaceModeTransitionSequence;
+  const previousMode = state.viewMode;
+  const tabBeforeChange = activeTab();
+  if (mode === 'source' && previousMode !== 'source' && tabBeforeChange && state.activeView === 'document') {
+    const viewport = await requestPreviewViewportState(tabBeforeChange);
+    if (!transitionIsCurrent()) return;
+    savePreviewViewportState(tabBeforeChange, viewport);
+  }
+  if (!transitionIsCurrent()) return;
   state.viewMode = mode;
   applySplitRatio();
   if (persist) saveLayoutSoon();
   publishWorkspaceSnapshot();
+  if (mode === 'source') {
+    const tab = activeTab();
+    if (tab && state.activeView === 'document') rememberPendingPreview(tab);
+    cancelPreviewRevealFrame();
+    return;
+  }
+  const tab = activeTab();
+  if (tab && state.activeView === 'document' && previousMode === 'source') schedulePreviewAfterReveal(tab);
 }
 
 function updateResponsiveCollapse(): void {
@@ -2140,19 +2367,28 @@ systemColorScheme.addEventListener('change', () => {
   if (state.theme === 'system') applyResolvedTheme();
 }, runtimeListenerOptions);
 
-function renderAll(): void {
+function renderAll(options: { preview?: PreviewRenderPolicy } = {}): void {
   renderInspector();
   void renderExplorer();
   renderStorageStatus();
   const tab = activeTab();
+  const previewPolicy = options.preview ?? (state.activeView === 'welcome' || reloadPreparationActive || pageCacheSuspended ? 'preserve' : 'immediate');
+  let previewAfterReveal: OpenTab | undefined;
   if (tab) {
     sourceEditor.setDocument(tabKey(tab), tab.source);
     renderDiagnostics(currentScore(tab.source, tab));
-    renderPreview(tab);
+    if (previewPolicy === 'after-reveal') {
+      rememberPendingPreview(tab);
+      previewAfterReveal = tab;
+    } else requestPreviewRender(tab, previewPolicy);
   } else {
     sourceEditor.setDocument('', '');
     renderDiagnostics(undefined);
-    renderPreview(undefined);
+    if (previewPolicy !== 'preserve') {
+      cancelPreviewRevealFrame();
+      pendingPreviewRender = undefined;
+      renderPreview(undefined);
+    }
   }
   sourceEditor.setAccessibleName(state.locale === 'ja' ? 'GuitarDSL ソースエディター' : 'GuitarDSL source editor');
   applyResolvedTheme();
@@ -2160,6 +2396,7 @@ function renderAll(): void {
   applyWorkspaceLayout();
   renderDriveOperationControls();
   publishWorkspaceSnapshot();
+  if (previewAfterReveal) schedulePreviewAfterReveal(previewAfterReveal);
 }
 
 async function openDocument(
@@ -2169,8 +2406,11 @@ async function openDocument(
   const operationGeneration = workspaceOperationGeneration;
   const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration) && (!isCurrent || isCurrent());
   if (!operationIsCurrent()) return undefined;
+  const selectionSequence = ++workspaceViewSelectionSequence;
+  const selectionIsCurrent = () => selectionSequence === workspaceViewSelectionSequence;
   const match = state.tabs.find(tab => sameTabIdentity(tab, documentRow.identity, accountId));
   if (match) {
+    if (!selectionIsCurrent()) return undefined;
     await setActive(tabKey(match), isCurrent);
     return operationIsCurrent() ? match : undefined;
   }
@@ -2185,7 +2425,7 @@ async function openDocument(
     }
     catch { if (operationIsCurrent()) state.storageReady = false; }
   }
-  if (!operationIsCurrent()) return undefined;
+  if (!operationIsCurrent() || !selectionIsCurrent()) return undefined;
   const hasDraft = persistable && (!savedDocument
     || savedDocument.revision !== documentRow.revision || savedDocument.source !== source);
   const tab: OpenTab = {
@@ -2198,19 +2438,24 @@ async function openDocument(
     previewMode: 'normal', pageSize: state.pageSize, orientation: state.orientation
   };
   if (progressionAudioLease.activeSessionUri) await stopCandidateAudition();
-  if (!operationIsCurrent()) return undefined;
+  if (!operationIsCurrent() || !selectionIsCurrent()) return undefined;
   if (!editorReadyForDocumentChange()) return undefined;
   const existing = state.tabs.find(tab => sameTabIdentity(tab, documentRow.identity, accountId));
   if (existing) {
+    if (!selectionIsCurrent()) return undefined;
     await setActive(tabKey(existing), isCurrent);
     return operationIsCurrent() ? existing : undefined;
   }
+  if (!selectionIsCurrent()) return undefined;
   resetWebScoreSettings();
+  const hadDocuments = state.tabs.length > 0;
+  const returningFromWelcome = state.welcomeOpen && state.activeView === 'welcome';
   state.tabs.push(tab);
   state.activeKey = tabKey(tab);
-  state.welcomeActive = false;
+  state.activeView = 'document';
+  cancelPreviewRevealFrame();
   state.activeStorage = tab.document.identity.storage;
-  renderAll();
+  renderAll({ preview: returningFromWelcome || !hadDocuments ? 'after-reveal' : 'immediate' });
   void persistSessions();
   return tab;
 }
@@ -2235,11 +2480,30 @@ function closeTab(tab: OpenTab, skipDraft = false, sessionIsCurrent: () => boole
   return closePromise;
 }
 
+function stopPreviewBeforeClosingTab(tab: OpenTab): Promise<void> {
+  const key = tabKey(tab);
+  const stop = previewCloseStopQueue.then(async () => {
+    if (renderedPreview?.key !== key) return;
+    const priorLockId = previewAudioLockId;
+    try { await requestPreviewAudioLock('close'); }
+    catch { /* Replacing the iframe content below remains the bounded stop fallback. */ }
+    finally {
+      if (!priorLockId && previewAudioLockPurpose === 'close') releasePreviewAudioLock('close');
+    }
+  });
+  previewCloseStopQueue = stop.catch(() => {});
+  return stop;
+}
+
 async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: () => boolean = () => true): Promise<void> {
   const operationGeneration = workspaceOperationGeneration;
-  const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration) && sessionIsCurrent();
   const key = tabKey(tab);
-  if (!operationIsCurrent() || !state.tabs.includes(tab)) return;
+  const identity = { ...tab.document.identity };
+  const accountId = tab.accountId;
+  const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration) && sessionIsCurrent()
+    && state.tabs.includes(tab) && tabKey(tab) === key && sameTabIdentity(tab, identity, accountId);
+  const closeStartRevision = tab.revision;
+  if (!operationIsCurrent()) return;
   if (state.activeKey === key && !editorReadyForDocumentChange()) return;
   if (progressionAudioLease.activeSessionUri === activeIdentityLabel(tab)) await stopCandidateAudition();
   if (!operationIsCurrent()) return;
@@ -2248,7 +2512,7 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
     while (true) {
       if (state.activeKey === key && !editorReadyForDocumentChange()) return;
       const revision = tab.revision;
-      if (!await saveDraftNow(tab)) return;
+      if (!await saveDraftNow(tab, operationIsCurrent)) return;
       if (!operationIsCurrent()) return;
       if (state.activeKey === key && !editorReadyForDocumentChange()) return;
       if (tab.revision === revision) break;
@@ -2257,21 +2521,60 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
     await draftWrites.get(key);
     if (!operationIsCurrent()) return;
   }
+  if (renderedPreview?.key === key) await stopPreviewBeforeClosingTab(tab);
+
+  if (!operationIsCurrent()) return;
+  if (skipDraft) {
+    while (true) {
+      const pendingWrite = draftWrites.get(key);
+      if (!pendingWrite) break;
+      await pendingWrite;
+      if (!operationIsCurrent()) return;
+      if (state.activeKey === key && !editorReadyForDocumentChange()) return;
+      if (tab.revision !== closeStartRevision) return;
+    }
+    if (state.activeKey === key && !editorReadyForDocumentChange()) return;
+    if (tab.revision !== closeStartRevision) return;
+  } else {
+    while (true) {
+      if (state.activeKey === key && !editorReadyForDocumentChange()) return;
+      const revision = tab.revision;
+      if (!await saveDraftNow(tab, operationIsCurrent)) return;
+      if (!operationIsCurrent()) return;
+      if (state.activeKey === key && !editorReadyForDocumentChange()) return;
+      if (tab.revision === revision && !draftWrites.has(key)) break;
+    }
+  }
   const index = state.tabs.indexOf(tab);
   if (index < 0 || !operationIsCurrent()) return;
+  const wasActiveDocument = state.activeKey === key;
+  const previewStillBelongsToClosedTab = renderedPreview?.key === key;
+  if (pendingPreviewRender?.tab === tab) {
+    cancelPreviewRevealFrame();
+    pendingPreviewRender = undefined;
+  }
   state.tabs.splice(index, 1);
   derivedScoreCache.clear(activeIdentityLabel(tab));
-  if (state.activeKey === key) {
+  if (wasActiveDocument) {
+    workspaceViewSelectionSequence += 1;
     const next = state.tabs[Math.max(0, index - 1)] ?? state.tabs[0];
     state.activeKey = next ? tabKey(next) : null;
+    if (state.activeView === 'document' && !next && state.welcomeOpen) state.activeView = 'welcome';
   }
-  renderAll();
-  await persistSessions(tab.accountId ? [tab.accountId] : []);
+  if (previewStillBelongsToClosedTab && renderedPreview?.key === key) renderPreview(undefined);
+  if (state.activeView === 'welcome') {
+    const next = activeTab();
+    if (next) rememberPendingPreview(next);
+    else pendingPreviewRender = undefined;
+    renderAll({ preview: 'preserve' });
+  } else renderAll();
+  await persistSessions(accountId ? [accountId] : []);
 }
 
-async function saveDraftNow(tab: OpenTab): Promise<boolean> {
+async function saveDraftNow(tab: OpenTab, isApplicable: () => boolean = () => true): Promise<boolean> {
   const operationGeneration = workspaceOperationGeneration;
-  const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration);
+  const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration) && isApplicable();
+  if (!operationIsCurrent()) return false;
   if (!tab.persistable || !state.storageReady) return false;
   if (!editorReadyForSnapshot(tab)) return false;
   try {
@@ -2283,6 +2586,7 @@ async function saveDraftNow(tab: OpenTab): Promise<boolean> {
       if (!editorReadyForSnapshot(tab)) return false;
       if (draftWrites.get(key) === pendingWrite || !draftWrites.has(key)) break;
     }
+    if (!operationIsCurrent()) return false;
     const edit = snapshot(tab);
     const saved = await indexedDb.saveDraft(edit, tab.accountId, tab.persistedBase);
     if (!operationIsCurrent()) return false;
@@ -2322,7 +2626,10 @@ function onEditorInput(source: string, documentKey: string): void {
 let previewTimer = 0;
 function renderPreviewDebounced(tab: OpenTab): void {
   window.clearTimeout(previewTimer);
-  previewTimer = window.setTimeout(() => { if (activeTab() === tab) renderPreview(tab); }, 250);
+  previewTimer = window.setTimeout(() => {
+    previewTimer = 0;
+    if (activeTab() === tab) requestPreviewRender(tab);
+  }, 250);
 }
 
 async function saveActiveDocument(): Promise<void> {
@@ -2668,8 +2975,14 @@ async function deleteLocal(tab: OpenTab): Promise<void> {
   try {
     await draftWrites.get(tabKey(tab));
     if (!state.tabs.includes(tab)) return;
-    await indexedDb.deleteDocument(tab.document.identity);
     await closeTab(tab, true);
+    if (state.tabs.includes(tab)) return;
+    if (state.tabs.some(candidate => candidate.document.identity.storage === 'local'
+      && candidate.document.identity.fileId === tab.document.identity.fileId)) {
+      staleMenuTarget();
+      return;
+    }
+    await indexedDb.deleteDocument(tab.document.identity);
     await renderExplorer();
   } catch (error) { showMessage(shortError(error), 'error'); }
 }
@@ -2695,7 +3008,12 @@ async function createNewScore(): Promise<void> {
     const tab: OpenTab = { document: documentRow, source: DEFAULT_SOURCE, revision: 0, previewMode: 'normal', pageSize: state.pageSize, orientation: state.orientation, persistable: false,
       persistedBase: { revision: 0, source: DEFAULT_SOURCE }, saveStatus: 'error' };
     if (!editorReadyForDocumentChange()) return;
-    state.tabs.push(tab); state.activeKey = tabKey(tab); state.welcomeActive = false; renderAll();
+    const hadDocuments = state.tabs.length > 0;
+    const returningFromWelcome = state.welcomeOpen && state.activeView === 'welcome';
+    workspaceViewSelectionSequence += 1;
+    state.tabs.push(tab); state.activeKey = tabKey(tab); state.activeView = 'document';
+    cancelPreviewRevealFrame();
+    renderAll({ preview: returningFromWelcome || !hadDocuments ? 'after-reveal' : 'immediate' });
     showMessage(`${strings().unavailable} ${shortError(error)}`, 'error');
   }
 }
@@ -4305,19 +4623,58 @@ async function transitionPreviewUiMode(
   if (!isCurrentPreviewIdentity(tab, identity)) return;
   tab.previewMode = mode;
   postToFrame({ command: 'previewUiModeResult', ...identity, mode, success: true });
-  window.setTimeout(() => { if (isCurrentPreviewIdentity(tab, identity)) renderPreview(tab); }, 60);
+  window.setTimeout(() => { if (isCurrentPreviewIdentity(tab, identity)) requestPreviewRender(tab); }, 60);
 }
 
 function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostMessage): void {
   if (message.command === 'progressionAudioPreviewStopped' && typeof message.leaseId === 'string') {
-    const waiter = previewAudioStopWaiters.get(message.leaseId);
-    if (message.leaseId === previewAudioLockId) previewAudioLockAcknowledged = true;
-    if (waiter) {
-      window.clearTimeout(waiter.timeout);
-      previewAudioStopWaiters.delete(message.leaseId);
-      waiter.resolve(true);
+    const leaseId = message.leaseId;
+    const acknowledgeStop = () => {
+      const waiter = previewAudioStopWaiters.get(leaseId);
+      if (leaseId === previewAudioLockId) previewAudioLockAcknowledged = true;
+      if (waiter) {
+        window.clearTimeout(waiter.timeout);
+        previewAudioStopWaiters.delete(leaseId);
+        waiter.resolve(true);
+      }
+      progressionAudioLease.acknowledgePreviewStopped(leaseId);
+    };
+    if (import.meta.env.DEV) {
+      const holdAcknowledgement = (window as Window & {
+        __guitarDslHoldPreviewAudioStopAcknowledgement?: (leaseId: string) => Promise<void> | undefined
+      }).__guitarDslHoldPreviewAudioStopAcknowledgement;
+      const held = holdAcknowledgement?.(leaseId);
+      if (held) {
+        void held.then(acknowledgeStop, acknowledgeStop);
+        return;
+      }
     }
-    progressionAudioLease.acknowledgePreviewStopped(message.leaseId);
+    acknowledgeStop();
+    return;
+  }
+  if (message.command === 'previewViewportStateCheckAcknowledged' && typeof message.requestId === 'string'
+    && typeof message.scrollTop === 'number' && Number.isFinite(message.scrollTop) && message.scrollTop >= 0) {
+    const pending = previewViewportChecks.get(message.requestId);
+    if (pending && pending.identity.documentUri === message.documentUri
+      && pending.identity.documentVersion === message.documentVersion
+      && pending.identity.previewGeneration === message.previewGeneration) {
+      window.clearTimeout(pending.timeout);
+      previewViewportChecks.delete(message.requestId);
+      pending.resolve({
+        key: pending.key, identity: pending.identity.documentUri, revision: pending.identity.documentVersion,
+        generation: pending.identity.previewGeneration, scrollTop: Math.min(1_000_000, Math.floor(message.scrollTop))
+      });
+    }
+    return;
+  }
+  if (message.command === 'previewViewportStateRestored' && typeof message.requestId === 'string'
+    && typeof message.scrollTop === 'number' && Number.isFinite(message.scrollTop) && message.scrollTop >= 0) {
+    const pending = pendingPreviewViewportRestore;
+    if (pending && pending.requestId === message.requestId && pending.identity === message.documentUri
+      && pending.revision === message.documentVersion && pending.generation === message.previewGeneration) {
+      savedPreviewViewportState = { ...pending, scrollTop: Math.min(1_000_000, Math.floor(message.scrollTop)) };
+      pendingPreviewViewportRestore = undefined;
+    }
     return;
   }
   const tab = activeTab();
@@ -4384,7 +4741,7 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
     if (['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'].includes(String(message.pageSize))) tab.pageSize = message.pageSize as PageSize;
     if (message.orientation === 'portrait' || message.orientation === 'landscape') tab.orientation = message.orientation;
     state.pageSize = tab.pageSize; state.orientation = tab.orientation;
-    void savePreferences(); renderPreview(tab); renderInspector(); return;
+    void savePreferences(); requestPreviewRender(tab); renderInspector(); return;
   }
   if (message.command === 'savePdf' && isCurrent) {
     if (['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'].includes(String(message.pageSize))) tab.pageSize = message.pageSize as PageSize;
@@ -4502,6 +4859,11 @@ async function deleteLocalFromExplorer(
     await draftWrites.get(tabKey(openTab));
     if (!state.tabs.includes(openTab)) { staleMenuTarget(); return; }
     await closeTab(openTab, true);
+    if (state.tabs.includes(openTab)) return;
+    if (state.tabs.some(candidate => candidate.document.identity.storage === 'local' && candidate.document.identity.fileId === fileId)) {
+      staleMenuTarget();
+      return;
+    }
     await draftWrites.get(tabKey(openTab));
   }
   const beforeDelete = await indexedDb.getDocument(identity);
@@ -4706,14 +5068,15 @@ function contextActionsFor(element: HTMLElement, keyboard = false): WorkspaceMen
     return actions;
   }
   const tabElement = element.closest<HTMLElement>('.tab');
-  if (tabElement?.dataset.documentTabKey) {
-    const key = tabElement.dataset.documentTabKey;
+  const documentTabKey = tabElement?.dataset.documentTabKey ?? tabElement?.dataset.tabKey;
+  if (documentTabKey) {
+    const key = documentTabKey;
     const tab = state.tabs.find(item => tabKey(item) === key);
     if (!tab) return [];
     const revision = tab.revision;
     const source = tab.source;
     const accountId = tab.accountId;
-    const tabIsCurrent = () => sourceEditor.flushPendingEdit() && tabElement.isConnected && state.tabs.includes(tab) && tabKey(tab) === key
+    const tabIsCurrent = () => sourceEditor.flushPendingEdit() && tabElement?.isConnected === true && state.tabs.includes(tab) && tabKey(tab) === key
       && tab.revision === revision && tab.source === source && tab.accountId === accountId;
     const actions: WorkspaceMenuAction[] = [
       { label: t.openTab, run: () => { if (!tabIsCurrent()) { staleMenuTarget(); return; } return setActive(key); } },
@@ -4941,8 +5304,9 @@ function openEditMenu(): void {
 
 function resetWorkspaceLayout(): void {
   if (!window.confirm(strings().resetLayoutConfirm)) return;
-  state.viewMode = 'split'; state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true;
+  state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true;
   state.explorerWidth = 220; state.inspectorWidth = 300; state.problemsOpen = true; state.problemsHeight = 200;
+  void setWorkspaceViewMode('split', false);
   applyWorkspaceLayout(); saveLayoutNow();
 }
 
@@ -4990,20 +5354,44 @@ function openHelpMenu(): void {
 }
 
 function showWelcome(): void {
-  state.welcomeOpen = true;
-  state.welcomeActive = true;
-  publishWorkspaceSnapshot();
+  const selectionSequence = ++workspaceViewSelectionSequence;
+  const operationGeneration = workspaceOperationGeneration;
+  const preparationGeneration = updatePreparationGeneration;
+  const tab = activeTab();
+  const activeKey = state.activeKey;
+  const revision = tab?.revision;
+  const key = tab ? tabKey(tab) : undefined;
+  if (previewTimer) {
+    window.clearTimeout(previewTimer);
+    previewTimer = 0;
+    if (tab) rememberPendingPreview(tab);
+  }
+  cancelPreviewRevealFrame();
+  const capture = tab ? requestPreviewViewportState(tab) : Promise.resolve(undefined);
+  void capture.then(viewport => {
+    if (runtimeDisposed || pageCacheSuspended || selectionSequence !== workspaceViewSelectionSequence
+      || operationGeneration !== workspaceOperationGeneration
+      || preparationGeneration !== updatePreparationGeneration
+      || (tab ? activeTab() !== tab || state.activeKey !== activeKey || tabKey(tab) !== key || tab.revision !== revision : activeTab() !== undefined)) return;
+    if (tab) savePreviewViewportState(tab, viewport);
+    state.welcomeOpen = true;
+    state.activeView = 'welcome';
+    publishWorkspaceSnapshot();
+  });
 }
 
 function openTutorial(): void {
-  state.welcomeActive = false;
+  workspaceViewSelectionSequence += 1;
+  const wasWelcomeActive = state.activeView === 'welcome';
+  state.activeView = 'document';
   state.rightDockPane = 'tutorial';
   if (workspace.clientWidth <= 680) mobileDockOpen = true;
   else {
     state.inspectorOpen = true;
     mobileDockOpen = false;
   }
-  applyWorkspaceLayout();
+  if (wasWelcomeActive) renderAll({ preview: activeTab() ? 'after-reveal' : 'immediate' });
+  else applyWorkspaceLayout();
   saveLayoutNow();
 }
 
@@ -5259,8 +5647,8 @@ async function init(): Promise<void> {
     showMessage(`${strings().unavailable} ${shortError(error)}`, 'error');
   }
   state.welcomeOpen = !state.welcomeSuppressed;
-  state.welcomeActive = state.welcomeOpen;
-  renderAll();
+  state.activeView = state.welcomeOpen ? 'welcome' : 'document';
+  renderAll({ preview: state.activeView === 'welcome' ? 'preserve' : 'immediate' });
 }
 
 function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> {
@@ -5348,7 +5736,15 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       return;
     case 'welcome.open': return showWelcome();
     case 'welcome.close':
-      state.welcomeOpen = false; state.welcomeActive = false; publishWorkspaceSnapshot();
+      workspaceViewSelectionSequence += 1;
+      if (state.activeView === 'welcome') {
+        state.welcomeOpen = false;
+        state.activeView = 'document';
+        renderAll({ preview: activeTab() ? 'after-reveal' : 'immediate' });
+      } else {
+        state.welcomeOpen = false;
+        publishWorkspaceSnapshot();
+      }
       return;
     case 'welcome.set-suppressed': return setWelcomeSuppressed(command.suppressed);
     case 'tutorial.open': return openTutorial();
@@ -5357,9 +5753,10 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
     case 'about.close': state.aboutOpen = false; publishWorkspaceSnapshot(); return;
     case 'layout.reset': {
       if (!window.confirm(strings().resetLayoutConfirm)) return;
-      state.viewMode = 'split'; state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true;
+      state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true;
       mobileDockOpen = false;
       state.explorerWidth = 220; state.inspectorWidth = 300; state.problemsOpen = true; state.problemsHeight = 200;
+      void setWorkspaceViewMode('split', false);
       applyWorkspaceLayout(); saveLayoutNow();
       return;
     }
@@ -5502,11 +5899,16 @@ function handleSplitterCommand(command: Extract<WorkspaceCommand, { type: 'split
 function releaseReloadPreparation(): void {
   if (!reloadPreparationActive) return;
   reloadPreparationActive = false;
+  workspaceModeTransitionSequence += 1;
   reloadBaselineMatches = undefined;
   if (runtimeDisposed) return;
   releasePreviewAudioLock('reload');
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
+  const tab = activeTab();
+  if (tab && state.activeView === 'document' && state.viewMode !== 'source' && pendingPreviewRender) {
+    schedulePreviewAfterReveal(tab);
+  }
   if (deferredExplorerRefresh && !pageCacheSuspended) {
     deferredExplorerRefresh = false;
     void refreshExplorerSnapshot();
@@ -5529,7 +5931,15 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
   // settle; an update attempt fails closed rather than reloading across an in-flight operation.
   reloadPreparationRemoteRestoreOutcome = undefined;
   updatePreparationGeneration += 1;
+  workspaceModeTransitionSequence += 1;
   reloadPreparationActive = true;
+  if (previewTimer) {
+    window.clearTimeout(previewTimer);
+    previewTimer = 0;
+    const tab = activeTab();
+    if (tab) rememberPendingPreview(tab);
+  }
+  cancelPreviewRevealFrame();
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
   const fail = (ja: string, en: string) => {
@@ -5676,6 +6086,9 @@ window.addEventListener('offline', () => {
 function disposeWorkspaceRuntime(): void {
   if (runtimeDisposed) return;
   runtimeDisposed = true;
+  workspaceModeTransitionSequence += 1;
+  cancelPreviewRevealFrame();
+  pendingPreviewRender = undefined;
   runtimeLifecycle.abort();
   workspaceResizeObserver?.disconnect();
   workspaceResizeObserver = undefined;
@@ -5701,6 +6114,13 @@ function disposeWorkspaceRuntime(): void {
   previewAudioStopWaiters.clear();
   for (const check of previewModeDraftChecks.values()) check.resolve(undefined);
   previewModeDraftChecks.clear();
+  for (const check of previewViewportChecks.values()) {
+    window.clearTimeout(check.timeout);
+    check.resolve(undefined);
+  }
+  previewViewportChecks.clear();
+  pendingPreviewViewportRestore = undefined;
+  savedPreviewViewportState = undefined;
   if (helpBlobUrl) URL.revokeObjectURL(helpBlobUrl);
   helpBlobUrl = '';
   derivedScoreCache.clear();

@@ -54,6 +54,23 @@ async function readEditorSource(page: Page): Promise<string> {
   return page.evaluate(() => (window as Window & { __guitarDslReadSource?: () => string }).__guitarDslReadSource?.() ?? '');
 }
 
+function collectConsoleErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('console', message => {
+    if (message.type() !== 'error') return;
+    const location = message.location();
+    const text = message.text();
+    const fontAsset = /\/media\/fonts\/NotoSansJP-(?:Regular|Bold)\.ttf(?:[?#][^\s]*)?/;
+    const knownMetaCspNoise = text === "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element."
+      || text === "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via an HTML meta element.";
+    const knownOpaqueOriginFontNoise = text.includes("from origin 'null' has been blocked by CORS policy") && fontAsset.test(text);
+    const knownOpaqueFontLoadNoise = text === 'Failed to load resource: net::ERR_FAILED' && fontAsset.test(location.url);
+    if (knownMetaCspNoise || knownOpaqueOriginFontNoise || knownOpaqueFontLoadNoise) return;
+    errors.push(`${location.url || '<host>'}: ${text}`);
+  });
+  return errors;
+}
+
 async function assertWelcomeLinks(page: Page, locale: 'en' | 'ja') {
   const labels = locale === 'en'
     ? ['Help', 'Terms of Service', 'Licenses (MIT/OSS)', 'Privacy Policy', 'Source code (GitHub)']
@@ -183,6 +200,586 @@ test('shows and persists the non-document Welcome tab without mutating the resto
   await expect(page.getByRole('tab', { name: 'Welcome', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expectEditorSource(page, originalSource);
   expect(googleRequests).toEqual([]);
+});
+
+test('returns to Welcome after closing the final score and to the empty workspace after closing Welcome', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'false');
+  await expect(page.locator('#open-tabs')).toHaveAttribute('role', 'tablist');
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+  await expect(scoreTab.locator('xpath=..').locator('.tab-save-state')).toHaveAttribute('data-state', /local-saved|draft/);
+
+  await scoreTab.focus();
+  await page.keyboard.press('Enter');
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('region', { name: 'Welcome to GuitarDSL' })).toBeVisible();
+  await expect(page.locator('.split-view')).toBeHidden();
+  await expect(page.locator('#open-tabs [role="tab"]')).toHaveCount(1);
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+
+  await page.getByRole('button', { name: 'Close Welcome', exact: true }).click();
+  await expect(page.locator('#open-tabs [role="tab"]')).toHaveCount(0);
+  await expect(page.locator('.tabs')).toHaveClass(/tabs-empty/);
+  await expect(page.locator('.split-view')).toBeHidden();
+  await expect(page.locator('#source-pane')).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Welcome to GuitarDSL' })).toBeHidden();
+});
+
+test('closing Welcome restores the selected document and its rendered Preview', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+
+  await page.getByRole('button', { name: 'Close Welcome', exact: true }).click();
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.split-view')).toBeVisible();
+  await expect(page.frameLocator('#score-frame').locator('.spread-sheet svg').first()).toBeVisible();
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+});
+
+test('closing Welcome invalidates a delayed viewport capture', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  await expect(page.frameLocator('#score-frame').locator('.spread-sheet svg').first()).toBeVisible();
+  await holdPreviewMessage(page, 'previewViewportStateCheckAcknowledged');
+
+  await page.locator('#menu-help-trigger').click();
+  await page.locator('#help-menu').getByRole('menuitem', { name: 'Welcome', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196PreviewMessageHeld?: boolean;
+  }).__issue196PreviewMessageHeld)).toBe(true);
+  await page.getByRole('button', { name: 'Close Welcome', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Welcome', exact: true })).toHaveCount(0);
+
+  await releasePreviewMessage(page);
+  await expect(page.getByRole('region', { name: 'Welcome to GuitarDSL' })).toBeHidden();
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a delayed view-mode response after BFCache suspension cannot change mode or persist layout', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  await expect(page.frameLocator('#score-frame').locator('.spread-sheet svg').first()).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    return Boolean(await indexedDb.getValue('settings', 'web-layout-v1'));
+  })).toBe(true);
+  await page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    const original = indexedDb.setValue.bind(indexedDb);
+    const target = window as Window & { __issue196LayoutWriteCount?: number };
+    target.__issue196LayoutWriteCount = 0;
+    indexedDb.setValue = async (...args) => {
+      if (args[0] === 'settings' && args[1] === 'web-layout-v1') {
+        target.__issue196LayoutWriteCount = (target.__issue196LayoutWriteCount ?? 0) + 1;
+      }
+      return original(...args);
+    };
+  });
+  await page.waitForTimeout(350);
+  await expect(page.locator('#workspace')).toHaveClass(/view-split/);
+  await holdPreviewMessage(page, 'previewViewportStateCheckAcknowledged');
+  await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('#view-source')?.click();
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+  });
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196PreviewMessageHeld?: boolean;
+  }).__issue196PreviewMessageHeld)).toBe(true);
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', true);
+  await expect(page.locator('#workspace')).toHaveClass(/view-split/);
+  await page.waitForTimeout(300);
+  const suspendedWrites = await page.evaluate(() => (window as Window & {
+    __issue196LayoutWriteCount?: number;
+  }).__issue196LayoutWriteCount ?? 0);
+
+  await releasePreviewMessage(page);
+  await page.waitForTimeout(350);
+  await expect(page.locator('#workspace')).toHaveClass(/view-split/);
+  expect(await page.evaluate(() => (window as Window & {
+    __issue196LayoutWriteCount?: number;
+  }).__issue196LayoutWriteCount ?? 0)).toBe(suspendedWrites);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
+});
+
+test('Welcome document switches reuse a current Preview and report no unexpected console errors', async ({ page }, testInfo) => {
+  const runtimeErrors: string[] = [];
+  const consoleErrors = collectConsoleErrors(page);
+  page.on('pageerror', error => runtimeErrors.push(error.message));
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  const previewSvg = preview.locator('.spread-sheet svg').first();
+  await scoreTab.click();
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', /^local:/);
+  await expect(previewSvg).toBeAttached();
+  await page.evaluate(() => {
+    (window as Window & { __previewFrameForIssue196?: Element | null }).__previewFrameForIssue196 = document.querySelector('#score-frame');
+  });
+
+  await welcomeTab.click();
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  if (process.env.GUITARDSL_ISSUE_196_CAPTURE === '1') {
+    await page.screenshot({ path: testInfo.outputPath('issue-196-welcome-selected.png'), fullPage: true });
+  }
+  const generation = async () => Number(await previewBody.getAttribute('data-preview-generation'));
+  const initialGeneration = await generation();
+  await scoreTab.click();
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(generation).toBe(initialGeneration);
+  await expect(previewSvg).toBeVisible();
+  if (process.env.GUITARDSL_ISSUE_196_CAPTURE === '1') {
+    await page.screenshot({ path: testInfo.outputPath('issue-196-score-preview-restored.png'), fullPage: true });
+  }
+
+  for (let cycle = 0; cycle < 2; cycle += 1) {
+    const beforeWelcome = await generation();
+    await welcomeTab.click();
+    await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(generation).toBe(beforeWelcome);
+    await scoreTab.click();
+    await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(generation).toBe(beforeWelcome);
+    await expect(previewSvg).toBeVisible();
+  }
+
+  await page.getByRole('button', { name: 'Score view', exact: true }).click();
+  const beforeScoreResume = await generation();
+  await welcomeTab.click();
+  await scoreTab.click();
+  await expect.poll(generation).toBe(beforeScoreResume);
+  await expect(previewSvg).toBeVisible();
+
+  await page.getByRole('button', { name: 'Source view', exact: true }).click();
+  await expect(page.locator('#score-pane')).toBeHidden();
+  const beforeSourceResume = await generation();
+  await welcomeTab.click();
+  await scoreTab.click();
+  await expect.poll(generation).toBe(beforeSourceResume);
+  await page.getByRole('button', { name: 'Split view', exact: true }).click();
+  await expect.poll(generation).toBe(beforeSourceResume);
+  await expect(previewSvg).toBeVisible();
+
+  const dimensions = await Promise.all([
+    page.locator('#score-frame').evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    }),
+    previewSvg.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    })
+  ]);
+  for (const size of dimensions) {
+    expect(size.width).toBeGreaterThan(0);
+    expect(size.height).toBeGreaterThan(0);
+  }
+  const renderedIdentity = await previewBody.evaluate(element => ({
+    uri: element.getAttribute('data-preview-document-uri'),
+    version: element.getAttribute('data-preview-document-version')
+  }));
+  const document = await page.evaluate(() => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{ identity: { storage: string; fileId: string }; revision: number }>;
+  }).__guitarDslReadTabs?.()[0]);
+  expect(document).toBeTruthy();
+  expect(renderedIdentity.uri).toBe(`local:${document!.identity.fileId}`);
+  expect(renderedIdentity.version).toBe(String(document!.revision));
+  expect(await page.evaluate(() => (window as Window & { __previewFrameForIssue196?: Element | null }).__previewFrameForIssue196
+    === document.querySelector('#score-frame'))).toBe(true);
+  expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
+  expect(runtimeErrors).toEqual([]);
+});
+
+test('Welcome return preserves a current Preview edit draft, scroll, and playback state', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.setViewportSize({ width: 1600, height: 600 });
+  await page.goto('/?welcome=1');
+
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await scoreTab.click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const source = `key: C\n\n[Verse]\n${Array.from({ length: 12 }, () => 'C | G | Am | F |').join('\n')}\n`;
+  await editor.fill(source);
+
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  const revision = await page.evaluate(() => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{ revision: number }>;
+  }).__guitarDslReadTabs?.()[0]?.revision ?? -1);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(revision));
+  await preview.locator('#preview-mode-select').selectOption('edit');
+  await expect(previewBody).toHaveAttribute('data-preview-ui-mode', 'edit');
+  const target = preview.locator('#preview-edit-target');
+  const chord = target.locator('option').filter({ hasText: 'chord · C' }).first();
+  await target.selectOption(await chord.getAttribute('value') ?? '');
+  const editValue = preview.locator('#preview-edit-value');
+  const pendingDraft = 'unapplied preview draft';
+  await editValue.fill(pendingDraft);
+
+  const scrollBefore = await previewBody.evaluate(body => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    return window.scrollY;
+  });
+  expect(scrollBefore).toBeGreaterThan(0);
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  const generationBefore = await previewBody.getAttribute('data-preview-generation');
+
+  await welcomeTab.click();
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await scoreTab.click();
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await expect(previewBody).toHaveAttribute('data-preview-generation', generationBefore ?? '');
+  await expect(editValue).toHaveValue(pendingDraft);
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  await expect.poll(() => previewBody.evaluate(() => window.scrollY)).toBe(scrollBefore);
+  await expectEditorSource(page, source);
+});
+
+test('closing the document represented by the Preview stops playback and clears it', async ({ page }) => {
+  const consoleErrors = collectConsoleErrors(page);
+  const runtimeErrors: string[] = [];
+  page.on('pageerror', error => runtimeErrors.push(error.message));
+  await installFakeAudio(page);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.fill(`[Verse]\n${Array.from({ length: 8 }, () => 'C | G | Am | F |').join('\n')}\n`);
+
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', /^local:/);
+  const revision = await page.evaluate(() => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{ revision: number }>;
+  }).__guitarDslReadTabs?.()[0]?.revision ?? -1);
+  expect(revision).toBeGreaterThan(0);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(revision));
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+  await expect(preview.locator('#btn-play')).toBeEnabled();
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  await page.evaluate(() => {
+    const target = window as Window & { __issue196PreviewCloseStopAcknowledged?: boolean };
+    target.__issue196PreviewCloseStopAcknowledged = false;
+    const frame = document.querySelector<HTMLIFrameElement>('#score-frame');
+    window.addEventListener('message', event => {
+      const envelope = event.data as { channel?: string; message?: { command?: string; leaseId?: string } } | null;
+      const data = envelope?.channel === 'guitardsl-preview' ? envelope.message : undefined;
+      if (event.source === frame?.contentWindow && data?.command === 'progressionAudioPreviewStopped'
+        && data.leaseId?.startsWith('workspace-close-')) target.__issue196PreviewCloseStopAcknowledged = true;
+    });
+  });
+
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Welcome', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196PreviewCloseStopAcknowledged?: boolean;
+  }).__issue196PreviewCloseStopAcknowledged)).toBe(true);
+  await expect(page.frameLocator('#score-frame').locator('#btn-play')).toHaveCount(0);
+  await expect(page.frameLocator('#score-frame').locator('.spread-sheet svg')).toHaveCount(0);
+  expect(await page.locator('#score-frame').getAttribute('srcdoc')).not.toContain('data-preview-document-uri');
+  expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
+  expect(runtimeErrors).toEqual([]);
+});
+
+test('closing a Preview owner in Source-only mode clears it before revealing the next score', async ({ page }) => {
+  await page.addInitScript(() => { window.prompt = () => 'Second'; });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  const firstTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await firstTab.click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.fill('title: First score\n\n[Verse]\nC | G | Am | F |\n');
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', /^local:/);
+  const firstPreviewUri = await previewBody.getAttribute('data-preview-document-uri');
+
+  await page.getByRole('button', { name: 'New score', exact: true }).click();
+  const secondTab = page.getByRole('tab', { name: 'Second.guitardsl', exact: true });
+  await expect(secondTab).toHaveAttribute('aria-selected', 'true');
+  await editor.fill('title: Second score\n\n[Verse]\nD | A | Bm | G |\n');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', /^local:/);
+  const secondPreviewUri = await previewBody.getAttribute('data-preview-document-uri');
+  expect(secondPreviewUri).not.toBe(firstPreviewUri);
+
+  await firstTab.click();
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', firstPreviewUri ?? '');
+  await page.getByRole('button', { name: 'Source view', exact: true }).click();
+  await expect(page.locator('#workspace')).toHaveClass(/view-source/);
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+  await expect(firstTab).toHaveCount(0);
+  await expect(secondTab).toHaveAttribute('aria-selected', 'true');
+  expect(await page.locator('#score-frame').getAttribute('srcdoc')).not.toContain(firstPreviewUri);
+
+  const secondWorkspaceTab = await page.evaluate(() => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{ identity: { storage: 'local' | 'drive'; fileId: string }; revision: number }>;
+  }).__guitarDslReadTabs?.().find(tab => tab.identity.storage === 'local'));
+  expect(secondWorkspaceTab).toBeDefined();
+  await page.getByRole('button', { name: 'Split view', exact: true }).click();
+  await expect(page.locator('#workspace')).toHaveClass(/view-split/);
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', secondPreviewUri ?? '');
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(secondWorkspaceTab?.revision));
+  await expect(preview.locator('.spread-sheet svg').first()).toBeVisible();
+});
+
+test('a close persists edits made while Preview stop and the final draft write are pending', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await scoreTab.click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.fill('[Verse]\nC | G | Am | F |\n');
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  const initialTab = await readFirstWorkspaceTab(page);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(initialTab?.revision));
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+
+  const tab = await readFirstWorkspaceTab(page);
+  expect(tab).toBeDefined();
+  const firstEdit = '[Verse]\nDm | G | C | A7 |\n';
+  const latestEdit = 'title: Latest close edit\n\n[Verse]\nEm | Am | D | G |\n';
+  await holdPreviewStopAcknowledgement(page);
+  await gateDraftWritesOnDemand(page);
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196PreviewStopHeld?: boolean;
+  }).__issue196PreviewStopHeld)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196CloseStopAcknowledged?: boolean;
+  }).__issue196CloseStopAcknowledged)).toBe(true);
+  await expect(scoreTab).toBeVisible();
+
+  await page.evaluate((source: string) => {
+    const target = window as Window & {
+      __issue196DraftGateArmed?: boolean;
+      __guitarDslReplaceSource?: (value: string) => boolean;
+    };
+    if (!target.__guitarDslReplaceSource?.(source)) throw new Error('Could not apply the edit while Preview stop was pending.');
+    target.__issue196DraftGateArmed = true;
+  }, firstEdit);
+  await releasePreviewStopAcknowledgement(page);
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196DraftWriteHeld?: boolean;
+  }).__issue196DraftWriteHeld)).toBe(true);
+
+  await page.evaluate((source: string) => {
+    const target = window as Window & {
+      __guitarDslReplaceSource?: (value: string) => boolean;
+      __issue196ReleaseDraftWrite?: () => void;
+    };
+    if (!target.__guitarDslReplaceSource?.(source)) throw new Error('Could not apply the latest edit while the draft write was pending.');
+    target.__issue196ReleaseDraftWrite?.();
+  }, latestEdit);
+  await expect(scoreTab).toHaveCount(0);
+  const persistedDraft = await readDraftForTab(page, tab!.identity, tab!.accountId);
+  expect(persistedDraft?.source).toBe(latestEdit);
+});
+
+test('an IME composition during post-stop persistence keeps the score tab open', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await scoreTab.click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.fill('[Verse]\nC | G | Am | F |\n');
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  const initialTab = await readFirstWorkspaceTab(page);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(initialTab?.revision));
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+
+  await holdPreviewStopAcknowledgement(page);
+  await gateDraftWritesOnDemand(page);
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196PreviewStopHeld?: boolean;
+  }).__issue196PreviewStopHeld)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196CloseStopAcknowledged?: boolean;
+  }).__issue196CloseStopAcknowledged)).toBe(true);
+  await expect(scoreTab).toBeVisible();
+  await page.evaluate(() => {
+    (window as Window & { __issue196DraftGateArmed?: boolean }).__issue196DraftGateArmed = true;
+  });
+  await releasePreviewStopAcknowledgement(page);
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196DraftWriteHeld?: boolean;
+  }).__issue196DraftWriteHeld)).toBe(true);
+
+  await page.evaluate(() => {
+    const editor = document.querySelector<HTMLElement>('.cm-content');
+    editor?.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
+    (window as Window & { __issue196ReleaseDraftWrite?: () => void }).__issue196ReleaseDraftWrite?.();
+  });
+  await expect(page.locator('#app-message')).toContainText('Finish the current text composition before switching documents.');
+  await expect(scoreTab).toBeVisible();
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196DraftWriteHeld?: boolean;
+  }).__issue196DraftWriteHeld)).toBe(true);
+  await editor.evaluate(element => element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })));
+});
+
+test('a local delete is cancelled if IME starts while Preview stop is pending', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await scoreTab.click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.fill('[Verse]\nC | G | Am | F |\n');
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  const tab = await readFirstWorkspaceTab(page);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(tab?.revision));
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+
+  const localFile = page.locator('#file-items .file-item').filter({ hasText: 'Untitled.guitardsl' });
+  await localFile.click({ button: 'right' });
+  await holdPreviewStopAcknowledgement(page);
+  const confirmation = page.waitForEvent('dialog').then(dialog => dialog.accept());
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await confirmation;
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196PreviewStopHeld?: boolean;
+  }).__issue196PreviewStopHeld)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196CloseStopAcknowledged?: boolean;
+  }).__issue196CloseStopAcknowledged)).toBe(true);
+
+  await editor.evaluate(element => element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })));
+  await releasePreviewStopAcknowledgement(page);
+  await expect(page.locator('#app-message')).toContainText('Finish the current text composition before switching documents.');
+  await expect(scoreTab).toBeVisible();
+  await expect(localFile).toBeVisible();
+  const remainingDocument = await page.evaluate(async identity => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    return indexedDb.getDocument(identity);
+  }, tab!.identity);
+  expect(remainingDocument).toBeDefined();
+  await editor.evaluate(element => element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })));
+});
+
+test('Reset layout reveals the latest Preview revision deferred in Source-only mode', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  await page.getByRole('button', { name: 'Close Welcome', exact: true }).click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await expect(preview.locator('.spread-sheet svg').first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'Source view', exact: true }).click();
+  await expect(page.locator('#workspace')).toHaveClass(/view-source/);
+  const latestSource = 'title: Reset layout latest\n\n[Verse]\nEm | C | G | D |\n';
+  await editor.fill(latestSource);
+  await expectEditorSource(page, latestSource);
+  const latestTab = await readFirstWorkspaceTab(page);
+  expect(latestTab).toBeDefined();
+  await page.waitForTimeout(350);
+  await expect(previewBody).not.toHaveAttribute('data-preview-document-version', String(latestTab?.revision));
+
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#menu-view-trigger').click();
+  await page.locator('#view-menu').getByRole('menuitem', { name: /Reset layout/u }).click();
+  await expect(page.locator('#workspace')).toHaveClass(/view-split/);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(latestTab?.revision));
+  await expect(preview.locator('.spread-sheet svg').first()).toBeVisible();
+});
+
+test('closing multiple tabs keeps the selected view and falls back to the left neighbor', async ({ page }) => {
+  const names = ['First', 'Second', 'Third'];
+  await page.addInitScript((initialNames: string[]) => {
+    const queue = [...initialNames];
+    window.prompt = () => queue.shift() ?? null;
+  }, names);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+
+  await page.getByRole('button', { name: 'New score', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'First.guitardsl', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'New score', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Second.guitardsl', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'New score', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Third.guitardsl', exact: true })).toBeVisible();
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  await welcomeTab.click();
+
+  const tabLabels = (await page.locator('#open-tabs [role="tab"]').allTextContents()).map(label => label.trim());
+  const secondIndex = tabLabels.indexOf('Second.guitardsl');
+  expect(secondIndex).toBeGreaterThan(0);
+  const leftNeighborName = tabLabels[secondIndex - 1]!;
+  const secondTab = page.getByRole('tab', { name: 'Second.guitardsl', exact: true });
+  await secondTab.click();
+  await page.getByRole('button', { name: 'Close Second.guitardsl', exact: true }).click();
+  const leftNeighbor = page.getByRole('tab', { name: leftNeighborName, exact: true });
+  await expect(leftNeighbor).toHaveAttribute('aria-selected', 'true');
+
+  await page.getByRole('button', { name: 'Close Third.guitardsl', exact: true }).click();
+  await expect(leftNeighbor).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+
+  await welcomeTab.click();
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Close First.guitardsl', exact: true }).click();
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+});
+
+test('an async close cannot steal a later Welcome selection', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await scoreTab.click();
+  await holdDraftSave(page);
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+  await page.waitForFunction(() => (window as Window & { __draftSaveStarted?: boolean }).__draftSaveStarted === true);
+
+  await welcomeTab.click();
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await page.evaluate(() => (window as Window & { __releaseDraftSave?: () => void }).__releaseDraftSave?.());
+  await expect(scoreTab).toHaveCount(0);
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.split-view')).toBeHidden();
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+});
+
+test('IME composition keeps the selected document open when close is requested', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  const welcomeTab = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await scoreTab.click();
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.evaluate(element => element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })));
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+  await expect(scoreTab).toBeVisible();
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  await expect(welcomeTab).toHaveAttribute('aria-selected', 'false');
+  await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).toHaveCount(1);
+
+  await editor.evaluate(element => element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })));
 });
 
 test('renders the flat Welcome in both locales and themes without narrow-screen overflow', async ({ page }, testInfo) => {
@@ -1231,7 +1828,7 @@ async function installDriveBrowserMock(page: Page, accountSequence: string[], op
 
 async function installStatefulDriveSaveMock(
   page: Page,
-  options: { holdPatch?: boolean; patchStatus?: number; readbackMismatch?: boolean; includeMoveTarget?: boolean } = {}
+  options: { holdPatch?: boolean; holdTrash?: boolean; patchStatus?: number; readbackMismatch?: boolean; includeMoveTarget?: boolean } = {}
 ): Promise<{
   patchCalls: { fileId: string; source: string }[];
   metadataPatchCalls: { fileId: string; body: Record<string, unknown> }[];
@@ -1239,6 +1836,8 @@ async function installStatefulDriveSaveMock(
   moveCalls: { fileId: string; addParents: string | null; removeParents: string | null }[];
   patchStarted: Promise<void>;
   releasePatch(): void;
+  trashStarted: Promise<void>;
+  releaseTrash(): void;
   advanceVersion(source?: string): void;
   setMoveTargetState(state: { parents?: string[]; trashed?: boolean }): void;
   get createCount(): number;
@@ -1273,6 +1872,10 @@ async function installStatefulDriveSaveMock(
   const patchStarted = new Promise<void>(resolve => { startPatch = resolve; });
   let releasePatch!: () => void;
   const patchGate = new Promise<void>(resolve => { releasePatch = resolve; });
+  let startTrash!: () => void;
+  const trashStarted = new Promise<void>(resolve => { startTrash = resolve; });
+  let releaseTrash!: () => void;
+  const trashGate = new Promise<void>(resolve => { releaseTrash = resolve; });
   const headers = {
     'access-control-allow-origin': '*',
     'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
@@ -1353,7 +1956,13 @@ async function installStatefulDriveSaveMock(
         const removeParents = url.searchParams.get('removeParents');
         if (addParents || removeParents) moveCalls.push({ fileId: 'drive-save', addParents, removeParents });
         if (typeof body.name === 'string') remoteName = body.name;
-        if (typeof body.trashed === 'boolean') trashed = body.trashed;
+        if (typeof body.trashed === 'boolean') {
+          trashed = body.trashed;
+          if (body.trashed) {
+            startTrash();
+            if (options.holdTrash) await trashGate;
+          }
+        }
         version += 1;
         return route.fulfill({ headers, json: {
           id: 'drive-save', name: remoteName, mimeType: 'text/plain', version: String(version),
@@ -1400,7 +2009,7 @@ async function installStatefulDriveSaveMock(
     return route.fulfill({ status: 404, headers, json: { error: 'unhandled test Drive request' } });
   });
   return {
-    patchCalls, metadataPatchCalls, copyCalls, moveCalls, patchStarted, releasePatch,
+    patchCalls, metadataPatchCalls, copyCalls, moveCalls, patchStarted, releasePatch, trashStarted, releaseTrash,
     advanceVersion: source => { version += 1; if (source !== undefined) remoteSource = source; },
     setMoveTargetState: state => { moveTarget = { ...moveTarget, ...state }; },
     get createCount() { return createCount; }
@@ -1468,7 +2077,109 @@ async function holdDraftSave(page: Page, fail = false): Promise<void> {
   }, fail);
 }
 
+async function holdPreviewMessage(page: Page, command: string, leasePrefix?: string): Promise<void> {
+  await page.evaluate(({ expectedCommand, expectedLeasePrefix }) => {
+    const target = window as Window & {
+      __issue196PreviewMessageHeld?: boolean;
+      __issue196HeldPreviewMessage?: { data: unknown; origin: string };
+      __issue196RemovePreviewMessageHold?: () => void;
+    };
+    const frame = document.querySelector<HTMLIFrameElement>('#score-frame');
+    target.__issue196PreviewMessageHeld = false;
+    const hold = (event: MessageEvent) => {
+      const envelope = event.data as { channel?: string; message?: { command?: string; leaseId?: string } } | null;
+      const data = envelope?.channel === 'guitardsl-preview' ? envelope.message : undefined;
+      if (event.source !== frame?.contentWindow || data?.command !== expectedCommand
+        || expectedLeasePrefix && !data.leaseId?.startsWith(expectedLeasePrefix)) return;
+      event.stopImmediatePropagation();
+      target.__issue196HeldPreviewMessage = { data: event.data, origin: event.origin };
+      target.__issue196PreviewMessageHeld = true;
+      target.__issue196RemovePreviewMessageHold = () => window.removeEventListener('message', hold, true);
+    };
+    window.addEventListener('message', hold, true);
+  }, { expectedCommand: command, expectedLeasePrefix: leasePrefix });
+}
+
+async function holdPreviewStopAcknowledgement(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const target = window as Window & {
+      __issue196PreviewStopHeld?: boolean;
+      __issue196ReleasePreviewStopAcknowledgement?: () => void;
+      __issue196CloseStopAcknowledged?: boolean;
+      __guitarDslHoldPreviewAudioStopAcknowledgement?: (leaseId: string) => Promise<void> | undefined;
+    };
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    target.__issue196PreviewStopHeld = false;
+    target.__issue196CloseStopAcknowledged = false;
+    target.__issue196ReleasePreviewStopAcknowledgement = release;
+    target.__guitarDslHoldPreviewAudioStopAcknowledgement = async leaseId => {
+      if (!leaseId.startsWith('workspace-close-')) return;
+      target.__issue196PreviewStopHeld = true;
+      target.__issue196CloseStopAcknowledged = true;
+      try { await gate; }
+      finally { target.__guitarDslHoldPreviewAudioStopAcknowledgement = undefined; }
+    };
+  });
+}
+
+async function releasePreviewStopAcknowledgement(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const target = window as Window & {
+      __issue196ReleasePreviewStopAcknowledgement?: () => void;
+    };
+    target.__issue196ReleasePreviewStopAcknowledgement?.();
+  });
+}
+
+async function releasePreviewMessage(page: Page): Promise<void> {
+  const held = await page.evaluate(() => {
+    const target = window as Window & {
+      __issue196HeldPreviewMessage?: { data: unknown; origin: string };
+      __issue196RemovePreviewMessageHold?: () => void;
+    };
+    target.__issue196RemovePreviewMessageHold?.();
+    return target.__issue196HeldPreviewMessage;
+  });
+  if (!held) throw new Error('No held Preview message was available to release.');
+  await page.frameLocator('#score-frame').locator('body').evaluate((_body, message: { data: unknown }) => {
+    window.parent.postMessage(message.data, '*');
+  }, held);
+}
+
+async function gateDraftWritesOnDemand(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    const original = indexedDb.saveDraft.bind(indexedDb);
+    const target = window as Window & {
+      __issue196DraftGateArmed?: boolean;
+      __issue196DraftWriteHeld?: boolean;
+      __issue196ReleaseDraftWrite?: () => void;
+    };
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    target.__issue196DraftGateArmed = false;
+    target.__issue196DraftWriteHeld = false;
+    target.__issue196ReleaseDraftWrite = release;
+    indexedDb.saveDraft = async (...args) => {
+      if (!target.__issue196DraftGateArmed) return original(...args);
+      target.__issue196DraftWriteHeld = true;
+      await gate;
+      return original(...args);
+    };
+  });
+}
+
+async function readDraftForTab(page: Page, identity: WorkspaceTestTab['identity'], accountId?: string): Promise<{ source: string; revision: number } | undefined> {
+  return page.evaluate(async ({ documentIdentity, ownerAccountId }) => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    const draft = await indexedDb.getDraftBaseline(documentIdentity, ownerAccountId);
+    return draft && { source: draft.source, revision: draft.revision };
+  }, { documentIdentity: identity, ownerAccountId: accountId });
+}
+
 type WorkspaceTestTab = {
+  key: string;
   identity: { storage: 'local' | 'drive'; fileId: string };
   accountId?: string;
   source: string;
@@ -6091,6 +6802,72 @@ test('trashing a dirty Drive score keeps the draft in a local copy', async ({ pa
   expect(local?.source).toBe(draftSource);
   expect(drive.patchCalls).toEqual([]);
   expect(drive.metadataPatchCalls).toContainEqual({ fileId: 'drive-save', body: { trashed: true } });
+});
+
+test('closing a Drive tab preserves its selected local copy when trash conversion wins the Preview stop race', async ({ page }) => {
+  const drive = await installStatefulDriveSaveMock(page, { holdTrash: true });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/');
+  await seedDriveSessions(page, [{
+    accountId: 'account-a', fileId: 'drive-save', name: 'Song.guitardsl', source: 'title: Drive saved\n'
+  }]);
+  await performAccountAction(page);
+  await page.locator('#storage-drive').click();
+  const row = page.locator('.drive-library-entry[data-file-id="drive-save"]');
+  await expect(row).toBeVisible();
+  const scoreTab = page.getByRole('tab', { name: 'Song.guitardsl', exact: true });
+  await expect(scoreTab).toHaveAttribute('aria-selected', 'true');
+  const previewBody = page.frameLocator('#score-frame').locator('body');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', 'drive:account-a:drive-save');
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+
+  const initialDraft = 'title: Draft before conversion\n';
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill(initialDraft);
+  await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+  const trashPrompt = page.waitForEvent('dialog').then(dialog => dialog.accept());
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move to trash', exact: true }).click();
+  await trashPrompt;
+  await drive.trashStarted;
+
+  await holdPreviewStopAcknowledgement(page);
+  await page.getByRole('button', { name: 'Close Song.guitardsl', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as Window & {
+    __issue196PreviewStopHeld?: boolean;
+  }).__issue196PreviewStopHeld)).toBe(true);
+
+  const latestDraft = 'title: Draft after local copy creation\n\n[Verse]\nC | G | Am | F |\n';
+  await page.evaluate((source: string) => {
+    const replace = (window as Window & { __guitarDslReplaceSource?: (value: string) => boolean }).__guitarDslReplaceSource;
+    if (!replace?.(source)) throw new Error('Could not edit the score while Preview stop was pending.');
+  }, latestDraft);
+  await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+
+  drive.releaseTrash();
+  const readConvertedTab = () => page.evaluate((source: string) => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{
+      identity: { storage: 'local' | 'drive'; fileId: string };
+      accountId?: string;
+      source: string;
+    }>;
+  }).__guitarDslReadTabs?.().find(tab => tab.identity.storage === 'local' && tab.source === source), latestDraft);
+  await expect.poll(async () => (await readConvertedTab())?.identity.storage).toBe('local');
+  const localTab = await readConvertedTab();
+  expect(localTab?.identity.storage).toBe('local');
+  const localCopyTab = page.getByRole('tab', { name: 'Song (local copy).guitardsl', exact: true });
+  await expect(localCopyTab).toHaveAttribute('aria-selected', 'true');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', `local:${localTab!.identity.fileId}`);
+  await expect(previewBody.locator('.spread-sheet svg').first()).toBeVisible();
+  await expect.poll(() => readDraftForTab(page, localTab!.identity, localTab!.accountId)).toEqual({
+    source: latestDraft, revision: expect.any(Number)
+  });
+
+  await releasePreviewStopAcknowledgement(page);
+  await expect(localCopyTab).toBeVisible();
+  await expect(localCopyTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Song.guitardsl', exact: true })).toHaveCount(0);
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', `local:${localTab!.identity.fileId}`);
+  expect((await readDraftForTab(page, localTab!.identity))?.source).toBe(latestDraft);
 });
 
 test('waits for an in-flight Drive save before trashing and prevents another save to the trashed ID', async ({ page }) => {

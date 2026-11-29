@@ -3,8 +3,15 @@
 本書は、Visual Studio Code 拡張機能 **GuitarDSL Previewer** (`vscode-guitar-dsl`) の現在の機能実装状況、検証状態、および今後の拡張予定を管理するドキュメントである。
 
 - **現在のバージョン**: `0.1.0`
-- **最終更新日**: 2026-11-28
-- **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。参考cropとv24 vector specimensの正確な対応は未確認として、現行の視覚検収対象から除外。
+- **最終更新日**: 2026-11-29
+- **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。参考cropとv24 vector specimensの正確な対応は未確認として、現行の視覚検収対象から除外。
+
+## Issue #196: Welcome/楽譜タブ切替・Preview復帰と汎用TabView
+
+- **状態**: Issue #196の実装と追加レビュー修正を[PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200)でレビュー中。branchは`feature/196-web-tab-preview`。Implementation Contract comment `7243309596`（22,239 bytes、SHA-256 `02467397cba40b094bdddf914b09a392c9bc044030122b3af57aaa786b48008c`）を検証済み。Milestone #1、対象バージョン `0.1.0`。
+- **変更**: Welcome復帰時にPreview生成入力fingerprintを比較し、同じ入力ならiframeの`srcdoc`を再利用してPreview編集draft・スクロール・transportを保持する。opaque-origin iframeのscrollTopはidentity/revision/generationを検証するpostMessage bridgeで保存・復元する。Preview所有文書を閉じるときは停止ACK後にsource/revisionとIMEを再検査し、最新draftの永続化後に削除する。閉鎖開始時のtab key・document identity・accountを各await後に再検証し、Driveタブがローカルコピーへ変換された場合は閉鎖を中止する。Preview所有文書の描画はSource-onlyを含む全viewでクリアし、次文書のPreviewは表示可能になってから更新する。Welcome viewportとview-modeの遅延応答は選択・document・BFCache・update preparation・dispose世代が変わると破棄し、停止後のlayout保存を防ぐ。Reset layoutは通常のview-mode transitionを通す。IMEやdraft変更でskipDraft closeが中止された場合はローカルファイル削除も中止する。
+- **検証**: 最新変更で`npm run compile`、`npm run typecheck --workspace web`、`npm run check:help`、`npm run test:web`はPASS。Web unit 87/87、Chromium/WebKit E2E 316/316 PASS。`npm run build:web`、`npm run vscode:prepublish`、`npm run check:ai`、`npm run check:legal`、Implementation Contract検証は前回レビューHEADでPASS。Root unit 1,138/1,138 PASS。root `npm test` は既存Issue #162のVS Code表示E2E「crossfades the previous bank…」で失敗したため、その後続フックは未実行。`npx @vscode/vsce ls` は `npm.flatt.tech` のDNS `ENOTFOUND` で未完了。最新HEADのRequired Checksと自己レビューをPR上で確認する。Viteは既存500 kB超chunk警告を出す。WebKitは実macOS SafariではなくPlaywright WebKit。Credentialed Google OAuth/DriveとローカルSafariDriverは未実施。
+- **文書オーナー**: `docs/specs/web-app.md`、`docs/specs/gui_design.md`、`docs/design/web-app.md`、英日Help、`docs/help/help-manifest.json`、本項。
 
 ## Issue #168: Web Drive接続・フォルダー操作のアカウント分離
 

@@ -515,17 +515,14 @@ describe('Preview production Webview runtime', () => {
     assert.strictEqual(runtime.audioContextCloseCount, 1);
   });
 
-  it('T07 unload cleanup is independently idempotent', async () => {
+  it('T07 pagehide is the only document-exit cleanup listener', async () => {
     const runtime = createRuntime();
     await runtime.click('btn-play');
-    await runtime.fireWindowEvent('unload');
-    const stopsAfterCleanup = totalStopCalls(runtime);
-
+    assert.strictEqual(runtime.windowListenerCount('pagehide'), 1);
+    assert.strictEqual(runtime.windowListenerCount('unload'), 0, 'CSP forbids unload listeners in this Preview document');
+    await runtime.fireWindowEvent('pagehide');
     assert.strictEqual(runtime.intervalCount, 0);
     assert.strictEqual(runtime.activeOscillators().length, 0);
-    assert.strictEqual(runtime.audioContextCloseCount, 1);
-    await runtime.fireWindowEvent('unload');
-    assert.strictEqual(totalStopCalls(runtime), stopsAfterCleanup);
     assert.strictEqual(runtime.audioContextCloseCount, 1);
   });
 
