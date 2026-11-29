@@ -137,10 +137,14 @@ curl -fsS -D - -o /dev/null -H 'Origin: null' "https://$HOST/"
 | Zone | active |
 | Always Use HTTPS / SSL | on / full |
 | app apex | guitardsl、enabled=true、previews_enabled=true |
-| dev app | proxied wildcard AAAA あり。named Preview の HTTPS 実応答は未検証 |
+| dev app | proxied wildcard AAAA あり。2026-11-29 の HTTPS GET は 200、HTTP GET は同一 host の HTTPS へ 301 |
 | dev marketing | wwwdev.guitardsl.app → guitardsl-marketing-dev、enabled=true |
 | prod marketing | www.guitardsl.app の明示 custom domain / DNS record は今回の API 一覧に存在しない。既存の production 配信手順で設定・検証する |
 | Response Header Transform | version 1、両 rule enabled、式・action 完全一致。変更不要 |
-| 実 HTTP・ブラウザ | NOT RUN / BLOCKED: 作業環境の curl が両 app host で DNS 解決に失敗 (curl exit 6)。API readback は成功したが実応答の合否は未判定 |
+| app host の CSP / 対象外 CORS | dev / prod の HTML GET は `Content-Security-Policy: frame-ancestors 'none'`、HTML に ACAO なし。dev の非フォント JS も `Origin: null` で ACAO なし |
+| dev font CORS | 実在する Regular / Bold の font/ttf GET はともに 200、`Access-Control-Allow-Origin: *`、credentials header なし。Playwright Chromium で両 FontFace が loaded、CORS failed request なし |
+| prod app の font acceptance | production root は HTTP/2 200 / `text/html` だが body 0 bytes。現在の dev hashed font URL は prod で 404 のため、prod font acceptance は未達。404 の ACAO は実 font の合格と数えない |
+| 外部 framing | macOS arm64 / Playwright Chromium 158.0.8127.18 が dev app の外部 iframe 表示を `frame-ancestors 'none'` で拒否。現状の dev 配信 HTML は無効な meta `frame-ancestors` 警告も出す (この PR は未配信) |
+| HTTP・browser evidence | [Issue #189 live check](../status/evidence/issue-189/live-check.md)。スクリーンショットと詳細を記録。 |
 
-Cloudflare への書き込み・Worker deploy・タグ作成・DNS 変更は今回実施していない。#189 のアプリコード修正・E2E・live acceptance は別途継続する。
+Cloudflare への書き込み・Worker deploy・タグ作成・DNS 変更は今回実施していない。production app の空 body とフォント 404 は配信 owner が別途調査する必要があり、PR 内で代替 deploy は行わない。

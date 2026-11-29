@@ -61,11 +61,9 @@ function collectConsoleErrors(page: Page): string[] {
     const location = message.location();
     const text = message.text();
     const fontAsset = /\/media\/fonts\/NotoSansJP-(?:Regular|Bold)\.ttf(?:[?#][^\s]*)?/;
-    const knownMetaCspNoise = text === "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element."
-      || text === "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via an HTML meta element.";
     const knownOpaqueOriginFontNoise = text.includes("from origin 'null' has been blocked by CORS policy") && fontAsset.test(text);
     const knownOpaqueFontLoadNoise = text === 'Failed to load resource: net::ERR_FAILED' && fontAsset.test(location.url);
-    if (knownMetaCspNoise || knownOpaqueOriginFontNoise || knownOpaqueFontLoadNoise) return;
+    if (knownOpaqueOriginFontNoise || knownOpaqueFontLoadNoise) return;
     errors.push(`${location.url || '<host>'}: ${text}`);
   });
   return errors;
@@ -98,6 +96,41 @@ async function assertWelcomeLinks(page: Page, locale: 'en' | 'ja') {
   }
   return links;
 }
+
+test('keeps unsupported frame-ancestors out of meta CSP and retains the Preview sandbox', async ({ page }) => {
+  const ignoredDirectiveWarnings: string[] = [];
+  const unloadWarnings: string[] = [];
+  page.on('console', message => {
+    if (/Content Security Policy directive ['"]frame-ancestors['"] is ignored/i.test(message.text())) {
+      ignoredDirectiveWarnings.push(message.text());
+    }
+    if (/unload.*(?:not allowed|deprecated|disallow)|(?:not allowed|deprecated).*unload/i.test(message.text())) {
+      unloadWarnings.push(message.text());
+    }
+  });
+  await page.goto('/');
+
+  const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
+  expect(policy).toBeTruthy();
+  expect(policy).not.toMatch(/(?:^|;)\s*frame-ancestors\b/i);
+  for (const directive of [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' https://accounts.google.com https://apis.google.com",
+    "style-src 'self' 'unsafe-inline'",
+    "connect-src 'self' https://www.googleapis.com https://accounts.google.com https://oauth2.googleapis.com",
+    'frame-src https://*.google.com https://accounts.google.com',
+    "font-src 'self' data:",
+    "img-src 'self' data: blob:",
+    "object-src 'none'",
+    "base-uri 'self'"
+  ]) expect(policy).toContain(directive);
+
+  await expect(page.locator('#score-frame')).toHaveAttribute('sandbox', 'allow-scripts');
+  await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-preview-interactions-ready', 'true');
+  await expect(page.frameLocator('#score-frame').locator('.spread-sheet svg').first()).toBeVisible();
+  expect(ignoredDirectiveWarnings).toEqual([]);
+  expect(unloadWarnings).toEqual([]);
+});
 
 test('shows and persists the non-document Welcome tab without mutating the restored score', async ({ page }, testInfo) => {
   const googleRequests: string[] = [];
@@ -494,9 +527,146 @@ test('closing the document represented by the Preview stops playback and clears 
   }).__issue196PreviewCloseStopAcknowledged)).toBe(true);
   await expect(page.frameLocator('#score-frame').locator('#btn-play')).toHaveCount(0);
   await expect(page.frameLocator('#score-frame').locator('.spread-sheet svg')).toHaveCount(0);
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', '');
+  await expect(previewBody).toContainText('No score');
   expect(await page.locator('#score-frame').getAttribute('srcdoc')).not.toContain('data-preview-document-uri');
   expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
   expect(runtimeErrors).toEqual([]);
+});
+
+test('sandboxed Preview document replacement disposes old playback before new playback can start', async ({ page }) => {
+  const consoleErrors = collectConsoleErrors(page);
+  await installFakeAudio(page);
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  await page.evaluate(() => {
+    const target = window as Window & { __issue189AudioEvents?: Array<{ kind: string; id: string }> };
+    target.__issue189AudioEvents = [];
+    window.addEventListener('message', event => {
+      if (event.source === window || event.data?.channel !== 'guitardsl-test-audio') return;
+      const data = event.data as { kind: string; id: string };
+      target.__issue189AudioEvents?.push({ kind: data.kind, id: data.id });
+    });
+  });
+  const readAudioEvents = () => page.evaluate(() =>
+    (window as Window & { __issue189AudioEvents?: Array<{ kind: string; id: string }> }).__issue189AudioEvents ?? []);
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  const firstSource = `title: Preview playback before redraw\n\n[Verse]\n${Array.from({ length: 8 }, () => 'C | G | Am | F |').join('\n')}\n`;
+  await editor.fill(firstSource);
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  await expect.poll(async () => (await readAudioEvents()).filter(event => event.kind === 'created').length).toBe(1);
+
+  const firstVersion = Number(await previewBody.getAttribute('data-preview-document-version'));
+  const secondSource = `title: Preview playback after redraw\n\n[Verse]\n${Array.from({ length: 8 }, () => 'D | A | Bm | G |').join('\n')}\n`;
+  await editor.fill(secondSource);
+  await expect.poll(async () => Number(await previewBody.getAttribute('data-preview-document-version'))).toBeGreaterThan(firstVersion);
+  await expect.poll(async () => (await readAudioEvents()).filter(event => event.kind === 'closed').length).toBe(1);
+  await expect(preview.locator('#btn-play')).toBeEnabled();
+
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  await expect.poll(async () => (await readAudioEvents()).filter(event => event.kind === 'created').length).toBe(2);
+  const events = await readAudioEvents();
+  const createdIds = events.filter(event => event.kind === 'created').map(event => event.id);
+  const closedIds = events.filter(event => event.kind === 'closed').map(event => event.id);
+  expect(new Set(createdIds).size).toBe(2);
+  expect(closedIds).toEqual([createdIds[0]]);
+  expect(createdIds.length - closedIds.length).toBe(1);
+  expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
+});
+
+test('Preview redraws preserve top-level Back and Forward and restore the edited document', async ({ page }, testInfo) => {
+  const beforeUnloadDialogs: string[] = [];
+  const historyWarnings: Array<{
+    text: string;
+    url: string;
+    location: { url: string; lineNumber: number; columnNumber: number };
+  }> = [];
+  page.on('dialog', async dialog => {
+    beforeUnloadDialogs.push(dialog.type());
+    await dialog.accept();
+  });
+  page.on('console', message => {
+    if (/Session History Item Has Been Marked Skippable/i.test(message.text())) {
+      const location = message.location();
+      historyWarnings.push({ text: message.text(), url: page.url(), location });
+    }
+  });
+  await page.route('https://history.example/**', route => route.fulfill({
+    status: 200,
+    contentType: 'text/html',
+    body: '<!doctype html><html><head><title>Previous page</title></head><body>Previous page</body></html>'
+  }));
+  await page.goto('https://history.example/prior');
+  await expect(page).toHaveTitle('Previous page');
+  await page.goto('/');
+
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const previewBody = page.frameLocator('#score-frame').locator('body');
+  const sources = [
+    `title: History redraw one\n\n[Verse]\nC | G | Am | F |\n`,
+    `title: History redraw two\n\n[Verse]\nD | A | Bm | G |\n`,
+    `title: History redraw final\n\n[Verse]\nF | C | Dm | Bb |\n`
+  ];
+  for (const source of sources) {
+    const priorVersion = Number(await previewBody.getAttribute('data-preview-document-version'));
+    await editor.fill(source);
+    await expect.poll(async () => Number(await previewBody.getAttribute('data-preview-document-version'))).toBeGreaterThan(priorVersion);
+    await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+  }
+  const finalSource = sources.at(-1)!;
+  await expectEditorSource(page, finalSource);
+  const readyResponseCount = await page.evaluate(() => new Promise<number>(resolve => {
+    const frame = document.querySelector<HTMLIFrameElement>('#score-frame');
+    let count = 0;
+    const onMessage = (event: MessageEvent) => {
+      const envelope = event.data as { channel?: string; message?: { command?: string } } | undefined;
+      if (event.source === frame?.contentWindow && envelope?.channel === 'guitardsl-preview'
+        && envelope.message?.command === 'previewDocumentReady') count += 1;
+    };
+    window.addEventListener('message', onMessage);
+    frame?.contentWindow?.postMessage({ channel: 'guitardsl-preview-host', command: 'requestReady' }, '*');
+    window.setTimeout(() => {
+      window.removeEventListener('message', onMessage);
+      resolve(count);
+    }, 100);
+  }));
+  expect(readyResponseCount).toBe(1);
+  const appUrl = page.url();
+  const historyLengthBeforeBack = await page.evaluate(() => history.length);
+  expect(historyLengthBeforeBack).toBeGreaterThanOrEqual(2);
+
+  await page.evaluate(() => history.back());
+  await page.waitForTimeout(250);
+  const firstBackState = {
+    url: page.url(),
+    historyLength: await page.evaluate(() => history.length),
+    frames: page.frames().map(frame => frame.url()),
+    beforeUnloadDialogs: [...beforeUnloadDialogs],
+    historyWarnings: [...historyWarnings]
+  };
+  await testInfo.attach('issue-189-first-back-state.json', {
+    body: Buffer.from(JSON.stringify({ historyLengthBeforeBack, ...firstBackState }, null, 2)),
+    contentType: 'application/json'
+  });
+  await expect(page).toHaveURL('https://history.example/prior', { timeout: 5_000 });
+  await expect(page).toHaveTitle('Previous page');
+  expect(beforeUnloadDialogs).toEqual([]);
+  const backUrl = page.url();
+
+  await page.evaluate(() => history.forward());
+  await expect(page).toHaveURL(appUrl, { timeout: 5_000 });
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  await expectEditorSource(page, finalSource);
+  const navigationType = await page.evaluate(() => performance.getEntriesByType('navigation')[0]?.type ?? 'unknown');
+  await testInfo.attach('issue-189-history-diagnostics.json', {
+    body: Buffer.from(JSON.stringify({ appUrl, backUrl, forwardUrl: page.url(), navigationType, beforeUnloadDialogs, historyWarnings }, null, 2)),
+    contentType: 'application/json'
+  });
 });
 
 test('closing a Preview owner in Source-only mode clears it before revealing the next score', async ({ page }) => {
@@ -527,6 +697,8 @@ test('closing a Preview owner in Source-only mode clears it before revealing the
   await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
   await expect(firstTab).toHaveCount(0);
   await expect(secondTab).toHaveAttribute('aria-selected', 'true');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', '');
+  await expect(preview.locator('.spread-sheet svg')).toHaveCount(0);
   expect(await page.locator('#score-frame').getAttribute('srcdoc')).not.toContain(firstPreviewUri);
 
   const secondWorkspaceTab = await page.evaluate(() => (window as Window & {
@@ -2304,6 +2476,7 @@ async function attemptReloadAndAcceptBeforeUnload(page: Page): Promise<string> {
 
 async function installFakeAudio(page: Page): Promise<void> {
   await page.addInitScript(() => {
+    let fakeAudioContextId = 0;
     class FakeParam {
       value = 0;
       setValueAtTime(value: number, _when?: number): void { this.value = value; }
@@ -2328,13 +2501,21 @@ async function installFakeAudio(page: Page): Promise<void> {
       }
     }
     class FakeAudioContext {
+      private readonly testId = `${performance.timeOrigin}-${++fakeAudioContextId}`;
       currentTime = 0;
       state: AudioContextState = 'running';
       destination = {};
+      constructor() {
+        window.parent.postMessage({ channel: 'guitardsl-test-audio', kind: 'created', id: this.testId }, '*');
+      }
       createGain(): FakeGain { return new FakeGain(); }
       createOscillator(): FakeOscillator { return new FakeOscillator(this); }
       resume(): Promise<void> { return Promise.resolve(); }
-      close(): Promise<void> { this.state = 'closed'; return Promise.resolve(); }
+      close(): Promise<void> {
+        this.state = 'closed';
+        window.parent.postMessage({ channel: 'guitardsl-test-audio', kind: 'closed', id: this.testId }, '*');
+        return Promise.resolve();
+      }
     }
     Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });
   });

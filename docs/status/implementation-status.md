@@ -571,8 +571,12 @@
 - [ ] **Guitar Pro 8 TAB 意味論の拡張**: 声部2〜4、長い音価、複雑な連符、部分カポ、追加奏法を既存の共有モデル階層へ追加する。
 
 
-### Cloudflare operational configuration (#189, 2026-11-29)
+### Issue #189 — Web Preview CSP / CORS / history (2026-11-29)
 
-- **管理設定確認済み**: zone active、Always Use HTTPS on、SSL Full、app apex の Previews 有効、dev 紹介サイトの custom domain、公開フォント CORS と frame-ancestors の既存2ルール (version 1) を API で確認。変更不要。
-- **未検証**: 公開 app host への curl は作業環境の DNS 解決失敗 (exit 6)。HTTP ヘッダー・sandbox font load・ブラウザ履歴/警告・production version の比較は未確認。本番紹介サイトの明示 custom domain は今回の一覧に存在せず、既存の production release 手順に従う。
-- **手順書**: [Cloudflare 設定・運用手順](../agents/cloudflare.md)。#189 のコード修正・E2E・live acceptance は残件。
+- **管理設定**: zone active、Always Use HTTPS on、SSL Full、app apex Previews 有効。公開 font CORS と frame-ancestors の既存2ルール (version 1) は API readback で契約と一致し、変更不要。
+- **実装**: Web app meta CSP から `frame-ancestors` だけを除去。Preview iframe の `sandbox="allow-scripts"` を保持し、固定 `srcdoc` bootstrap と parent/source/channel 検証済みメッセージで文書を入れ替える。置換前に `pagehide` を dispatch して音声を破棄し、iframe の session-history navigation を増やさない。nonce/CSP とその他の保護境界は維持する。詳細は [Web app design](../design/web-app.md) と PR diff。
+- **dev live acceptance**: HTTPS root 200 + `Content-Security-Policy: frame-ancestors 'none'`; HTTP は same-host HTTPS へ 301。実 font 2件は `Origin: null` で 200 / `Access-Control-Allow-Origin: *` / credentials header なし。Playwright Chromium 158 (macOS arm64) で両 FontFace loaded、外部 framing refused、CORS failed 0。非フォント root/JS に ACAO なし。
+- **prod live acceptance blocker**: HTTPS root は 200 / `text/html` だが response body が 0 bytes。dev の current hashed font paths は prod で 404 のため production font/browser acceptance は未達。Cloudflare 変更・Worker deploy は行っていない。状態と画像は [live evidence](evidence/issue-189/live-check.md)。
+- **local verification (macOS arm64 / Node 26.7.0)**: `npm ci`、`npm run build:web`、`npm run check:help`、`npm run check:ai` は PASS。`npm run test:web` は unit 87/87、Playwright 321/322 PASS。Issue #189 の CSP/sandbox、再描画時 audio disposal、document close、複数 redraw 後の Back/Forward・source preservation は Chromium/WebKit で PASS。唯一の失敗は変更外の Issue #178 snackbar timing test (`workspace.spec.ts:3151`, WebKit: suite並列時に `#app-message` が3.5秒後に未表示); 同じテストの単独WebKit実行は 1/1 PASS。focused Chromium 4/4 PASS。
+- **history**: 実測で従来 `srcdoc` の各再描画が iframe history entry を増やし、1回の Back では前の `about:srcdoc` に戻って top-level URL が残った。固定 bootstrap による document replacement 後は Back が直前の外部 page、Forward が app に戻り、編集済み DSL を保持する。navigation type は `back_forward`、beforeunload dialog 0、`Session History Item Has Been Marked Skippable` warning 0。警告単独ではなく確認済みの履歴回帰を最小修正した。
+- **Cloudflare 手順書**: [設定・運用手順](../agents/cloudflare.md) は PR #201 の既存 owner を更新。重複文書・ルール作成はしていない。本番紹介サイトの明示 custom domain は今回の API 一覧に存在せず、既存の production release 手順に従う。

@@ -1,4 +1,5 @@
-export const WEB_PREVIEW_BRIDGE = `window.guitarDslHost = {
+export const WEB_PREVIEW_BRIDGE = `(() => {
+window.guitarDslHost = {
   postMessage: message => window.parent.postMessage({ channel: 'guitardsl-preview', message }, '*'),
   getState: () => null,
   setState: () => {}
@@ -31,7 +32,38 @@ document.addEventListener('keydown', event => {
   if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
   event.preventDefault();
   postContextMenu(event, true);
-});`;
+});
+const announcePreviewDocumentReady = () => {
+  const identity = document.body?.dataset;
+  const safeInteger = value => {
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) ? parsed : -1;
+  };
+  window.parent.postMessage({ channel: 'guitardsl-preview', message: {
+    command: 'previewDocumentReady',
+    documentUri: identity?.previewDocumentUri || '',
+    documentVersion: safeInteger(identity?.previewDocumentVersion),
+    previewGeneration: safeInteger(identity?.previewGeneration)
+  } }, '*');
+};
+window.addEventListener('DOMContentLoaded', announcePreviewDocumentReady, { once: true });
+window.addEventListener('message', event => {
+  if (event.source !== window.parent) return;
+  const message = event.data;
+  if (!message || message.channel !== 'guitardsl-preview-host') return;
+  if (message.command === 'requestReady') {
+    announcePreviewDocumentReady();
+    return;
+  }
+  if (message.command !== 'replaceDocument' || typeof message.html !== 'string') return;
+  window.dispatchEvent(new Event('pagehide'));
+  document.open();
+  document.write(message.html);
+  document.close();
+});
+})();`;
+
+export const WEB_PREVIEW_BOOTSTRAP_HTML = `<!doctype html><html><head><meta charset="utf-8"><script>${WEB_PREVIEW_BRIDGE}</script></head><body></body></html>`;
 
 export const WEB_PREVIEW_STYLE = `
   :root { color-scheme: light; --vscode-editorWidget-background:#fff; --vscode-editorWidget-border:#dfe2e7;
