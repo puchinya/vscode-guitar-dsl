@@ -160,6 +160,12 @@ interface PreviewDocumentUpdate {
   readyRequested?: boolean;
   readyReceived?: boolean;
 }
+interface PreviewLeaseStateSyncWatchdog {
+  identity: PreviewDocumentIdentity;
+  attemptId: string;
+  update: PreviewDocumentUpdate;
+  retried: boolean;
+}
 
 const DEFAULT_SOURCE = 'title: My song\n\ntempo: 96\n\n[Verse]\nC | G | Am | F |\n';
 const GUITAR_MARK_URL = new URL('../../media/icons/guitardsl-sidebar.svg', import.meta.url).href;
@@ -321,23 +327,23 @@ let renderedPreview: { key: string; inputs: PreviewRenderInputs; generation: num
 let desiredPreviewRender: { key: string; inputs: PreviewRenderInputs; generation: number } | undefined;
 let previewFrameReadyIdentity: PreviewDocumentIdentity | undefined;
 let previewFrameReadyAttemptId: string | undefined;
+let previewFrameRestorePending = false;
+let previewFrameRestoreExpected: { identity: PreviewDocumentIdentity; attemptId: string } | undefined;
 let pendingPreviewDocumentUpdate: PreviewDocumentUpdate | undefined;
 let latestDesiredPreviewDocumentUpdate: PreviewDocumentUpdate | undefined;
 let previewDocumentUpdateInFlight: PreviewDocumentUpdate | undefined;
 let previewFrameReadyCheckTimer = 0;
 let previewDocumentReadyTimer = 0;
+let previewLeaseStateSyncWatchdog: PreviewLeaseStateSyncWatchdog | undefined;
 let previewDocumentNonce: string | undefined;
 let previewDocumentAttemptSequence = 0;
-let previewBootstrapRecoveryUsed = false;
-let previewAwaitingBootstrapRecovery = false;
-let previewBootstrapRecoveryAttemptId: string | undefined;
+let previewRetryRequested = false;
 let previewLeaseStateRevision = 0;
 let previewLeaseStateAcknowledged: {
   identity: PreviewDocumentIdentity; attemptId: string; revision: number; leaseId?: string; workspaceLockIds: string[]
 } | undefined;
 let previewRenderFailed = false;
 let previewReadyRecoveryRequestCount = 0;
-let previewBootstrapRecoveryCount = 0;
 let removePreviewMessageListener = () => {};
 let unsubscribePwaRuntime = () => {};
 // Do not accept edits or create documents until the persisted workspace has loaded.
@@ -500,6 +506,11 @@ function suspendWorkspaceForBfcache(): void {
     driveSessionInitializationInProgress = false;
   }
   pageCacheSuspended = true;
+  const currentFrameIdentity = activePreviewFrameIdentity();
+  const currentFrameAttemptId = activePreviewFrameAttemptId();
+  previewFrameRestoreExpected = currentFrameIdentity && currentFrameAttemptId
+    ? { identity: currentFrameIdentity, attemptId: currentFrameAttemptId } : undefined;
+  previewFrameRestorePending = true;
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
   if (progressionAudioLease.activeLeaseId) {
@@ -585,6 +596,7 @@ async function resumeWorkspaceFromBfcache(): Promise<void> {
     };
   }
   releasePreviewAudioLock('bfcache');
+  if (previewFrameRestorePending) requestPreviewFrameReady();
   syncWorkspaceInteractionLock();
   applyWorkspaceLayout();
   applySplitRatio();
@@ -660,7 +672,6 @@ if (import.meta.env.DEV) {
       leaseAcknowledged?: { identity: PreviewDocumentIdentity; attemptId: string; revision: number; leaseId?: string; workspaceLockIds: string[] };
       activeLeaseId?: string;
       readyRecoveryRequestCount: number;
-      bootstrapRecoveryCount: number;
       renderedKey?: string;
       desiredKey?: string;
       failed: boolean;
@@ -690,7 +701,6 @@ if (import.meta.env.DEV) {
     leaseAcknowledged: previewLeaseStateAcknowledged && { ...previewLeaseStateAcknowledged },
     activeLeaseId: progressionAudioLease.activeLeaseId,
     readyRecoveryRequestCount: previewReadyRecoveryRequestCount,
-    bootstrapRecoveryCount: previewBootstrapRecoveryCount,
     renderedKey: renderedPreview?.key,
     desiredKey: desiredPreviewRender?.key,
     failed: previewRenderFailed
@@ -941,7 +951,8 @@ function workspaceSnapshot(): Readonly<WorkspaceViewSnapshot> {
     driveScopeNote: state.account && state.drive && navigator.onLine ? strings().driveAccess : undefined,
     driveOverwriteWarning: state.account && state.drive && navigator.onLine ? strings().driveOverwriteWarning : undefined,
     storageStatus: workspaceStorageStatus, cursorPosition: cursorPositionLabel,
-    previewStatus: previewStatusLabel, driveBusy: activeDriveOperations > 0 || driveConnectInProgress,
+    previewStatus: previewStatusLabel, previewFailed: previewRenderFailed,
+    driveBusy: activeDriveOperations > 0 || driveConnectInProgress,
     saveDisabled: activeDriveOperations > 0 || Boolean(tab?.document.identity.storage === 'drive' && tab.accountId !== state.account?.accountId),
     pwa: pwaRuntime?.snapshot() ?? { updateAvailable: false, offlineReady: false, updating: false, online: navigator.onLine },
     message: workspaceMessage
@@ -1680,59 +1691,44 @@ function previewLeaseStateMatches(identity: PreviewDocumentIdentity, attemptId =
     && previewLeaseStateAcknowledged.workspaceLockIds.every((id, index) => id === lockIds[index]));
 }
 
-function reportPreviewDocumentFailure(update?: PreviewDocumentUpdate): void {
+function clearPreviewDeliveryWatchdog(): void {
+  window.clearTimeout(previewDocumentReadyTimer);
+  previewDocumentReadyTimer = 0;
+  previewLeaseStateSyncWatchdog = undefined;
+}
+
+function reportPreviewDocumentFailure(
+  update?: PreviewDocumentUpdate,
+  currentFrame?: { identity: PreviewDocumentIdentity; attemptId: string }
+): void {
   if (runtimeDisposed) return;
   if (update && (!latestDesiredPreviewDocumentUpdate
     || latestDesiredPreviewDocumentUpdate.identity.previewGeneration <= update.identity.previewGeneration)) {
     latestDesiredPreviewDocumentUpdate = update;
   }
+  const failedAttempt = previewDocumentUpdateInFlight;
+  const frame = currentFrame ?? (failedAttempt?.attemptId
+    ? { identity: failedAttempt.identity, attemptId: failedAttempt.attemptId }
+    : undefined);
+  if (frame) {
+    previewFrameReadyIdentity = frame.identity;
+    previewFrameReadyAttemptId = frame.attemptId;
+  }
   pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate;
   previewDocumentUpdateInFlight = undefined;
-  previewAwaitingBootstrapRecovery = false;
-  previewBootstrapRecoveryAttemptId = undefined;
+  previewRetryRequested = false;
   previewAudioLockAcknowledged = false;
-  window.clearTimeout(previewDocumentReadyTimer);
-  previewDocumentReadyTimer = 0;
+  clearPreviewDeliveryWatchdog();
   previewRenderFailed = true;
   previewStatusLabel = strings().previewFailed;
   showMessage(state.locale === 'ja'
-    ? 'プレビューの準備応答を確認できませんでした。次の編集またはPreview表示で再試行します。'
-    : 'The Preview did not confirm the requested document. It will be retried after the next edit or Preview reveal.', 'error');
+    ? 'プレビューの応答を確認できませんでした。編集状態は保持されています。下書きを保存してワークスペースを再読み込みできます。'
+    : 'The Preview did not confirm the requested document. Your edits are retained; you can safely reload the workspace to recover.', 'error');
   publishWorkspaceSnapshot();
 }
 
-function assignPreviewBootstrapForRecovery(): void {
-  previewBootstrapRecoveryCount += 1;
-  const attemptId = `bootstrap-recovery-${previewBootstrapRecoveryCount}`;
-  previewBootstrapRecoveryAttemptId = attemptId;
-  const html = WEB_PREVIEW_BOOTSTRAP_HTML.replace('<body>', `<body data-preview-attempt-id="${attemptId}">`);
-  scoreFrame.srcdoc = `${html}\n<!-- bounded-preview-recovery:${previewBootstrapRecoveryCount} -->`;
-}
-
-function requestPreviewBootstrapRecovery(update: PreviewDocumentUpdate): void {
-  if (previewBootstrapRecoveryUsed) {
-    reportPreviewDocumentFailure(update);
-    return;
-  }
-  previewBootstrapRecoveryUsed = true;
-  previewAwaitingBootstrapRecovery = true;
-  previewDocumentUpdateInFlight = undefined;
-  pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate ?? update;
-  previewFrameReadyIdentity = undefined;
-  previewFrameReadyAttemptId = undefined;
-  previewLeaseStateAcknowledged = undefined;
-  renderedPreview = undefined;
-  previewAudioLockAcknowledged = false;
-  window.clearTimeout(previewDocumentReadyTimer);
-  previewDocumentReadyTimer = 0;
-  window.clearTimeout(previewFrameReadyCheckTimer);
-  previewFrameReadyCheckTimer = 0;
-  assignPreviewBootstrapForRecovery();
-  requestPreviewFrameReady();
-}
-
 function schedulePreviewDocumentReadyTimeout(update: PreviewDocumentUpdate): void {
-  window.clearTimeout(previewDocumentReadyTimer);
+  clearPreviewDeliveryWatchdog();
   previewDocumentReadyTimer = window.setTimeout(() => {
     previewDocumentReadyTimer = 0;
     if (runtimeDisposed || previewDocumentUpdateInFlight !== update) return;
@@ -1740,27 +1736,43 @@ function schedulePreviewDocumentReadyTimeout(update: PreviewDocumentUpdate): voi
       update.readyRequested = true;
       previewReadyRecoveryRequestCount += 1;
       scoreFrame.contentWindow?.postMessage({ channel: 'guitardsl-preview-host', command: 'requestReady' }, '*');
+      if (update.readyReceived) sendPreviewProgressionAudioLeaseState();
       schedulePreviewDocumentReadyTimeout(update);
       return;
     }
-    requestPreviewBootstrapRecovery(update);
+    reportPreviewDocumentFailure(update);
   }, 1500);
 }
 
-function setPreviewFrameToBootstrap(): void {
-  previewAwaitingBootstrapRecovery = true;
-  previewFrameReadyIdentity = undefined;
-  previewFrameReadyAttemptId = undefined;
-  previewLeaseStateAcknowledged = undefined;
-  previewDocumentUpdateInFlight = undefined;
-  renderedPreview = undefined;
-  previewAudioLockAcknowledged = false;
+function requestCurrentPreviewLeaseState(update: PreviewDocumentUpdate): void {
+  const identity = previewFrameReadyIdentity;
+  const attemptId = previewFrameReadyAttemptId;
+  if (!identity || !attemptId || !previewRequiresAudioStateSync(identity)) return;
+  const sync = { identity, attemptId, update, retried: false };
+  previewLeaseStateSyncWatchdog = sync;
+  previewReadyRecoveryRequestCount += 1;
+  scoreFrame.contentWindow?.postMessage({ channel: 'guitardsl-preview-host', command: 'requestReady' }, '*');
+  sendPreviewProgressionAudioLeaseState();
+  schedulePreviewLeaseStateTimeout(sync);
+}
+
+function schedulePreviewLeaseStateTimeout(sync: PreviewLeaseStateSyncWatchdog): void {
   window.clearTimeout(previewDocumentReadyTimer);
-  previewDocumentReadyTimer = 0;
-  window.clearTimeout(previewFrameReadyCheckTimer);
-  previewFrameReadyCheckTimer = 0;
-  assignPreviewBootstrapForRecovery();
-  requestPreviewFrameReady();
+  previewDocumentReadyTimer = window.setTimeout(() => {
+    previewDocumentReadyTimer = 0;
+    if (runtimeDisposed || previewLeaseStateSyncWatchdog !== sync || !previewFrameReadyIdentity
+      || !samePreviewDocumentIdentity(previewFrameReadyIdentity, sync.identity)
+      || previewFrameReadyAttemptId !== sync.attemptId) return;
+    if (!sync.retried) {
+      sync.retried = true;
+      previewReadyRecoveryRequestCount += 1;
+      scoreFrame.contentWindow?.postMessage({ channel: 'guitardsl-preview-host', command: 'requestReady' }, '*');
+      sendPreviewProgressionAudioLeaseState();
+      schedulePreviewLeaseStateTimeout(sync);
+      return;
+    }
+    reportPreviewDocumentFailure(latestDesiredPreviewDocumentUpdate ?? sync.update, sync);
+  }, 1500);
 }
 
 function previewHtmlForAttempt(html: string, attemptId: string): string {
@@ -1768,13 +1780,26 @@ function previewHtmlForAttempt(html: string, attemptId: string): string {
 }
 
 function flushPendingPreviewDocumentUpdate(): void {
+  if (previewRenderFailed && !previewRetryRequested) return;
   if (!previewFrameReadyIdentity || previewDocumentUpdateInFlight || !pendingPreviewDocumentUpdate) return;
   if (previewRequiresAudioStateSync(previewFrameReadyIdentity)
-    && !previewLeaseStateMatches(previewFrameReadyIdentity, previewFrameReadyAttemptId)) return;
+    && !previewLeaseStateMatches(previewFrameReadyIdentity, previewFrameReadyAttemptId)) {
+    const update = pendingPreviewDocumentUpdate;
+    const sync = previewLeaseStateSyncWatchdog;
+    if (sync && sync.attemptId === previewFrameReadyAttemptId
+      && samePreviewDocumentIdentity(sync.identity, previewFrameReadyIdentity)) {
+      sync.update = update;
+      return;
+    }
+    requestCurrentPreviewLeaseState(update);
+    return;
+  }
   const frame = scoreFrame.contentWindow;
   if (!frame) return;
+  clearPreviewDeliveryWatchdog();
   const update = pendingPreviewDocumentUpdate;
   pendingPreviewDocumentUpdate = undefined;
+  previewRetryRequested = false;
   update.attemptId = `preview-attempt-${++previewDocumentAttemptSequence}`;
   update.readyRequested = false;
   update.readyReceived = false;
@@ -1794,13 +1819,11 @@ function queuePreviewDocumentUpdate(
   latestDesiredPreviewDocumentUpdate = update;
   pendingPreviewDocumentUpdate = update;
   if (retryingFailure) {
-    previewBootstrapRecoveryUsed = false;
-    if (!previewFrameReadyIdentity && !previewAwaitingBootstrapRecovery && !previewFrameReadyCheckTimer) {
-      previewBootstrapRecoveryUsed = true;
-      setPreviewFrameToBootstrap();
-    }
+    previewRetryRequested = true;
+    previewLeaseStateRevision += 1;
+    previewLeaseStateAcknowledged = undefined;
   }
-  if (!previewFrameReadyIdentity && !previewAwaitingBootstrapRecovery && !previewFrameReadyCheckTimer) {
+  if (!previewFrameReadyIdentity && !previewFrameReadyCheckTimer) {
     requestPreviewFrameReady();
   }
   flushPendingPreviewDocumentUpdate();
@@ -1809,8 +1832,7 @@ function queuePreviewDocumentUpdate(
 function completePreviewDocumentUpdate(update: PreviewDocumentUpdate): void {
   if (!update.attemptId || !update.readyReceived || !previewLeaseStateMatches(update.identity, update.attemptId)) return;
   if (previewDocumentUpdateInFlight !== update) return;
-  window.clearTimeout(previewDocumentReadyTimer);
-  previewDocumentReadyTimer = 0;
+  clearPreviewDeliveryWatchdog();
   previewDocumentUpdateInFlight = undefined;
   previewFrameReadyIdentity = update.identity;
   previewFrameReadyAttemptId = update.attemptId;
@@ -1824,13 +1846,47 @@ function completePreviewDocumentUpdate(update: PreviewDocumentUpdate): void {
   }
   if (latestDesiredPreviewDocumentUpdate?.identity.previewGeneration === update.identity.previewGeneration) {
     previewRenderFailed = false;
+    if (update.rendered) {
+      const tab = activeTab();
+      const score = tab ? currentScore(tab.source, tab) : undefined;
+      previewStatusLabel = score?.diagnostics.some(item => item.severity === 'error')
+        ? strings().previewCheck : strings().previewReady;
+    } else previewStatusLabel = strings().previewEmpty;
   }
-  previewBootstrapRecoveryUsed = false;
   if (previewAudioLockId) previewAudioLockAcknowledged = true;
   flushPendingPreviewDocumentUpdate();
+  publishWorkspaceSnapshot();
 }
 
 function handlePreviewDocumentReady(identity: PreviewDocumentIdentity, attemptId: string): void {
+  if (previewFrameRestorePending) {
+    const expected = previewFrameRestoreExpected;
+    const matchesExpected = Boolean(expected && expected.attemptId === attemptId
+      && samePreviewDocumentIdentity(identity, expected.identity));
+    if (matchesExpected) {
+      previewFrameRestorePending = false;
+      previewFrameRestoreExpected = undefined;
+      window.clearTimeout(previewFrameReadyCheckTimer);
+      previewFrameReadyCheckTimer = 0;
+    } else if (!attemptId && isPreviewBootstrapIdentity(identity)) {
+      previewFrameRestorePending = false;
+      previewFrameRestoreExpected = undefined;
+      const pendingRestore = previewDocumentUpdateInFlight;
+      clearPreviewDeliveryWatchdog();
+      if (pendingRestore) pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate ?? pendingRestore;
+      previewDocumentUpdateInFlight = undefined;
+      previewFrameReadyIdentity = identity;
+      previewFrameReadyAttemptId = undefined;
+      previewLeaseStateAcknowledged = undefined;
+      renderedPreview = undefined;
+      window.clearTimeout(previewFrameReadyCheckTimer);
+      previewFrameReadyCheckTimer = 0;
+      const tab = activeTab();
+      if (tab && previewIsVisible(tab)) renderPreview(tab);
+      else if (tab) rememberPendingPreview(tab);
+      return;
+    } else return;
+  }
   const inFlight = previewDocumentUpdateInFlight;
   if (inFlight) {
     if (!attemptId || attemptId !== inFlight.attemptId || !samePreviewDocumentIdentity(identity, inFlight.identity)) return;
@@ -1839,15 +1895,7 @@ function handlePreviewDocumentReady(identity: PreviewDocumentIdentity, attemptId
     if (previewRequiresAudioStateSync(identity)) sendPreviewProgressionAudioLeaseState();
     completePreviewDocumentUpdate(inFlight);
     return;
-  } else if (previewAwaitingBootstrapRecovery && isPreviewBootstrapIdentity(identity)
-    && attemptId === previewBootstrapRecoveryAttemptId) {
-    previewAwaitingBootstrapRecovery = false;
-    previewBootstrapRecoveryAttemptId = undefined;
-    previewFrameReadyIdentity = identity;
-    previewFrameReadyAttemptId = attemptId || undefined;
-    window.clearTimeout(previewFrameReadyCheckTimer);
-    previewFrameReadyCheckTimer = 0;
-  } else if (!previewFrameReadyIdentity && !previewAwaitingBootstrapRecovery && !attemptId
+  } else if (!previewFrameReadyIdentity && !attemptId
     && isPreviewBootstrapIdentity(identity)) {
     previewFrameReadyIdentity = identity;
     previewFrameReadyAttemptId = undefined;
@@ -1858,6 +1906,14 @@ function handlePreviewDocumentReady(identity: PreviewDocumentIdentity, attemptId
     if (previewRequiresAudioStateSync(identity) && !previewLeaseStateMatches(identity, attemptId)) {
       previewLeaseStateAcknowledged = undefined;
       sendPreviewProgressionAudioLeaseState();
+      if (pendingPreviewDocumentUpdate && !previewDocumentUpdateInFlight) {
+        const sync = previewLeaseStateSyncWatchdog;
+        if (!sync || sync.attemptId !== attemptId || !samePreviewDocumentIdentity(sync.identity, identity)) {
+          requestCurrentPreviewLeaseState(pendingPreviewDocumentUpdate);
+        }
+      }
+    } else {
+      flushPendingPreviewDocumentUpdate();
     }
     return;
   } else return;
@@ -1886,12 +1942,18 @@ function previewEmptyHtml(message: string, generation: number): string {
 }
 
 function requestPreviewFrameReady(attempt = 0): void {
-  if (runtimeDisposed || previewFrameReadyIdentity || previewFrameReadyCheckTimer) return;
+  if (runtimeDisposed || previewFrameReadyIdentity && !previewFrameRestorePending || previewFrameReadyCheckTimer) return;
   if (attempt >= 40) {
     previewFrameReadyCheckTimer = 0;
-    if (previewAwaitingBootstrapRecovery || pendingPreviewDocumentUpdate) {
-      previewAwaitingBootstrapRecovery = false;
-      previewBootstrapRecoveryAttemptId = undefined;
+    if (previewFrameRestorePending) {
+      const expected = previewFrameRestoreExpected;
+      previewFrameRestorePending = false;
+      previewFrameRestoreExpected = undefined;
+      reportPreviewDocumentFailure(latestDesiredPreviewDocumentUpdate ?? pendingPreviewDocumentUpdate,
+        expected);
+      return;
+    }
+    if (pendingPreviewDocumentUpdate) {
       reportPreviewDocumentFailure(pendingPreviewDocumentUpdate);
     }
     return;
@@ -1919,11 +1981,14 @@ function renderPreview(tab: OpenTab | undefined): void {
   const score = currentScore(tab.source, tab);
   renderDiagnostics(score);
   if (!score) {
-    previewStatusLabel = strings().previewInvalid;
+    if (!previewRenderFailed) previewStatusLabel = strings().previewInvalid;
     publishWorkspaceSnapshot();
     return;
   }
-  previewStatusLabel = score.diagnostics.some(item => item.severity === 'error') ? strings().previewCheck : strings().previewReady;
+  if (!previewRenderFailed) {
+    previewStatusLabel = score.diagnostics.some(item => item.severity === 'error')
+      ? strings().previewCheck : strings().previewReady;
+  }
   const inputs = previewRenderInputs(tab);
   if (!previewRenderFailed && desiredPreviewRender?.key === inputs.key && samePreviewRenderInputs(desiredPreviewRender.inputs, inputs)) {
     publishWorkspaceSnapshot();
@@ -2919,7 +2984,11 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
   if (index < 0 || !operationIsCurrent()) return;
   const wasActiveDocument = state.activeKey === key;
   const closedIdentityLabel = activeIdentityLabel(tab);
-  const previewBridgeAvailable = Boolean(previewFrameReadyIdentity || previewDocumentUpdateInFlight?.attemptId);
+  const currentPreviewFrame = previewDocumentUpdateInFlight?.attemptId
+    ? { identity: previewDocumentUpdateInFlight.identity, attemptId: previewDocumentUpdateInFlight.attemptId }
+    : previewFrameReadyIdentity && previewFrameReadyAttemptId
+      ? { identity: previewFrameReadyIdentity, attemptId: previewFrameReadyAttemptId }
+      : undefined;
   const updateBelongsToClosedTab = (update: PreviewDocumentUpdate | undefined) => Boolean(update
     && (update.rendered?.key === key || update.identity.documentUri === closedIdentityLabel));
   const previewBelongsToClosedTab = renderedPreview?.key === key || desiredPreviewRender?.key === key
@@ -2940,24 +3009,18 @@ async function closeTabNow(tab: OpenTab, skipDraft = false, sessionIsCurrent: ()
     if (state.activeView === 'document' && !next && state.welcomeOpen) state.activeView = 'welcome';
   }
   if (previewBelongsToClosedTab) {
-    window.clearTimeout(previewDocumentReadyTimer);
-    previewDocumentReadyTimer = 0;
+    clearPreviewDeliveryWatchdog();
     previewDocumentUpdateInFlight = undefined;
     pendingPreviewDocumentUpdate = undefined;
     latestDesiredPreviewDocumentUpdate = undefined;
     renderedPreview = undefined;
     desiredPreviewRender = undefined;
-    previewFrameReadyAttemptId = undefined;
+    previewFrameReadyIdentity = currentPreviewFrame?.identity;
+    previewFrameReadyAttemptId = currentPreviewFrame?.attemptId;
     previewLeaseStateAcknowledged = undefined;
-    previewBootstrapRecoveryUsed = false;
-    previewAwaitingBootstrapRecovery = false;
-    previewBootstrapRecoveryAttemptId = undefined;
     window.clearTimeout(previewFrameReadyCheckTimer);
     previewFrameReadyCheckTimer = 0;
-    previewFrameReadyIdentity = previewBridgeAvailable
-      ? { documentUri: '', documentVersion: -1, previewGeneration: -1 }
-      : undefined;
-    if (!previewBridgeAvailable) setPreviewFrameToBootstrap();
+    if (!currentPreviewFrame) requestPreviewFrameReady();
     renderPreview(activeTab());
   }
   if (state.activeView === 'welcome') {
@@ -6138,6 +6201,7 @@ function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> 
   if (runtimeDisposed) return;
   if (command.type === 'lifecycle.pagehide' || command.type === 'lifecycle.pageshow') return dispatchWorkspaceCommand(command);
   if (command.type === 'pwa.update') return pwaRuntime.applyUpdate();
+  if (command.type === 'preview.safe-reload') return reloadFailedPreviewSafely();
   if (reloadPreparationActive || pageCacheSuspended) return;
   return trackWorkspaceOperation(() => dispatchWorkspaceCommand(command));
 }
@@ -6153,6 +6217,7 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
   }
   if (reloadPreparationActive || pageCacheSuspended) return;
   switch (command.type) {
+    case 'preview.safe-reload': return reloadFailedPreviewSafely();
     case 'document.create': return createNewScore();
     case 'document.open-local': return openLocalDocument(command.identity);
     case 'document.open-drive': {
@@ -6524,6 +6589,16 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
   return { ok: true };
 }
 
+async function reloadFailedPreviewSafely(): Promise<void> {
+  if (!previewRenderFailed) return;
+  const prepared = await prepareForReload();
+  if (!prepared.ok) {
+    showMessage(prepared.reason, 'error');
+    return;
+  }
+  window.location.reload();
+}
+
 pwaRuntime = registerPwa({
   prepareForReload,
   revalidateForActivation() {
@@ -6585,16 +6660,16 @@ function disposeWorkspaceRuntime(): void {
   window.clearTimeout(previewTimer);
   window.clearTimeout(auditionCompletionTimer);
   window.clearTimeout(previewFrameReadyCheckTimer);
-  window.clearTimeout(previewDocumentReadyTimer);
+  clearPreviewDeliveryWatchdog();
   appDataSyncTimer = 0;
   layoutSaveTimer = 0;
   previewTimer = 0;
   auditionCompletionTimer = 0;
   previewFrameReadyCheckTimer = 0;
-  previewDocumentReadyTimer = 0;
   previewFrameReadyIdentity = undefined;
   previewFrameReadyAttemptId = undefined;
-  previewBootstrapRecoveryAttemptId = undefined;
+  previewFrameRestorePending = false;
+  previewFrameRestoreExpected = undefined;
   previewLeaseStateAcknowledged = undefined;
   pendingPreviewDocumentUpdate = undefined;
   latestDesiredPreviewDocumentUpdate = undefined;

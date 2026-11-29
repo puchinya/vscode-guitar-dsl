@@ -14,7 +14,7 @@ const initialSnapshot: Readonly<WorkspaceViewSnapshot> = Object.freeze({
   localExpanded: true, driveExpanded: true, explorerWidth: 220, inspectorWidth: 300, problemsHeight: 200, splitRatio: 0.4,
   localFiles: [], driveFiles: [], driveEntries: [], diagnostics: [], online: typeof navigator === 'undefined' || navigator.onLine,
   driveStatus: typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'disconnected', driveGeneration: 0,
-  driveBusy: false, saveDisabled: false,
+  previewFailed: false, driveBusy: false, saveDisabled: false,
   pwa: { updateAvailable: false, offlineReady: false, updating: false, online: typeof navigator === 'undefined' || navigator.onLine }
 });
 

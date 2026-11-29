@@ -837,7 +837,7 @@ test('keeps BFCache audio locks independent across held Ready, unlock, and the n
   await expect(preview.locator('#btn-play')).toBeEnabled();
 });
 
-test('recovers a lost lease-state ACK with a fresh attempt and rejects stale acknowledgements', async ({ page }) => {
+test('fails closed after a lost lease-state ACK, then retries with a fresh attempt and rejects stale acknowledgements', async ({ page }) => {
   test.setTimeout(30_000);
   await page.goto('/?welcome=1');
   await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
@@ -847,7 +847,6 @@ test('recovers a lost lease-state ACK with a fresh attempt and rejects stale ack
   const originalSrcdoc = await page.locator('#score-frame').getAttribute('srcdoc');
   const initialHistoryLength = await page.evaluate(() => history.length);
   const initialState = await readPreviewDeliveryTestState(page);
-  expect(initialState?.bootstrapRecoveryCount).toBe(0);
 
   await setPreviewAckDrop(page, true);
   const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
@@ -859,14 +858,12 @@ test('recovers a lost lease-state ACK with a fresh attempt and rejects stale ack
   expect(await page.locator('#score-frame').getAttribute('srcdoc')).toBe(originalSrcdoc);
   await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.failed, { timeout: 12_000 }).toBe(true);
   const failedState = await readPreviewDeliveryTestState(page);
-  expect(failedState?.bootstrapRecoveryCount).toBeGreaterThan(0);
   expect(failedState?.desiredKey).toBe(tab!.key);
-  expect(failedState?.renderedKey).not.toBe(tab!.key);
-  const recoveredSrcdoc = await page.locator('#score-frame').getAttribute('srcdoc');
-  expect(recoveredSrcdoc).toContain('window.guitarDslHost');
-  expect(recoveredSrcdoc).toContain(`data-preview-attempt-id="bootstrap-recovery-${failedState!.bootstrapRecoveryCount}"`);
-  expect(recoveredSrcdoc).toContain(`bounded-preview-recovery:${failedState!.bootstrapRecoveryCount}`);
-  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength + failedState!.bootstrapRecoveryCount);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(tab!.revision + 1));
+  expect(await page.locator('#score-frame').getAttribute('srcdoc')).toBe(originalSrcdoc);
+  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength);
+  await expect(page.locator('#preview-state')).toHaveText('Preview failed');
+  await expect(page.locator('#preview-safe-reload')).toBeVisible();
 
   await setPreviewAckDrop(page, false);
   tab = await readFirstWorkspaceTab(page);
@@ -891,13 +888,21 @@ test('recovers a lost lease-state ACK with a fresh attempt and rejects stale ack
   }).toBe(true);
 });
 
-test('retries after permanent Ready loss and keeps failure until the retried attempt is acknowledged', async ({ page }) => {
+test('retries after permanent Ready loss without adding history and preserves one Back/Forward', async ({ page }) => {
   test.setTimeout(30_000);
-  await page.goto('/?welcome=1');
+  await page.route('https://history.example/**', route => route.fulfill({
+    status: 200,
+    contentType: 'text/html',
+    body: '<!doctype html><html><head><title>Previous page</title></head><body>Previous page</body></html>'
+  }));
+  await page.goto('https://history.example/prior');
+  await expect(page).toHaveTitle('Previous page');
+  await page.goto('/');
   await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
   const preview = page.frameLocator('#score-frame');
   const previewBody = preview.locator('body');
   await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+  const originalSrcdoc = await page.locator('#score-frame').getAttribute('srcdoc');
   const initialHistoryLength = await page.evaluate(() => history.length);
   await setPreviewReadyDrop(page, true);
   const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
@@ -907,10 +912,14 @@ test('retries after permanent Ready loss and keeps failure until the retried att
   const staleAttemptId = failedAttempt?.inFlightAttemptId;
   await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.failed, { timeout: 12_000 }).toBe(true);
   const failure = await readPreviewDeliveryTestState(page);
-  expect(failure?.bootstrapRecoveryCount).toBeGreaterThan(0);
   expect(failure?.desired).toBeTruthy();
-  expect(failure?.renderedKey).not.toBe(tab!.key);
-  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength + failure!.bootstrapRecoveryCount);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(tab!.revision + 1));
+  expect(await page.locator('#score-frame').getAttribute('srcdoc')).toBe(originalSrcdoc);
+  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength);
+  await expect(page.locator('#preview-state')).toHaveText('Preview failed');
+  await expect(page.locator('#preview-safe-reload')).toBeVisible();
+  await postPreviewReadyFromFrame(page, failure!.desired!, 'stale-attempt-after-failure');
+  expect((await readPreviewDeliveryTestState(page))?.failed).toBe(true);
 
   await setPreviewReadyDrop(page, false);
   tab = await readFirstWorkspaceTab(page);
@@ -929,8 +938,69 @@ test('retries after permanent Ready loss and keeps failure until the retried att
     return !state?.failed && state.acknowledgedAttemptId === retryState?.inFlightAttemptId;
   }).toBe(true);
   const recoveredState = await readPreviewDeliveryTestState(page);
-  const recoveryHistoryDelta = await page.evaluate(() => history.length) - initialHistoryLength;
-  expect(recoveryHistoryDelta).toBe(recoveredState!.bootstrapRecoveryCount);
+  expect(await page.locator('#score-frame').getAttribute('srcdoc')).toBe(originalSrcdoc);
+  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength);
+  const appUrl = page.url();
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL('https://history.example/prior', { timeout: 5_000 });
+  await expect(page).toHaveTitle('Previous page');
+  await page.evaluate(() => history.forward());
+  await expect(page).toHaveURL(appUrl, { timeout: 5_000 });
+  await expectEditorSource(page, 'title: Permanent Ready recovery\n\n[Verse]\nE | B | C#m | A |\n');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute(
+    'data-preview-document-version', String(tab!.revision + 1)
+  );
+});
+
+test('bounds a missing committed-frame lease ACK and safely reloads the retained draft', async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+  const originalSrcdoc = await page.locator('#score-frame').getAttribute('srcdoc');
+  const initialHistoryLength = await page.evaluate(() => history.length);
+  const initialTab = await readFirstWorkspaceTab(page);
+
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.leaseAcknowledged?.workspaceLockIds.length ?? 0)
+    .toBe(1);
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'true');
+  await setPreviewAckDrop(page, true);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'false');
+
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.fill('title: Committed frame ACK loss\n\n[Verse]\nE | B | C#m | A |\n');
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.failed, { timeout: 8_000 }).toBe(true);
+  const failedState = await readPreviewDeliveryTestState(page);
+  expect(failedState?.pending?.documentVersion).toBe(initialTab!.revision + 1);
+  expect(failedState?.leaseAcknowledged?.revision).not.toBe(failedState?.leaseRevision);
+  expect(await page.locator('#score-frame').getAttribute('srcdoc')).toBe(originalSrcdoc);
+  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength);
+  await expectEditorSource(page, 'title: Committed frame ACK loss\n\n[Verse]\nE | B | C#m | A |\n');
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(initialTab!.revision));
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'false');
+  await expect(page.locator('#preview-state')).toHaveText('Preview failed');
+  await expect(page.locator('#preview-safe-reload')).toBeVisible();
+
+  await setPreviewAckDrop(page, false);
+  const reloaded = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
+  await page.locator('#preview-safe-reload').click();
+  await reloaded;
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  await expectEditorSource(page, 'title: Committed frame ACK loss\n\n[Verse]\nE | B | C#m | A |\n');
+  const restoredTab = await readFirstWorkspaceTab(page);
+  await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute(
+    'data-preview-document-version', String(restoredTab!.revision)
+  );
+  await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+  await expect(page.frameLocator('#score-frame').locator('#btn-play')).toBeEnabled();
+  await expect(page.locator('#preview-state')).toHaveText('Preview ready');
+  await expect(page.locator('#preview-safe-reload')).toHaveCount(0);
+  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength);
 });
 
 test('invalidates an in-flight Preview owner when its tab closes in Source-only mode', async ({ page }) => {
@@ -2911,7 +2981,6 @@ type PreviewDeliveryTestState = {
   };
   activeLeaseId?: string;
   readyRecoveryRequestCount: number;
-  bootstrapRecoveryCount: number;
   renderedKey?: string;
   desiredKey?: string;
   failed: boolean;

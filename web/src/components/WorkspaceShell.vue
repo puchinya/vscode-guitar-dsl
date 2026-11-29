@@ -45,7 +45,7 @@ const maxProblemsHeight = () => Math.floor(window.innerHeight * 0.45);
       <div v-show="snapshot.tabs.length > 0 && !snapshot.welcomeActive" class="split-view" :style="{ '--split-ratio': `${snapshot.splitRatio * 100}%` }">
         <SourceEditorHost :snapshot="snapshot" :controller="controller" />
         <GridSplitter id="center-splitter" class="split-divider" splitter="center" orientation="vertical" :label="t('workspace.resizeSourceAndScore')" :min="5" :max="95" :value="Math.round(snapshot.splitRatio * 100)" @command="emit('command', $event)" />
-        <ScorePreviewHost :controller="controller" />
+        <ScorePreviewHost :snapshot="snapshot" @command="emit('command', $event)" :controller="controller" />
       </div>
     </section>
     <GridSplitter id="inspector-splitter" class="workspace-splitter" splitter="inspector" orientation="vertical" :label="t('workspace.resizeInspector')" :min="260" :max="480" :value="snapshot.inspectorWidth" @command="emit('command', $event)" />
