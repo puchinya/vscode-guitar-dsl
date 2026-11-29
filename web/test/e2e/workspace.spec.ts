@@ -777,6 +777,222 @@ test('recovers a delayed Preview Ready without accepting stale generations or we
   expect((await readPreviewDeliveryTestState(page))?.failed).toBe(false);
 });
 
+test('keeps BFCache audio locks independent across held Ready, unlock, and the next Preview', async ({ page }) => {
+  test.setTimeout(30_000);
+  await installFakeAudio(page);
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await editor.fill('title: BFCache lock A\n\n[Verse]\nC | G | Am | F |\n');
+  await expect(previewBody).toHaveAttribute('data-progression-audio-synchronized', 'true');
+  await recordAudioTimeline(page);
+  const startsBeforeLock = (await readAudioTimeline(page)).filter(event =>
+    event.kind === 'oscillator-started' && event.scope === 'preview').length;
+
+  let tab = await readFirstWorkspaceTab(page);
+  const heldGate = await installPreviewReadyGate(page, tab!.revision + 1);
+  await editor.fill('title: BFCache lock B\n\n[Verse]\nD | A | Bm | G |\n');
+  const heldIdentity = await waitForPreviewReadyGate(page, heldGate);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.leaseAcknowledged?.workspaceLockIds.length ?? 0)
+    .toBe(1);
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'true');
+  await expect(preview.locator('#btn-play')).toBeDisabled();
+  await previewBody.evaluate(body => body.ownerDocument.defaultView?.dispatchEvent(new MessageEvent('message', {
+    data: { command: 'playbackAction', action: 'togglePlayPause' }
+  })));
+  await page.waitForTimeout(50);
+  expect((await readAudioTimeline(page)).filter(event => event.kind === 'oscillator-started' && event.scope === 'preview'))
+    .toHaveLength(startsBeforeLock);
+
+  await releasePreviewReadyGate(page, heldGate);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(heldIdentity.documentVersion));
+  await expect.poll(async () => {
+    const state = await readPreviewDeliveryTestState(page);
+    return state?.acknowledged?.previewGeneration === heldIdentity.previewGeneration && !state.inFlight
+      && state.leaseAcknowledged?.workspaceLockIds.length === 1;
+  }).toBe(true);
+  await expect(preview.locator('#btn-play')).toBeDisabled();
+
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect.poll(async () => {
+    const state = await readPreviewDeliveryTestState(page);
+    return state?.leaseAcknowledged?.workspaceLockIds.length === 0
+      && state.leaseAcknowledged?.revision === state.leaseRevision;
+  }).toBe(true);
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'false');
+  await expect(preview.locator('#btn-play')).toBeEnabled();
+
+  tab = await readFirstWorkspaceTab(page);
+  await editor.fill('title: BFCache lock C\n\n[Verse]\nE | B | C#m | A |\n');
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(tab!.revision + 1));
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'false');
+  await expect(preview.locator('#btn-play')).toBeEnabled();
+});
+
+test('recovers a lost lease-state ACK with a fresh attempt and rejects stale acknowledgements', async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+  const originalSrcdoc = await page.locator('#score-frame').getAttribute('srcdoc');
+  const initialHistoryLength = await page.evaluate(() => history.length);
+  const initialState = await readPreviewDeliveryTestState(page);
+  expect(initialState?.bootstrapRecoveryCount).toBe(0);
+
+  await setPreviewAckDrop(page, true);
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  let tab = await readFirstWorkspaceTab(page);
+  await editor.fill('title: Lost lease ACK A\n\n[Verse]\nD | A | Bm | G |\n');
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.inFlightAttemptId).toBeTruthy();
+  const firstState = await readPreviewDeliveryTestState(page);
+  const staleAttemptId = firstState!.inFlightAttemptId!;
+  expect(await page.locator('#score-frame').getAttribute('srcdoc')).toBe(originalSrcdoc);
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.failed, { timeout: 12_000 }).toBe(true);
+  const failedState = await readPreviewDeliveryTestState(page);
+  expect(failedState?.bootstrapRecoveryCount).toBeGreaterThan(0);
+  expect(failedState?.desiredKey).toBe(tab!.key);
+  expect(failedState?.renderedKey).not.toBe(tab!.key);
+  const recoveredSrcdoc = await page.locator('#score-frame').getAttribute('srcdoc');
+  expect(recoveredSrcdoc).toContain('window.guitarDslHost');
+  expect(recoveredSrcdoc).toContain(`data-preview-attempt-id="bootstrap-recovery-${failedState!.bootstrapRecoveryCount}"`);
+  expect(recoveredSrcdoc).toContain(`bounded-preview-recovery:${failedState!.bootstrapRecoveryCount}`);
+  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength + failedState!.bootstrapRecoveryCount);
+
+  await setPreviewAckDrop(page, false);
+  tab = await readFirstWorkspaceTab(page);
+  const retryGate = await installPreviewReadyGate(page, tab!.revision + 1, true);
+  await editor.fill('title: Lost lease ACK retry\n\n[Verse]\nE | B | C#m | A |\n');
+  const retryIdentity = await waitForPreviewReadyGate(page, retryGate);
+  const retryState = await readPreviewDeliveryTestState(page);
+  expect(retryState?.inFlightAttemptId).toBeTruthy();
+  expect(retryState?.inFlightAttemptId).not.toBe(staleAttemptId);
+  await postPreviewLeaseStateAcknowledgementFromFrame(page, {
+    identity: retryIdentity,
+    attemptId: staleAttemptId,
+    revision: retryState!.leaseRevision,
+    workspaceLockIds: []
+  });
+  expect((await readPreviewDeliveryTestState(page))?.failed).toBe(true);
+  await releasePreviewReadyGate(page, retryGate);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(tab!.revision + 1));
+  await expect.poll(async () => {
+    const state = await readPreviewDeliveryTestState(page);
+    return !state?.failed && state.acknowledgedAttemptId === retryState?.inFlightAttemptId;
+  }).toBe(true);
+});
+
+test('retries after permanent Ready loss and keeps failure until the retried attempt is acknowledged', async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+  const initialHistoryLength = await page.evaluate(() => history.length);
+  await setPreviewReadyDrop(page, true);
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  let tab = await readFirstWorkspaceTab(page);
+  await editor.fill('title: Permanent Ready loss\n\n[Verse]\nD | A | Bm | G |\n');
+  const failedAttempt = await readPreviewDeliveryTestState(page);
+  const staleAttemptId = failedAttempt?.inFlightAttemptId;
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.failed, { timeout: 12_000 }).toBe(true);
+  const failure = await readPreviewDeliveryTestState(page);
+  expect(failure?.bootstrapRecoveryCount).toBeGreaterThan(0);
+  expect(failure?.desired).toBeTruthy();
+  expect(failure?.renderedKey).not.toBe(tab!.key);
+  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength + failure!.bootstrapRecoveryCount);
+
+  await setPreviewReadyDrop(page, false);
+  tab = await readFirstWorkspaceTab(page);
+  const retryGate = await installPreviewReadyGate(page, tab!.revision + 1, true);
+  await editor.fill('title: Permanent Ready recovery\n\n[Verse]\nE | B | C#m | A |\n');
+  const retryIdentity = await waitForPreviewReadyGate(page, retryGate);
+  const retryState = await readPreviewDeliveryTestState(page);
+  expect(retryState?.inFlightAttemptId).toBeTruthy();
+  expect(retryState?.inFlightAttemptId).not.toBe(staleAttemptId);
+  await postPreviewReadyFromFrame(page, retryIdentity, staleAttemptId ?? 'stale-attempt');
+  expect((await readPreviewDeliveryTestState(page))?.failed).toBe(true);
+  await releasePreviewReadyGate(page, retryGate);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(tab!.revision + 1));
+  await expect.poll(async () => {
+    const state = await readPreviewDeliveryTestState(page);
+    return !state?.failed && state.acknowledgedAttemptId === retryState?.inFlightAttemptId;
+  }).toBe(true);
+  const recoveredState = await readPreviewDeliveryTestState(page);
+  const recoveryHistoryDelta = await page.evaluate(() => history.length) - initialHistoryLength;
+  expect(recoveryHistoryDelta).toBe(recoveredState!.bootstrapRecoveryCount);
+});
+
+test('invalidates an in-flight Preview owner when its tab closes in Source-only mode', async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.addInitScript(() => { window.prompt = () => 'Second'; });
+  await installFakeAudio(page);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  const firstTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await firstTab.click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await editor.fill('title: Remaining score\n\n[Verse]\nC | G | Am | F |\n');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', /^local:/);
+  const remainingUri = await previewBody.getAttribute('data-preview-document-uri');
+  const remainingTab = await readFirstWorkspaceTab(page);
+
+  await page.getByRole('button', { name: 'New score', exact: true }).click();
+  const closingTab = page.getByRole('tab', { name: 'Second.guitardsl', exact: true });
+  await expect(closingTab).toHaveAttribute('aria-selected', 'true');
+  await editor.fill('title: Closing score\n\n[Verse]\nD | A | Bm | G |\n');
+  await expect(previewBody).not.toHaveAttribute('data-preview-document-uri', remainingUri ?? '');
+  const closingTabState = await page.evaluate(() => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{ key: string; source: string; revision: number }>;
+  }).__guitarDslReadTabs?.().find(tab => tab.source.includes('title: Closing score')));
+  await expect(previewBody).toHaveAttribute('data-progression-audio-synchronized', 'true');
+  await recordAudioTimeline(page);
+
+  const gate = await installPreviewReadyGate(page, closingTabState!.revision + 1);
+  await editor.fill('title: Closing score pending\n\n[Verse]\nE | B | C#m | A |\n');
+  const closingIdentity = await waitForPreviewReadyGate(page, gate);
+  const startsBeforeClose = (await readAudioTimeline(page)).filter(event =>
+    event.kind === 'oscillator-started' && event.scope === 'preview').length;
+  await previewBody.evaluate(body => body.ownerDocument.defaultView?.dispatchEvent(new MessageEvent('message', {
+    data: { command: 'playbackAction', action: 'togglePlayPause' }
+  })));
+  await page.waitForTimeout(50);
+  expect((await readAudioTimeline(page)).filter(event => event.kind === 'oscillator-started' && event.scope === 'preview'))
+    .toHaveLength(startsBeforeClose);
+  await page.getByRole('button', { name: 'Source view', exact: true }).click();
+  await expect(page.locator('#workspace')).toHaveClass(/view-source/);
+  await page.getByRole('button', { name: 'Close Second.guitardsl', exact: true }).click();
+  await expect(closingTab).toHaveCount(0);
+  await expect(firstTab).toHaveAttribute('aria-selected', 'true');
+  let state = await readPreviewDeliveryTestState(page);
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.desiredKey).toBe(remainingTab!.key);
+  state = await readPreviewDeliveryTestState(page);
+  expect(state?.desiredKey).toBe(remainingTab!.key);
+  expect(state?.desiredKey).not.toBe(closingTabState!.key);
+  expect(state?.inFlight?.documentUri).not.toBe(closingIdentity.documentUri);
+  expect(state?.pending?.documentUri).not.toBe(closingIdentity.documentUri);
+  expect(state?.desired?.documentUri).not.toBe(closingIdentity.documentUri);
+  expect(state?.renderedKey).not.toBe(closingTabState!.key);
+  await releasePreviewReadyGate(page, gate);
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', remainingUri ?? '');
+  await expect.poll(async () => {
+    state = await readPreviewDeliveryTestState(page);
+    return state?.renderedKey === remainingTab!.key && state.desiredKey === remainingTab!.key
+      && !state.inFlight && !state.pending;
+  }).toBe(true);
+  await expect(previewBody).not.toHaveAttribute('data-preview-document-uri', closingIdentity.documentUri);
+  expect((await readAudioTimeline(page)).filter(event => event.kind === 'oscillator-started' && event.scope === 'preview'))
+    .toHaveLength(startsBeforeClose);
+  expect(state?.activeLeaseId).toBeUndefined();
+});
+
 test('Preview redraws preserve top-level Back and Forward and restore the edited document', async ({ page }, testInfo) => {
   const beforeUnloadDialogs: string[] = [];
   const historyWarnings: Array<{
@@ -867,7 +1083,7 @@ test('Preview redraws preserve top-level Back and Forward and restore the edited
   });
 });
 
-test('closing a Preview owner in Source-only mode clears it before revealing the next score', async ({ page }) => {
+test('closing a Preview owner in Source-only mode reconciles the remaining score immediately', async ({ page }) => {
   await page.addInitScript(() => { window.prompt = () => 'Second'; });
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/?welcome=1');
@@ -895,8 +1111,8 @@ test('closing a Preview owner in Source-only mode clears it before revealing the
   await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
   await expect(firstTab).toHaveCount(0);
   await expect(secondTab).toHaveAttribute('aria-selected', 'true');
-  await expect(previewBody).toHaveAttribute('data-preview-document-uri', '');
-  await expect(preview.locator('.spread-sheet svg')).toHaveCount(0);
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', secondPreviewUri ?? '');
+  await expect.poll(() => preview.locator('.spread-sheet svg').count()).toBeGreaterThan(0);
   expect(await page.locator('#score-frame').getAttribute('srcdoc')).not.toContain(firstPreviewUri);
 
   const secondWorkspaceTab = await page.evaluate(() => (window as Window & {
@@ -2673,47 +2889,77 @@ async function attemptReloadAndAcceptBeforeUnload(page: Page): Promise<string> {
 }
 
 type PreviewReadyIdentity = { documentUri: string; documentVersion: number; previewGeneration: number };
-type PreviewReadyGate = { id: number; expectedVersion: number; identity?: PreviewReadyIdentity; released?: boolean };
+type PreviewReadyGate = {
+  id: number; expectedVersion: number; firstAttemptOnly?: boolean; attemptId?: string;
+  identity?: PreviewReadyIdentity; released?: boolean
+};
 type PreviewDeliveryTestState = {
   acknowledged?: PreviewReadyIdentity;
+  acknowledgedAttemptId?: string;
   inFlight?: PreviewReadyIdentity;
+  inFlightAttemptId?: string;
   pending?: PreviewReadyIdentity;
   desired?: PreviewReadyIdentity;
   leaseRevision: number;
-  leaseAcknowledged?: { identity: PreviewReadyIdentity; revision: number; leaseId?: string };
+  leaseAcknowledged?: {
+    identity: PreviewReadyIdentity; attemptId: string; revision: number; leaseId?: string; workspaceLockIds: string[]
+  };
   activeLeaseId?: string;
   readyRecoveryRequestCount: number;
+  bootstrapRecoveryCount: number;
+  renderedKey?: string;
+  desiredKey?: string;
   failed: boolean;
 };
 
-async function installPreviewReadyGate(page: Page, expectedVersion: number): Promise<number> {
-  return page.evaluate(version => {
+async function installPreviewReadyGate(page: Page, expectedVersion: number, firstAttemptOnly = false): Promise<number> {
+  return page.evaluate(({ version, holdFirstAttempt }) => {
     const target = window as Window & {
       __issue189ReadyGateSequence?: number;
       __issue189ReadyGates?: Array<PreviewReadyGate & { release: () => void; promise: Promise<void> }>;
-      __guitarDslHoldPreviewDocumentReady?: (identity: PreviewReadyIdentity) => Promise<void> | undefined;
+      __guitarDslHoldPreviewDocumentReady?: (identity: PreviewReadyIdentity, attemptId: string) => Promise<void> | undefined;
     };
     const gateId = (target.__issue189ReadyGateSequence ?? 0) + 1;
     target.__issue189ReadyGateSequence = gateId;
     let release!: () => void;
     const promise = new Promise<void>(resolve => { release = resolve; });
     target.__issue189ReadyGates ??= [];
-    target.__issue189ReadyGates.push({ id: gateId, expectedVersion: version, release, promise });
-    target.__guitarDslHoldPreviewDocumentReady = identity => {
+    target.__issue189ReadyGates.push({ id: gateId, expectedVersion: version, firstAttemptOnly: holdFirstAttempt, release, promise });
+    target.__guitarDslHoldPreviewDocumentReady = (identity, attemptId) => {
       const gate = target.__issue189ReadyGates?.find(item => !item.released && item.expectedVersion === identity.documentVersion);
       if (!gate) return undefined;
+      gate.attemptId ??= attemptId;
+      if (gate.firstAttemptOnly && gate.attemptId !== attemptId) return undefined;
       gate.identity ??= identity;
       return gate.promise;
     };
     return gateId;
-  }, expectedVersion);
+  }, { version: expectedVersion, holdFirstAttempt: firstAttemptOnly });
 }
 
 async function waitForPreviewReadyGate(page: Page, gateId: number): Promise<PreviewReadyIdentity> {
-  await expect.poll(() => page.evaluate(id => {
-    const target = window as Window & { __issue189ReadyGates?: Array<PreviewReadyGate> };
-    return target.__issue189ReadyGates?.find(item => item.id === id)?.identity ?? null;
-  }, gateId)).not.toBeNull();
+  try {
+    await expect.poll(() => page.evaluate(id => {
+      const target = window as Window & { __issue189ReadyGates?: Array<PreviewReadyGate> };
+      return target.__issue189ReadyGates?.find(item => item.id === id)?.identity ?? null;
+    }, gateId), { timeout: 10_000 }).not.toBeNull();
+  } catch (error) {
+    const details = await page.evaluate(id => {
+      const target = window as Window & {
+        __issue189ReadyGates?: Array<PreviewReadyGate>;
+        __guitarDslReadPreviewDeliveryState?: () => PreviewDeliveryTestState;
+        __issue189DropPreviewReady?: boolean;
+      };
+      const gate = target.__issue189ReadyGates?.find(item => item.id === id);
+      return {
+        gate: gate && { expectedVersion: gate.expectedVersion, attemptId: gate.attemptId, identity: gate.identity },
+        dropReady: target.__issue189DropPreviewReady,
+        delivery: target.__guitarDslReadPreviewDeliveryState?.()
+      };
+    }, gateId);
+    const frameBody = await page.frameLocator('#score-frame').locator('body').evaluate(body => ({ ...body.dataset }));
+    throw new Error(`Preview Ready gate ${gateId} was not reached: ${JSON.stringify({ ...details, frameBody })}; ${String(error)}`);
+  }
   return page.evaluate(id => {
     const target = window as Window & { __issue189ReadyGates?: Array<PreviewReadyGate> };
     return target.__issue189ReadyGates?.find(item => item.id === id)?.identity!;
@@ -2737,12 +2983,49 @@ async function readPreviewDeliveryTestState(page: Page): Promise<PreviewDelivery
   }).__guitarDslReadPreviewDeliveryState?.());
 }
 
-async function postPreviewReadyFromFrame(page: Page, identity: PreviewReadyIdentity): Promise<void> {
-  await page.frameLocator('#score-frame').locator('body').evaluate((_body, readyIdentity) => {
+async function postPreviewReadyFromFrame(page: Page, identity: PreviewReadyIdentity, attemptId = ''): Promise<void> {
+  await page.frameLocator('#score-frame').locator('body').evaluate((_body, payload) => {
     window.parent.postMessage({ channel: 'guitardsl-preview', message: {
-      command: 'previewDocumentReady', ...readyIdentity
+      command: 'previewDocumentReady', ...payload.identity, attemptId: payload.attemptId
     } }, '*');
-  }, identity);
+  }, { identity, attemptId });
+}
+
+async function postPreviewLeaseStateAcknowledgementFromFrame(
+  page: Page, state: { identity: PreviewReadyIdentity; attemptId: string; revision: number; leaseId?: string; workspaceLockIds: string[] }
+): Promise<void> {
+  await page.frameLocator('#score-frame').locator('body').evaluate((_body, ack) => {
+    window.parent.postMessage({ channel: 'guitardsl-preview', message: {
+      command: 'progressionAudioLeaseStateAcknowledged',
+      leaseId: ack.leaseId ?? null,
+      workspaceLockIds: ack.workspaceLockIds,
+      leaseRevision: ack.revision,
+      attemptId: ack.attemptId,
+      ...ack.identity
+    } }, '*');
+  }, state);
+}
+
+async function setPreviewAckDrop(page: Page, drop: boolean): Promise<void> {
+  await page.evaluate(value => {
+    const target = window as Window & {
+      __issue189DropPreviewLeaseAck?: boolean;
+      __guitarDslDropPreviewLeaseStateAcknowledgement?: (message: Record<string, unknown>) => boolean;
+    };
+    target.__issue189DropPreviewLeaseAck = value;
+    target.__guitarDslDropPreviewLeaseStateAcknowledgement = () => target.__issue189DropPreviewLeaseAck === true;
+  }, drop);
+}
+
+async function setPreviewReadyDrop(page: Page, drop: boolean): Promise<void> {
+  await page.evaluate(value => {
+    const target = window as Window & {
+      __issue189DropPreviewReady?: boolean;
+      __guitarDslDropPreviewDocumentReady?: (identity: PreviewReadyIdentity, attemptId: string) => boolean;
+    };
+    target.__issue189DropPreviewReady = value;
+    target.__guitarDslDropPreviewDocumentReady = () => target.__issue189DropPreviewReady === true;
+  }, drop);
 }
 
 async function recordAudioTimeline(page: Page): Promise<void> {

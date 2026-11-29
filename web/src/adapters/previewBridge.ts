@@ -41,6 +41,7 @@ const announcePreviewDocumentReady = () => {
   };
   window.parent.postMessage({ channel: 'guitardsl-preview', message: {
     command: 'previewDocumentReady',
+    attemptId: identity?.previewAttemptId || '',
     documentUri: identity?.previewDocumentUri || '',
     documentVersion: safeInteger(identity?.previewDocumentVersion),
     previewGeneration: safeInteger(identity?.previewGeneration)

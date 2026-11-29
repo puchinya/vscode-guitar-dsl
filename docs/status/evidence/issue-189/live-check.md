@@ -54,3 +54,16 @@ Environment: macOS arm64, Node 26.7.0. The code under test was unchanged after t
 - `npm run check:help`, `npm run check:ai`, `npm run check:legal`, `python3 -m agent_workflow validate-docs --issue 189`, `git diff --check`, and `npx @vscode/vsce ls`: PASS. The VSIX list includes all five curated scores, both Help pages, and the AI instruction/skill/syntax reference, with no docs/tests/src/agent-state/TypeScript-source entries.
 
 These local runs do not replace the current-HEAD GitHub required checks. Production acceptance remains blocked on live content delivery and is tracked separately by Issue #205.
+
+## Follow-up lifecycle review verification (2026-11-29 05:56 UTC)
+
+The follow-up review fixes were verified locally on macOS arm64 with Node 26.7.0. A fresh read-only GET was also made against the live hosts; no deployment or Cloudflare change was made.
+
+- `npm run compile`: PASS; `npm run test:unit`: 1,138 passing; `npm run test:unit --workspace web`: 87 passing; `npm run build:web`: PASS.
+- `npm run test:e2e --workspace web -- --grep 'keeps BFCache audio locks independent|recovers a lost lease-state ACK|retries after permanent Ready loss|invalidates an in-flight Preview owner|keeps unsupported frame-ancestors|sandboxed Preview document replacement|synchronizes queued Preview generations|recovers a delayed Preview Ready|closing a Preview owner|Preview redraws preserve top-level Back and Forward'`: **20/20 PASS** across Chromium and WebKit. The tests cover independent Inspector and workspace audio locks, lost state ACK recovery, bounded Ready failure and explicit retry, stale attempt rejection, closing an in-flight owner in Source-only mode, and history entries caused by exceptional bootstrap resets. The reset test measured exactly one history entry per reset in each browser; routine Preview redraws still preserve top-level Back/Forward.
+- `npm run check:help`, `npm run check:ai`, `npm run check:legal`, and `git diff --check`: PASS.
+- `npm run vscode:prepublish` and `npx --registry=https://registry.npmjs.org --yes @vscode/vsce ls`: PASS. The extension bundle builds with the shared renderer changes; curated samples, Help, and AI assets remain in the package.
+- `python3 -m agent_workflow validate-docs --issue 189`: PASS (`valid: true`, no errors).
+- At 05:56 UTC, GET `https://dev.guitardsl.app/` returned HTTP/2 200 with CSP `frame-ancestors 'none'`. The dev Regular font returned HTTP/2 200, `Content-Type: font/ttf`, 5,324,144 bytes, and `Access-Control-Allow-Origin: *`; no credentials header was present.
+- The same read-only check found production `/` HTTP/2 200 with `text/html` and a 0-byte body, `/manifest.webmanifest` HTTP/2 404 with a 0-byte body, and the current dev Regular font URL on production HTTP/2 404 with a 0-byte body. `www.guitardsl.app/` returned HTTP/2 404 with `x-preview-user-error: true`. Production CSP remained `frame-ancestors 'none'`; the font path response still carries the existing wildcard CORS rule header, but the missing font asset prevents production font acceptance.
+- Production content/font acceptance remains blocked and tracked by Issue #205. This follow-up did not alter Cloudflare rules, the Preview iframe sandbox, or security boundaries.
