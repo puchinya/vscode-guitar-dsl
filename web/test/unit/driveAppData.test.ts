@@ -141,6 +141,24 @@ test('normal appData updates PATCH the same file and require matching readback',
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('a late appData PATCH response is rejected as stale without starting an uncertain-outcome readback', async () => {
+  let current = true;
+  const calls: string[] = [];
+  const store = new DriveAppDataStore(auth, async (_input, init) => {
+    const method = init?.method ?? 'GET';
+    calls.push(method);
+    if (method === 'PATCH') {
+      current = false;
+      return json(file('state-1', '2'));
+    }
+    return json(file('state-1'));
+  });
+  await assert.rejects(store.update({ file: file('state-1'), state, duplicateCount: 1 }, { ...state, folderPrompt: 'deferred' }, {
+    shouldContinue: () => current
+  }), error => error instanceof DOMException && error.name === 'AbortError');
+  assert.deepEqual(calls, ['GET', 'PATCH']);
+});
+
 test('a version conflict is returned before PATCH and includes the current state', async () => {
   const originalFetch = globalThis.fetch;
   let patches = 0;

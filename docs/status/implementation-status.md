@@ -3,8 +3,16 @@
 本書は、Visual Studio Code 拡張機能 **GuitarDSL Previewer** (`vscode-guitar-dsl`) の現在の機能実装状況、検証状態、および今後の拡張予定を管理するドキュメントである。
 
 - **現在のバージョン**: `0.1.0`
-- **最終更新日**: 2026-11-29
+- **最終更新日**: 2026-11-30
 - **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。参考cropとv24 vector specimensの正確な対応は未確認として、現行の視覚検収対象から除外。
+
+## Issue #202: Web Developer Log と Drive 通信ログ
+
+- **状態**: 承認済み日本語 Implementation Contract comment `7254302285`（SHA-256 `0d26426ed3cd3fe79ce014dc262c0be0d226c484da68324d30f8b8b52f2deb79`）に基づき実装し、[PR #206](https://github.com/puchinya/vscode-guitar-dsl/pull/206)でレビュー中。branch `feature/202-google-drive-developer-log`、Milestone #1、対象バージョン `0.1.0`。
+- **実装**: 秘匿値を記録しない型付きロガーを追加し、Developer Log をIndexedDBへ非同期・バッチ保存する。保存上限は最新10,000件。Level/category/session/検索フィルター、仮想スクロール、tail-follow、選択行コピー、`.log`エクスポート、Clearを備え、英日表示とLight/Dark themeに対応する。ローカル設定で表示を切り替え、ログを外部送信しない。Google Drive接続・OAuth `/about` 検証・Picker・Drive file/HTTP・`appDataFolder` の読込／更新／同期／競合・retry・復元を相関IDとoperation結果で記録する。Driveのtoken、アカウント情報、file/request ID、path、body、headerは記録しない。世代が変わった遅延応答はstaleとして識別する。
+- **レビュー指摘対応・検証**: 既出5件と再レビュー4件に続く2件（同世代metadata/load回復時に未確定キューがwriterを停止する問題、durable Clear境界を読む前に世代hintだけでキューを破棄する問題）を修正。確定metadata再取得時に同世代の未確定行を再割当し、より新しい`changed`通知はstorage refreshのきっかけとしてのみ使い、metadata確定までappendを保留する。Clear境界を取得した後に境界前後の行を選別する。本HEADでWeb unit **119/119**、root unit **1,140/1,140**、Web typecheck、`compile`、`build:web`、Help/AI/legal同期、契約・文書検証、`vscode:prepublish`、`vsce ls` **1,661項目**、`git diff --check` がPASS。Viteの既存500 kB超chunk警告とwasm-packのversion警告は非阻害。ローカルE2Eは指示により未実行。push後のRequired ChecksはPR #206で確認する。実Google OAuth/Drive資格情報、iOS/iPadOS Safari、物理audio outputは未検証。Web runtimeにAudioMIR operation pathはない。
+- **画面証拠**: Chromiumで取得した1280×720の英語・Light [画像](evidence/issue-202/developer-log-en-light.png)と日本語・Dark [画像](evidence/issue-202/developer-log-ja-dark.png)。撮影条件は[evidence README](evidence/issue-202/README.md)を参照。
+- **文書オーナー**: `docs/specs/web-app.md`、`docs/specs/gui_design.md`、`docs/design/web-app.md`、英日Help、`docs/help/help-manifest.json`、本項。
 
 ## Issue #196: Welcome/楽譜タブ切替・Preview復帰と汎用TabView
 

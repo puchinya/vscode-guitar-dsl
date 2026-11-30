@@ -79,6 +79,38 @@ export const ja = {
     message: 'メッセージ',
     empty: '問題はありません'
   },
+  developerLog: {
+    title: '開発者ログ',
+    close: '開発者ログを閉じる',
+    show: '開発者ログを表示',
+    search: 'ログを検索',
+    level: 'レベル',
+    category: 'カテゴリ',
+    session: 'セッション',
+    all: 'すべて',
+    copy: '選択行をコピー',
+    export: 'すべてのログを書き出す',
+    clear: 'ログを消去',
+    followTail: '最新ログに追従',
+    empty: 'ログはありません',
+    noMatches: '一致するログはありません',
+    persistenceUnavailable: 'ログを保存できません。ワークスペースは引き続き使用できます。',
+    dropped: '未保存のログ {count} 件を破棄しました。',
+    queued: '保存待ち {count} 件',
+    committed: '保存済み {count} 件',
+    selected: '{count} 件を選択中',
+    clearConfirm: '保存済みと表示中の開発者ログをすべて消去しますか？',
+    copyFailed: '選択したログをコピーできませんでした。',
+    exportFailed: 'ログを書き出せませんでした。',
+    clearFailed: '保存済みログを消去できませんでした。',
+    levelNames: { TRACE: 'トレース', DEBUG: 'デバッグ', INFO: '情報', WARN: '警告', ERROR: 'エラー' },
+    categoryNames: {
+      App: 'アプリ', Workspace: 'ワークスペース', Storage: 'ストレージ', Compiler: 'コンパイラー', Preview: 'プレビュー',
+      Playback: '再生', Inspector: 'インスペクター', PDF: 'PDF', AudioMIR: 'AudioMIR', PWA: 'PWA', System: 'システム',
+      DriveOAuth: 'Drive OAuth', DriveSession: 'Drive セッション', DrivePicker: 'Drive Picker', DriveFiles: 'Drive ファイル',
+      DriveAppData: 'Drive appData', DriveHTTP: 'Drive HTTP', Logger: 'ロガー'
+    }
+  },
   workspace: {
     tools: 'ワークスペースツール',
     toggleExplorer: 'エクスプローラーの表示切替',
@@ -87,6 +119,7 @@ export const ja = {
     resizeSourceAndScore: 'ソースと譜面の幅を変更',
     resizeInspector: 'Inspector の幅を変更',
     resizeProblems: '問題パネルの高さを変更',
+    resizeDeveloperLog: '開発者ログの高さを変更',
     toolWindows: 'ツールウィンドウ',
     toggleInspector: 'Inspector の表示切替',
     toggleTutorial: 'チュートリアルの表示切替'

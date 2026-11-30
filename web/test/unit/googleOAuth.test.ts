@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createDeveloperLogger, type LogRecord } from '@guitardsl/logging';
 import { GoogleAuthError, GoogleOAuth } from '../../src/auth/googleOAuth';
 
 type TokenCallback = (response: { access_token?: string; expires_in?: number; scope?: string; error?: string }) => void;
@@ -69,11 +70,18 @@ test('reports an unconfigured deployment without trying to load Google scripts',
 
 test('treats a cancelled GIS consent as cancellation and keeps the account empty', async () => {
   const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const records: LogRecord[] = [];
+  const logger = createDeveloperLogger(record => records.push(record), { sessionId: '123e4567-e89b-12d3-a456-426614174016' });
   installGoogle({ error: 'access_denied' });
   try {
-    const auth = new GoogleOAuth('public-client-id');
+    const auth = new GoogleOAuth('public-client-id', logger);
     await assert.rejects(auth.connect(), error => error instanceof GoogleAuthError && error.code === 'cancelled');
     assert.equal(auth.currentAccount, undefined);
+    assert.equal(records.length, 2);
+    assert.equal(records[0].correlationId, records[1].correlationId);
+    assert.equal(records[0].outcome, 'started');
+    assert.equal(records[1].outcome, 'cancelled');
+    assert.equal(JSON.stringify(records).includes('access_denied'), false);
   } finally { restoreGlobal('window', windowDescriptor); }
 });
 
@@ -157,6 +165,8 @@ test('disconnect invalidates a pending /about result and allows only the newer a
   const callbacks: TokenCallback[] = [];
   const firstLookup = deferred<Response>();
   const firstLookupStarted = deferred<void>();
+  const records: LogRecord[] = [];
+  const logger = createDeveloperLogger(record => records.push(record), { sessionId: '123e4567-e89b-12d3-a456-426614174013' });
   installQueuedGoogle(callbacks);
   globalThis.fetch = async (_input, init) => {
     const authorization = new Headers(init?.headers).get('Authorization');
@@ -168,7 +178,7 @@ test('disconnect invalidates a pending /about result and allows only the newer a
     return new Response(JSON.stringify({ user: { permissionId: 'account-b' } }), { status: 200 });
   };
   try {
-    const auth = new GoogleOAuth('public-client-id');
+    const auth = new GoogleOAuth('public-client-id', logger);
     const pendingA = auth.connect();
     await nextTurn();
     callbacks[0]!({ access_token: 'token-a', expires_in: 3600, scope: REQUIRED_SCOPE });
@@ -185,6 +195,23 @@ test('disconnect invalidates a pending /about result and allows only the newer a
     await assert.rejects(pendingA, error => error instanceof GoogleAuthError && error.code === 'cancelled');
     assert.deepEqual(auth.currentAccount, { accountId: 'account-b' });
     assert.equal(auth.tokenForRequest(), 'token-b');
+    const staleHttp = records.find(record => record.category === 'DriveHTTP' && record.outcome === 'stale');
+    assert.equal(staleHttp?.code, 'generation-mismatch');
+    assert.ok(records.some(record => record.correlationId === staleHttp?.correlationId
+      && record.category === 'DriveHTTP' && record.outcome === 'started'));
+    const byCorrelation = new Map<string, LogRecord[]>();
+    for (const record of records) {
+      const group = byCorrelation.get(record.correlationId!) ?? [];
+      group.push(record);
+      byCorrelation.set(record.correlationId!, group);
+    }
+    assert.equal(byCorrelation.size, 2);
+    assert.ok([...byCorrelation.values()].some(group => group.some(record => record.category === 'DriveOAuth' && record.outcome === 'cancelled')
+      && group.some(record => record.category === 'DriveHTTP' && record.outcome === 'stale')));
+    assert.ok([...byCorrelation.values()].some(group => group.some(record => record.category === 'DriveOAuth' && record.outcome === 'success')
+      && group.some(record => record.category === 'DriveHTTP' && record.outcome === 'success')));
+    assert.equal(JSON.stringify(records).includes('token-a'), false);
+    assert.equal(JSON.stringify(records).includes('token-b'), false);
   } finally {
     globalThis.fetch = fetchOriginal;
     restoreGlobal('window', windowDescriptor);

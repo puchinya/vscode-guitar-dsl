@@ -9,14 +9,17 @@ import MenuLayer from './components/MenuLayer.vue';
 import PwaUpdatePrompt from './components/PwaUpdatePrompt.vue';
 import { WEB_ICON_SPRITE } from './icons';
 import { useWorkspaceStore } from './stores/workspaceStore';
+import { useDeveloperLogStore } from './stores/developerLogStore';
+import type { DeveloperLogService } from './logging/developerLogService';
 import type { WebWorkspaceController, WorkspaceHostBindings, WorkspaceCommand, WorkspaceContextMenuRequest, WorkspaceViewSnapshot } from './types/workspace';
 import type { MainMenuId } from './components/MainMenuBar.vue';
 
-const props = defineProps<{ controller: WebWorkspaceController & WorkspaceHostBindings }>();
+const props = defineProps<{ controller: WebWorkspaceController & WorkspaceHostBindings; developerLogs: DeveloperLogService }>();
 const { locale, t } = useI18n({ useScope: 'global' });
 const headerBar = ref<InstanceType<typeof HeaderBar>>();
 const aboutDialog = ref<HTMLDialogElement>();
 const workspaceStore = useWorkspaceStore();
+const developerLogStore = useDeveloperLogStore();
 const { view: storeView, problemSummary } = storeToRefs(workspaceStore);
 const snapshot = computed<Readonly<WorkspaceViewSnapshot>>(() => {
   if (storeView.value === null) throw new Error('Workspace store must be attached before App is mounted.');
@@ -33,14 +36,22 @@ const disposeController = () => {
   if (disposed) return;
   disposed = true;
   workspaceStore.detach();
+  developerLogStore.detach();
+  props.developerLogs.dispose();
   props.controller.dispose();
 };
 const handlePageHide = (event: PageTransitionEvent) => {
+  props.developerLogs.logger.emit({ event: 'system.lifecycle', level: 'DEBUG', operation: 'workspace.suspend', outcome: 'started' });
+  props.developerLogs.suspend();
   if (event.persisted) dispatch({ type: 'lifecycle.pagehide', persisted: true });
   else disposeController();
 };
 const handlePageShow = (event: PageTransitionEvent) => {
-  if (event.persisted) dispatch({ type: 'lifecycle.pageshow', persisted: true });
+  if (event.persisted) {
+    props.developerLogs.resume();
+    props.developerLogs.logger.emit({ event: 'system.lifecycle', level: 'INFO', operation: 'workspace.resume', outcome: 'success' });
+    dispatch({ type: 'lifecycle.pageshow', persisted: true });
+  }
 };
 onMounted(() => {
   window.addEventListener('pagehide', handlePageHide);
@@ -89,7 +100,7 @@ function closeAbout(): void {
   <main class="app-shell" :data-theme="theme" :aria-busy="!snapshot.ready" aria-label="GuitarDSL">
     <div class="icon-sprite" aria-hidden="true" v-html="iconSprite"></div>
     <HeaderBar ref="headerBar" @command="dispatch" />
-    <WorkspaceShell :snapshot="snapshot" :controller="controller" @command="dispatch" />
+    <WorkspaceShell :snapshot="snapshot" :controller="controller" :developer-logs="developerLogs" @command="dispatch" />
     <Snackbar :message="snapshot.message" @dismiss="dispatch({ type: 'message.dismiss' })" />
     <footer class="statusbar" :aria-label="t('status.workspace')">
       <span id="status-problems">{{ problemSummary }}</span>

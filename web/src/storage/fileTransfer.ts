@@ -1,6 +1,7 @@
 import type { DocumentIdentity, DocumentSnapshot } from '@guitardsl/document';
+import type { LogOperationContext } from '@guitardsl/logging';
 import type { DriveFile } from './googleDrive';
-import { indexedDb, type StoredDocument } from './indexedDb';
+import { indexedDb, type PersistenceBase, type StoredDocument } from './indexedDb';
 
 export class MoveVerificationError extends Error {
   constructor(message: string) { super(message); this.name = 'MoveVerificationError'; }
@@ -15,15 +16,15 @@ export class LocalMoveConflictError extends MoveRecoveryError {
 }
 
 export interface TransferDrivePort {
-  getFile(fileId: string): Promise<{ file: DriveFile; source: string; etag?: string }>;
-  findMoveUpload(folderId: string, localFileId: string): Promise<DriveFile | undefined>;
-  createFile(folderId: string, name: string, source: string, localFileId?: string): Promise<DriveFile>;
+  getFile(fileId: string, token?: string, shouldContinue?: () => boolean, logContext?: LogOperationContext): Promise<{ file: DriveFile; source: string; etag?: string }>;
+  findMoveUpload(folderId: string, localFileId: string, logContext?: LogOperationContext): Promise<DriveFile | undefined>;
+  createFile(folderId: string, name: string, source: string, localFileId?: string, logContext?: LogOperationContext): Promise<DriveFile>;
 }
 
 export interface LocalTransferStore {
-  commitLocal(snapshot: DocumentSnapshot, name?: string): Promise<StoredDocument | undefined>;
-  setPendingDriveFile(identity: DocumentIdentity, driveFileId: string, folderId: string): Promise<void>;
-  completeLocalMove(snapshot: DocumentSnapshot, expectedName: string, remote: StoredDocument): Promise<boolean>;
+  commitLocal(snapshot: DocumentSnapshot, name?: string, expected?: PersistenceBase, logContext?: LogOperationContext): Promise<StoredDocument | undefined>;
+  setPendingDriveFile(identity: DocumentIdentity, driveFileId: string, folderId: string, logContext?: LogOperationContext): Promise<void>;
+  completeLocalMove(snapshot: DocumentSnapshot, expectedName: string, remote: StoredDocument, logContext?: LogOperationContext): Promise<boolean>;
 }
 
 interface ActiveMove {
@@ -43,7 +44,8 @@ export function moveLocalDocumentToDrive(
   folderId: string,
   accountId: string,
   drive: TransferDrivePort,
-  store: LocalTransferStore = indexedDb
+  store: LocalTransferStore = indexedDb,
+  logContext?: LogOperationContext
 ): Promise<StoredDocument> {
   if (snapshot.identity.storage !== 'local') return Promise.reject(new TypeError('Only a local document can be moved'));
   const key = snapshot.identity.fileId;
@@ -54,7 +56,7 @@ export function moveLocalDocumentToDrive(
     return Promise.reject(new DOMException('A move for this document is already in progress', 'InvalidStateError'));
   }
 
-  const promise = performLocalDocumentMove(snapshot, name, folderId, accountId, drive, store);
+  const promise = performLocalDocumentMove(snapshot, name, folderId, accountId, drive, store, logContext);
   activeMoves.set(key, { revision: snapshot.revision, source: snapshot.source, folderId, accountId, promise });
   void promise.then(
     () => { if (activeMoves.get(key)?.promise === promise) activeMoves.delete(key); },
@@ -69,10 +71,11 @@ async function performLocalDocumentMove(
   folderId: string,
   accountId: string,
   drive: TransferDrivePort,
-  store: LocalTransferStore
+  store: LocalTransferStore,
+  logContext?: LogOperationContext
 ): Promise<StoredDocument> {
   if (snapshot.identity.storage !== 'local') throw new TypeError('Only a local document can be moved');
-  const local = await store.commitLocal(snapshot, name);
+  const local = await store.commitLocal(snapshot, name, undefined, logContext);
   if (!local) throw new DOMException('The local document changed before transfer', 'InvalidStateError');
 
   let file: DriveFile | undefined;
@@ -81,16 +84,16 @@ async function performLocalDocumentMove(
       throw new Error('A Drive upload is already pending in another folder. Choose that folder and retry to avoid duplicate copies.');
     }
     try {
-      file = (await drive.getFile(local.pendingDriveFileId)).file;
+      file = (await drive.getFile(local.pendingDriveFileId, undefined, undefined, logContext)).file;
     } catch (error) {
       if (!(error instanceof Error && 'status' in error && (error as { status: number }).status === 404)) throw error;
     }
   }
-  if (!file) file = await drive.findMoveUpload(folderId, local.identity.fileId);
-  if (!file) file = await drive.createFile(folderId, local.name, local.source, local.identity.fileId);
-  await store.setPendingDriveFile(local.identity, file.id, folderId);
+  if (!file) file = await drive.findMoveUpload(folderId, local.identity.fileId, logContext);
+  if (!file) file = await drive.createFile(folderId, local.name, local.source, local.identity.fileId, logContext);
+  await store.setPendingDriveFile(local.identity, file.id, folderId, logContext);
 
-  const downloaded = await drive.getFile(file.id);
+  const downloaded = await drive.getFile(file.id, undefined, undefined, logContext);
   if (downloaded.source !== local.source || downloaded.file.name !== local.name) {
     throw new MoveVerificationError('The uploaded Drive file did not match the local source. The local document was kept.');
   }
@@ -104,7 +107,7 @@ async function performLocalDocumentMove(
   try {
     // Check the source and remove the local row in one IndexedDB transaction. Another tab may
     // have saved a newer draft while the upload and readback were in flight.
-    if (!await store.completeLocalMove(snapshot, local.name, remote)) {
+    if (!await store.completeLocalMove(snapshot, local.name, remote, logContext)) {
       throw new LocalMoveConflictError('The Drive copy is verified, but the local document changed during transfer and was kept.');
     }
   } catch (error) {

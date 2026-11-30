@@ -1,4 +1,5 @@
 import type { WebWorkspaceController, WorkspaceCommand, WorkspaceContextMenuRequest, WorkspaceHostBindings, WorkspaceViewSnapshot } from '../types/workspace';
+import { configureWorkspaceLogger, type WorkspaceLogger } from '../logging/workspaceLogger';
 
 export type { WebWorkspaceController } from '../types/workspace';
 
@@ -9,6 +10,7 @@ const initialSnapshot: Readonly<WorkspaceViewSnapshot> = Object.freeze({
   tabs: [], activeKey: null, activeStorage: 'local', locale: 'en', theme: 'system', viewMode: 'split',
   welcomeOpen: false, welcomeActive: false, welcomeSuppressed: false,
   rightDockPane: 'inspector', tutorialStepIndex: 0, tutorialChordOnlyCompleted: false, tutorialMelodyCompleted: false,
+  bottomToolWindow: 'problems', showDeveloperLog: Boolean(import.meta.env?.DEV),
   aboutOpen: false,
   explorerOpen: true, inspectorOpen: true, problemsOpen: true, explorerAutoHidden: false, inspectorAutoHidden: false,
   localExpanded: true, driveExpanded: true, explorerWidth: 220, inspectorWidth: 300, problemsHeight: 200, splitRatio: 0.4,
@@ -19,7 +21,7 @@ const initialSnapshot: Readonly<WorkspaceViewSnapshot> = Object.freeze({
 });
 
 /** Stable Vue-facing facade. The stateful runtime is loaded only after Vue has mounted its host elements. */
-export function createWorkspaceController(): WebWorkspaceController & WorkspaceHostBindings {
+export function createWorkspaceController(logger?: WorkspaceLogger): WebWorkspaceController & WorkspaceHostBindings {
   let current: Readonly<WorkspaceViewSnapshot> = initialSnapshot;
   let runtime: RuntimeController | undefined;
   let starting: Promise<void> | undefined;
@@ -47,6 +49,7 @@ export function createWorkspaceController(): WebWorkspaceController & WorkspaceH
       if (disposed) return;
       if (starting) return starting;
       starting = (async () => {
+        if (logger) configureWorkspaceLogger(logger);
         const loaded = await import('../workspaceRuntime');
         runtime = loaded.workspaceRuntimeController;
         if (disposed) {
