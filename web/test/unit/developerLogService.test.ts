@@ -13,23 +13,40 @@ class MemoryLogDatabase implements DeveloperLogDatabase {
   failAppend = false;
   failClear = false;
   failClearAfterGate = false;
+  failMetadata = false;
+  failLoad = false;
+  appendCalls = 0;
   metadataCalls = 0;
   contentLoads = 0;
   metadataGate?: Promise<void>;
+  metadataBlock?: Promise<void>;
+  metadataBlockStarted?: () => void;
   appendGate?: { started(): void; wait: Promise<void> };
   clearGate?: { started(): void; wait: Promise<void> };
   clearBeforeCommitGate?: { started(): void; wait: Promise<void> };
 
   async metadata(): Promise<Pick<DeveloperLogDatabaseState, 'generation' | 'count' | 'latestSequence' | 'clearId' | 'clearBoundary'>> {
     this.metadataCalls += 1;
+    if (this.failMetadata) {
+      this.failMetadata = false;
+      throw new DOMException('fixture metadata failure', 'UnknownError');
+    }
     const gate = this.metadataGate;
     if (gate) { this.metadataGate = undefined; await gate; }
+    if (this.metadataBlock) {
+      this.metadataBlockStarted?.();
+      await this.metadataBlock;
+    }
     return { generation: this.generation, clearId: this.clearId, clearBoundary: this.clearBoundary,
       count: this.records.length, latestSequence: this.nextSequence - 1 };
   }
 
   async load(limit: number): Promise<DeveloperLogDatabaseState> {
     this.contentLoads += 1;
+    if (this.failLoad) {
+      this.failLoad = false;
+      throw new DOMException('fixture content-load failure', 'UnknownError');
+    }
     const records = this.records.slice(-limit);
     return { generation: this.generation, clearId: this.clearId, clearBoundary: this.clearBoundary,
       count: this.records.length, latestSequence: this.nextSequence - 1, records };
@@ -42,6 +59,7 @@ class MemoryLogDatabase implements DeveloperLogDatabase {
   }
 
   async append(generation: number, records: readonly LogRecord[]): Promise<AppendResult> {
+    this.appendCalls += 1;
     const gate = this.appendGate;
     if (gate) { this.appendGate = undefined; gate.started(); await gate.wait; }
     if (generation !== this.generation) return { kind: 'stale', generation: this.generation, clearId: this.clearId, clearBoundary: this.clearBoundary };
@@ -197,6 +215,36 @@ test('treats a legacy generation-only metadata entry as the current startup base
   } finally { service.dispose(); }
 });
 
+test('reconciles queued records after same-generation metadata recovery', async () => {
+  for (const generation of [0, 1]) {
+    for (const visible of [false, true]) {
+      const database = new MemoryLogDatabase();
+      database.generation = generation;
+      const service = createDeveloperLogService(database, { retryDelayMs: 60_000 });
+      try {
+        await service.start();
+        if (visible) {
+          service.setVisible(true);
+          await service.refresh();
+          database.failLoad = true;
+        } else database.failMetadata = true;
+
+        await service.refresh();
+        assert.equal(service.snapshot().persistenceAvailable, false);
+        service.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 1 });
+        assert.equal(service.snapshot().queuedCount, 1);
+
+        await service.refresh();
+        assert.equal(service.snapshot().persistenceAvailable, true);
+        service.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 2 });
+        assert.equal(await service.flush(), true);
+        assert.equal(service.snapshot().queuedCount, 0);
+        assert.deepEqual(database.records.map(record => record.operationNumber), [1, 2]);
+      } finally { service.dispose(); }
+    }
+  }
+});
+
 test('uses the persisted Clear boundary when its startup notification arrives after metadata', async () => {
   const database = new MemoryLogDatabase();
   const initialization = deferred();
@@ -248,7 +296,7 @@ test('times out a stuck log initialization, keeps a bounded buffer, and recovers
   const database = new MemoryLogDatabase();
   const initialization = deferred();
   database.metadataGate = initialization.promise;
-  const service = createDeveloperLogService(database, { storageTimeoutMs: 20, retryDelayMs: 20 });
+  const service = createDeveloperLogService(database, { storageTimeoutMs: 20, retryDelayMs: 60_000 });
   try {
     await service.start();
     service.logger.emit({ event: 'app.started', level: 'INFO', operation: 'app.start', outcome: 'started' });
@@ -464,6 +512,162 @@ test('reloads a visible log pane after another tab clears it and appends a new-g
     assert.equal(visible.snapshot().records[0]?.operationNumber, 2);
   } finally {
     remote.dispose(); visible.dispose();
+    if (originalDescriptor) Object.defineProperty(globalThis, 'BroadcastChannel', originalDescriptor);
+    else Reflect.deleteProperty(globalThis, 'BroadcastChannel');
+  }
+});
+
+test('waits for durable Clear metadata when a changed-generation notice arrives first', async () => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel');
+  Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, writable: true, value: TestBroadcastChannel });
+  TestBroadcastChannel.instances = [];
+  const database = new MemoryLogDatabase();
+  const clearer = createDeveloperLogService(database, { now: () => 20 });
+  let laggingClock = 10;
+  const lagging = createDeveloperLogService(database, { now: () => laggingClock, retryDelayMs: 60_000 });
+  const writer = createDeveloperLogService(database, { now: () => 21 });
+  try {
+    await Promise.all([clearer.start(), lagging.start()]);
+    lagging.setVisible(true);
+    await lagging.refresh();
+    lagging.suspend();
+    lagging.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 1 });
+
+    assert.equal(await clearer.clear(), true);
+    laggingClock = 21;
+    lagging.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 2 });
+
+    await writer.start();
+    writer.logger.emit({ event: 'drive.file.result', level: 'INFO', operation: 'file.update', outcome: 'success' });
+    assert.equal(await writer.flush(), true);
+
+    const laggingChannel = TestBroadcastChannel.instances[1];
+    laggingChannel.dispatch({ type: 'changed', generation: 1, sequence: 1 });
+    await new Promise(resolve => globalThis.setTimeout(resolve, 80));
+    assert.equal(lagging.snapshot().queuedCount, 1);
+    assert.equal(lagging.snapshot().droppedCount, 1);
+    assert.deepEqual(database.records.map(record => record.operation ?? record.event), ['file.update']);
+
+    laggingChannel.dispatch({ type: 'clear', generation: 1, sequence: 0,
+      clearId: database.clearId, clearBoundary: database.clearBoundary });
+    await new Promise(resolve => globalThis.setTimeout(resolve, 80));
+    assert.equal(lagging.snapshot().queuedCount, 1);
+    assert.equal(lagging.snapshot().droppedCount, 1);
+
+    lagging.resume();
+    await lagging.refresh();
+    assert.equal(await lagging.flush(), true);
+    assert.deepEqual(database.records.map(record => record.operationNumber ?? record.operation), ['file.update', 2]);
+    assert.equal(new Set(database.records.map(record => record.sequence)).size, 2);
+  } finally {
+    clearer.dispose(); lagging.dispose(); writer.dispose();
+    if (originalDescriptor) Object.defineProperty(globalThis, 'BroadcastChannel', originalDescriptor);
+    else Reflect.deleteProperty(globalThis, 'BroadcastChannel');
+  }
+});
+
+test('holds queued appends until a changed-generation hint is reconciled with durable metadata', async () => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel');
+  Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, writable: true, value: TestBroadcastChannel });
+  TestBroadcastChannel.instances = [];
+  const database = new MemoryLogDatabase();
+  const clearer = createDeveloperLogService(database, { now: () => 20 });
+  let laggingClock = 10;
+  const lagging = createDeveloperLogService(database, { now: () => laggingClock, retryDelayMs: 60_000 });
+  const writer = createDeveloperLogService(database, { now: () => 21 });
+  const metadataStarted = deferred();
+  const metadataRelease = deferred();
+  try {
+    await Promise.all([clearer.start(), lagging.start()]);
+    lagging.suspend();
+    lagging.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 1 });
+
+    assert.equal(await clearer.clear(), true);
+    laggingClock = 21;
+    lagging.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 2 });
+
+    await writer.start();
+    writer.logger.emit({ event: 'drive.file.result', level: 'INFO', operation: 'file.update', outcome: 'success' });
+    assert.equal(await writer.flush(), true);
+
+    database.metadataBlock = metadataRelease.promise;
+    database.metadataBlockStarted = metadataStarted.resolve;
+    TestBroadcastChannel.instances[1].dispatch({ type: 'changed', generation: 1, sequence: 1 });
+    await metadataStarted.promise;
+
+    lagging.resume();
+    await new Promise(resolve => globalThis.setTimeout(resolve, 130));
+    assert.equal(database.appendCalls, 1);
+    assert.equal(lagging.snapshot().queuedCount, 2);
+    assert.equal(lagging.snapshot().droppedCount, 0);
+
+    database.metadataBlock = undefined;
+    database.metadataBlockStarted = undefined;
+    metadataRelease.resolve();
+    await lagging.refresh();
+    lagging.suspend();
+    assert.equal(lagging.snapshot().queuedCount, 1);
+    assert.equal(lagging.snapshot().droppedCount, 1);
+    assert.deepEqual(database.records.map(record => record.operation), ['file.update']);
+
+    lagging.resume();
+    assert.equal(await lagging.flush(), true);
+    assert.deepEqual(database.records.map(record => record.operationNumber ?? record.operation), ['file.update', 2]);
+  } finally {
+    metadataRelease.resolve();
+    clearer.dispose(); lagging.dispose(); writer.dispose();
+    if (originalDescriptor) Object.defineProperty(globalThis, 'BroadcastChannel', originalDescriptor);
+    else Reflect.deleteProperty(globalThis, 'BroadcastChannel');
+  }
+});
+
+test('preserves post-Clear startup logs when changed-generation arrives during initial metadata load', async () => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel');
+  Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, writable: true, value: TestBroadcastChannel });
+  TestBroadcastChannel.instances = [];
+  const database = new MemoryLogDatabase();
+  const clearer = createDeveloperLogService(database, { now: () => 20 });
+  let laggingClock = 10;
+  const lagging = createDeveloperLogService(database, { now: () => laggingClock, retryDelayMs: 60_000 });
+  const writer = createDeveloperLogService(database, { now: () => 21 });
+  const initialization = deferred();
+  try {
+    await clearer.start();
+    database.metadataGate = initialization.promise;
+    const starting = lagging.start();
+    lagging.suspend();
+    lagging.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 1 });
+
+    assert.equal(await clearer.clear(), true);
+    laggingClock = 21;
+    lagging.logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', operationNumber: 2 });
+
+    await writer.start();
+    writer.logger.emit({ event: 'drive.file.result', level: 'INFO', operation: 'file.update', outcome: 'success' });
+    assert.equal(await writer.flush(), true);
+
+    const laggingChannel = TestBroadcastChannel.instances[1];
+    laggingChannel.dispatch({ type: 'changed', generation: 1, sequence: 1 });
+    await new Promise(resolve => globalThis.setTimeout(resolve, 80));
+    assert.equal(lagging.snapshot().queuedCount, 1);
+    assert.equal(lagging.snapshot().droppedCount, 1);
+
+    laggingChannel.dispatch({ type: 'clear', generation: 1, sequence: 0,
+      clearId: database.clearId, clearBoundary: database.clearBoundary });
+    await new Promise(resolve => globalThis.setTimeout(resolve, 80));
+    assert.equal(lagging.snapshot().queuedCount, 1);
+    assert.equal(lagging.snapshot().droppedCount, 1);
+
+    initialization.resolve();
+    await starting;
+    lagging.resume();
+    await lagging.refresh();
+    assert.equal(await lagging.flush(), true);
+    assert.deepEqual(database.records.map(record => record.operationNumber ?? record.operation), ['file.update', 2]);
+    assert.equal(new Set(database.records.map(record => record.sequence)).size, 2);
+  } finally {
+    initialization.resolve();
+    clearer.dispose(); lagging.dispose(); writer.dispose();
     if (originalDescriptor) Object.defineProperty(globalThis, 'BroadcastChannel', originalDescriptor);
     else Reflect.deleteProperty(globalThis, 'BroadcastChannel');
   }

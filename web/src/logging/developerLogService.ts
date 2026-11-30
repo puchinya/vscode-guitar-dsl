@@ -182,8 +182,10 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
 
   const applyStorageMetadata = (metadata: DeveloperLogMetadata): boolean => {
     const initialBaseline = !initialStorageStateLoaded;
+    const recoveringSameGeneration = !initialBaseline && !generationReady && metadata.generation === generation && !clearing;
     const changed = adoptGeneration(metadata.generation, metadata.count, metadata.latestSequence, metadata, {
       initialBaseline,
+      forceReconcile: recoveringSameGeneration,
       ignoreBoundary: initialBaseline && metadata.clearBoundary !== undefined && metadata.clearBoundary <= serviceCreatedAt
     });
     initialStorageStateLoaded = true;
@@ -199,7 +201,7 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
     try {
       const loaded = await withStorageTimeout(storage.load(DISPLAY_LIMIT), storageTimeoutMs);
       if (requestGeneration !== refreshGeneration || disposed || loaded.generation < generation) return;
-      const changed = applyStorageMetadata(loaded);
+      applyStorageMetadata(loaded);
       if (loaded.generation !== generation) return;
       generationReady = true;
       generation = loaded.generation;
@@ -208,7 +210,7 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
       recordsLoaded = true;
       publish({ records: loaded.records, committedCount: loaded.count, persistenceAvailable: true, lastErrorCode: undefined });
       if (generationRetryTimer) { globalThis.clearTimeout(generationRetryTimer); generationRetryTimer = 0; }
-      if (changed && queue.length) schedule();
+      if (queue.length) schedule();
     } catch {
       if (requestGeneration !== refreshGeneration || disposed) return;
       refreshGeneration += 1;
@@ -280,9 +282,11 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
         if (visible) await loadContents();
         return;
       }
-      if (changes.clearId !== clearId || changes.clearBoundary !== clearBoundary) {
-        adoptGeneration(changes.generation, changes.count, changes.latestSequence, changes, { forceReconcile: true });
+      const recoveringSameGeneration = !generationReady && changes.generation === generation;
+      if (changes.clearId !== clearId || changes.clearBoundary !== clearBoundary || recoveringSameGeneration) {
+        adoptGeneration(changes.generation, changes.count, changes.latestSequence, changes, { forceReconcile: recoveringSameGeneration });
       }
+      generationReady = true;
       latestSequence = Math.max(latestSequence, changes.latestSequence);
       const missing = changes.latestSequence - loadedSequence > changes.records.length;
       if (missing) { await loadContents(); return; }
@@ -294,6 +298,7 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
       } else {
         publish({ committedCount: changes.count, persistenceAvailable: true, lastErrorCode: undefined });
       }
+      if (queue.length) schedule();
     } catch {
       if (requestGeneration !== refreshGeneration || disposed) return;
       refreshGeneration += 1;
@@ -523,8 +528,11 @@ export function createDeveloperLogService(database?: DeveloperLogDatabase, optio
             } else if (message.type === 'changed' && message.generation === generation) {
               latestSequence = Math.max(latestSequence, message.sequence ?? 0);
             } else if (message.type === 'changed' && message.generation! > generation) {
+              // A generation in a changed message is only a hint. Re-read the
+              // committed metadata before reconciling queued records so its
+              // durable Clear boundary can distinguish pre- and post-Clear rows.
               refreshGeneration += 1;
-              adoptGeneration(message.generation!, state.committedCount, message.sequence ?? 0);
+              generationReady = false;
               initialStorageStateLoaded = true;
             }
             if (message.type === 'changed' || message.type === 'clear') scheduleChangeRefresh();
