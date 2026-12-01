@@ -4,7 +4,7 @@
 
 - **現在のバージョン**: `0.1.0`
 - **最終更新日**: 2026-12-02
-- **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。参考cropとv24 vector specimensの正確な対応は未確認として、現行の視覚検収対象から除外。
+- **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。Issue #203 / [PR #207](https://github.com/puchinya/vscode-guitar-dsl/pull/207) はローカル全ゲートと旧画面比較を完了し、GitHub Required Checks とレビューを確認中。参考cropとv24 vector specimensの正確な対応は未確認として、現行の視覚検収対象から除外。
 
 ## Issue #202: Web Developer Log と Drive 通信ログ
 
@@ -16,7 +16,7 @@
 
 ## Issue #203: Web／VS Code共通UIのVue 3移行と差分レンダリング
 
-- **状態**: 承認済み日本語Implementation Contract comment `7319850658`（SHA-256 `ad3364c44fedd091c31e41b41be70cc05069f98b5104514e70ccea0caf9afc65`、18,096 bytes）に基づき、branch `feature/203-shared-vue-ui` で実装。ローカル必須ゲートを実行し、PR作成前。Issueはopen。
+- **状態**: 承認済み日本語Implementation Contract comment `7319850658`（SHA-256 `ad3364c44fedd091c31e41b41be70cc05069f98b5104514e70ccea0caf9afc65`、18,096 bytes）に基づき、branch `feature/203-shared-vue-ui` で実装。[PR #207](https://github.com/puchinya/vscode-guitar-dsl/pull/207)作成済み。ローカル必須ゲート通過済み、GitHub Required Checks とレビューを確認中。Issueはopen。
 - **実装**: `packages/ui` にPreview、Inspector、Chord Editor、Playback Controls、Practice Guideの共有Vue 3 UIと型付きsnapshot/command境界を追加。Webのsandboxed Preview iframeとVS Code Webviewは一度mountしたVue rootを維持し、通常更新はsnapshotで反映する。楽譜ページは安定keyとSVG内容を比較して変更ページだけ更新し、Inspectorはローカルdraft・入力値・scroll/focusを保つ。VSIXには事前コンパイル済みJS/CSSとVS Code adapterを同梱し、workspace symlinkには依存しない。
 - **表示の維持**: UIの見た目・文言・操作を再設計せず、既存のPreview/Inspector表示、コントロール配置、配色、操作手順を維持。特にCapo欄は既存P145の画面証拠と同じ421pxで64px、600pxで92pxとなるよう、操作状態に依存しないCSS breakpointで旧表示幅を保つ。P145 Preview設定・フォーカス回帰テストは2/2 PASS。
 - **描画証拠**: [Chromium画面](evidence/issue-203/preview-web-chromium.png) と [フレーム記録](evidence/issue-203/preview-frame-trace.json)。1280×720のPlaywright Chromiumで同一文書を編集中に更新し、同じVue root、`document.open()` 0回、76フレームすべてに楽譜SVGがあることを記録。[証拠README](evidence/issue-203/README.md) に手順と制限を記載。
