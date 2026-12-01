@@ -9158,9 +9158,12 @@ test('preserves a pending Preview edit when changing modes', async ({ page }) =>
   await page.goto('/');
   await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
   const preview = page.frameLocator('#score-frame');
-  const initialGeneration = await preview.locator('body').getAttribute('data-preview-generation');
+  const previewBody = preview.locator('body');
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+  const initialGeneration = await previewBody.getAttribute('data-preview-generation');
   await preview.locator('#preview-mode-select').selectOption('edit');
-  await expect.poll(() => preview.locator('body').getAttribute('data-preview-generation'))
+  await expect(previewBody).toHaveAttribute('data-preview-ui-mode', 'edit');
+  await expect.poll(() => previewBody.getAttribute('data-preview-generation'))
     .not.toBe(initialGeneration);
   await preview.locator('#preview-edit-target').selectOption({ index: 0 });
   const editValue = preview.locator('#preview-edit-value');
