@@ -3,7 +3,6 @@ import {
   buildProgressionAuditionPlaybackData,
   compileGuitarDslToHtml
 } from '../../src/render/previewHtml';
-import { renderInspectorHtml } from '../../src/render/inspectorHtml';
 
 const source = [
   'bpm: 120',
@@ -98,17 +97,6 @@ describe('Inspector progression audition', () => {
       midiNotes: event.midiNotes, timeSeconds: event.timeSeconds, durationSeconds: event.durationSeconds
     })), [expectedG]);
     assert.ok(melody.data.events.some(event => event.source === 'melody' && event.timeSeconds === 0));
-  });
-
-  it('resumes Web Audio in the Play click handler before sending the Host request', () => {
-    const html = renderInspectorHtml('en', { kind: 'empty' }, 'vscode-webview://test', 'nonce', 1);
-    const resume = html.indexOf('pendingResume = prepareAudioFromGesture()');
-    const request = html.indexOf('post("progressionPlay", { requestId, userGesture: true');
-    assert.ok(resume >= 0 && request > resume);
-    assert.ok(html.includes('audioContext.resume()'));
-    assert.ok(html.includes('data-audio-state="idle"'));
-    assert.ok(html.includes('progressionAudioStarted'));
-    assert.ok(html.includes('progressionAudioStopped'));
   });
 
   it('keeps Preview playback locked when a lease is present and omits progression controls', () => {

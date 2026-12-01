@@ -15,7 +15,7 @@ import type { ProgressionBars, ProgressionCandidate, ProgressionTarget } from '@
 import { planProgressionEdit, type ProgressionEditOperation } from '@guitardsl/core/progressionSourceEdits';
 import { buildPreviewModel, buildProgressionAuditionPlaybackData } from '@guitardsl/ui/previewHtml';
 import { ProgressionAudioLeaseCoordinator, type ProgressionAudioStartMessage } from '@guitardsl/ui/progressionAudioLease';
-import type { InspectorTabId } from '@guitardsl/ui/inspectorTabs';
+import type { InspectorTabId } from '@guitardsl/ui/vue/model/protocol';
 import type { PageOrientation, PageSize } from '@guitardsl/pdf';
 import type { DocumentIdentity, DocumentSnapshot, StorageKind } from '@guitardsl/document';
 import { SourceEditorSurface } from './editor/sourceEditor';

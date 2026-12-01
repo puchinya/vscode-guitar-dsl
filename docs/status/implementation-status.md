@@ -483,7 +483,7 @@
   - `tests/unit/documentResolver.test.ts`: 移動したドキュメント解決の順序（明示 URI、アクティブ、表示中、最後のドキュメント、開いているドキュメント、なし）
   - `tests/unit/onboarding.test.ts`: テンプレート・サンプルのクイックピックと無題ドキュメントの作成、キャンセル、失敗時のエラー、テンプレートの構文検証とサンプルからの抜粋、`.vscodeignore` による 5 サンプルの同梱
   - `tests/unit/progressionSuggestions.test.ts`, `tests/unit/progressionSourceEdits.test.ts`, `tests/unit/progressionAudition.test.ts`: 固定メジャー / マイナーカタログ、調・メロディ・カポを使った順位付け、同値 `@key` 境界と曖昧な和声の拒否、ソース範囲保持、A/B の譜面表示と音声切替、明示操作までの無再生、反復時の全曲試聴制限
-  - `tests/unit/inspectorController.test.ts`, `tests/unit/inspectorHtml.test.ts`, `tests/unit/inspectorManifest.test.ts`: アクティブ文書の URI / version、空状態、明示表示、冪等性、generation による古い更新の拒否、CSP・ローカライズ・読み取り専用コンテキスト、manifest の単一 Secondary Sidebar View
+  - `tests/unit/inspectorController.test.ts`, `tests/unit/inspectorManifest.test.ts`: アクティブ文書の URI / version、空状態、明示表示、冪等性、generation による古い更新の拒否、manifest の単一 Secondary Sidebar View。Inspector の描画・アクセシビリティ・設定/変数/進行 UI は共有 Vue Surface の `tests/e2e/extension.test.ts` と `web/test/e2e/workspace.spec.ts` で検証
   - `tests/e2e/extension.test.ts`: 遅延したS1のPreview初期化完了後も、同じURI/versionの新しいS2の候補表示・セッションを保持し、古い要求の再描画・自動再生を抑止
 - **テスト実行結果**: **1122 / 1122 件 PASS** (0 failures、2026-10-12)
 

@@ -30,7 +30,7 @@
     "vite": "^8.3.8"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/sync-inspector-script.mjs",
+    "build": "tsc -p tsconfig.json",
     "build:client": "node --import tsx ../../scripts/generate-shared-ui-styles.mjs && npm run build:ui-client --workspace @guitardsl/web"
   }
 }

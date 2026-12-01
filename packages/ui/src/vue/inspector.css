@@ -1,0 +1,80 @@
+
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body { margin: 0; background: var(--vscode-sideBar-background); color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); line-height: 1.45; }
+    main { width: min(100%, 46rem); margin: 0 auto; padding: clamp(12px, 4vw, 22px); }
+    h1 { margin: 0 0 12px; font-size: 1.15em; font-weight: 600; }
+    .inspector-context-tabs { display: flex; gap: 4px; overflow-x: auto; margin: 0 0 12px; border-bottom: 1px solid var(--vscode-panel-border); scrollbar-width: thin; }
+    .inspector-context-tabs button { flex: 0 0 auto; min-width: max-content; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--vscode-foreground); }
+    .inspector-tab-label-compact { display: none; }
+    .inspector-context-tabs button[aria-selected="true"] { border-bottom-color: var(--vscode-focusBorder); font-weight: 600; }
+    .inspector-context-tabs button:disabled { opacity: .5; }
+    h2 { margin: 0 0 8px; font-size: 1em; font-weight: 600; }
+    .status { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--vscode-focusBorder); font-weight: 600; }
+    .description { margin: 0; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+    [hidden] { display: none !important; }
+    section { margin-top: 18px; }
+    fieldset { min-width: 0; margin: 0 0 14px; padding: 0; border: 0; }
+    legend { margin-bottom: 6px; color: var(--vscode-descriptionForeground); font-weight: 600; }
+    .choice-row, .toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
+    button, select { min-height: 30px; padding: 4px 9px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 2px; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font: inherit; }
+    button { cursor: pointer; }
+    button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+    button[aria-pressed="true"] { outline: 1px solid var(--vscode-focusBorder); outline-offset: -2px; }
+    button:focus-visible, select:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
+    button:disabled, select:disabled { cursor: default; opacity: .55; }
+    .candidate-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+    .candidate-list button { display: grid; width: 100%; gap: 4px; min-height: 52px; padding: 9px 10px; text-align: left; background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-editor-background)); color: var(--vscode-foreground); }
+    .candidate-list button[aria-pressed="true"] { background: var(--vscode-list-activeSelectionBackground, var(--vscode-button-secondaryBackground)); color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); }
+    .candidate-chords { font-weight: 600; overflow-wrap: anywhere; }
+    .candidate-rationale { color: var(--vscode-descriptionForeground); font-size: .92em; overflow-wrap: anywhere; }
+    .candidate-list button[aria-pressed="true"] .candidate-rationale { color: inherit; }
+    .toolbar { align-items: center; margin-top: 14px; }
+    .side-group { display: flex; gap: 4px; }
+    .mode-control { display: inline-flex; align-items: center; gap: 6px; }
+    .mode-control select { flex: 1; min-width: 132px; }
+    .speed-control { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+    .speed-control select { min-width: 78px; }
+    .actions { display: flex; gap: 6px; margin-top: 14px; }
+    #progression-apply { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+    #progression-apply:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+    #settings-state h2 { margin-top: 16px; }
+    #settings-heading { margin: 0 0 10px; }
+    .settings-tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--vscode-panel-border); margin-bottom: 12px; }
+    .settings-tab { background: transparent; border: 0; border-bottom: 2px solid transparent; }
+    .settings-tab[aria-selected="true"] { border-bottom-color: var(--vscode-focusBorder); font-weight: 600; }
+    .settings-facts, .settings-control-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; margin: 12px 0; }
+    .settings-fact { display: grid; gap: 2px; min-width: 0; padding: 8px; border: 1px solid var(--vscode-panel-border); overflow-wrap: anywhere; }
+    .settings-fact span, #settings-content h3 { color: var(--vscode-descriptionForeground); }
+    #settings-content h3 { margin: 16px 0 6px; font-size: .92em; font-weight: 600; }
+    .settings-control-grid label { display: grid; gap: 4px; min-width: 0; color: var(--vscode-descriptionForeground); }
+    .settings-control-grid select { width: 100%; }
+    .settings-candidates { display: grid; gap: 6px; }
+    .settings-candidate { display: grid; gap: 4px; width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+    .settings-candidate[aria-pressed="true"] { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+    .settings-candidate-reason { color: var(--vscode-descriptionForeground); }
+    .settings-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .settings-chip { padding: 1px 6px; border: 1px solid var(--vscode-panel-border); border-radius: 3px; font-family: var(--vscode-editor-font-family); }
+    .settings-table-scroll { max-width: 100%; overflow-x: auto; }
+    .settings-table { width: 100%; border-collapse: collapse; }
+    .settings-table th, .settings-table td { padding: 5px 7px; border-bottom: 1px solid var(--vscode-panel-border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    .settings-table.mapping td { font-family: var(--vscode-editor-font-family); }
+    .settings-table .substituted td { color: var(--vscode-editorWarning-foreground); font-weight: 600; }
+    .settings-note, .settings-warning { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+    .settings-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+    .variable-list { display: grid; gap: 4px; max-height: 180px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+    .variable-list button { width: 100%; text-align: left; color: var(--vscode-foreground); }
+    .variable-list button[aria-pressed="true"] { outline: 1px solid var(--vscode-focusBorder); }
+    .variable-form { display: grid; gap: 8px; margin-top: 12px; }
+    .variable-form label { display: grid; gap: 4px; color: var(--vscode-descriptionForeground); }
+    .variable-form input, .variable-form textarea, .variable-form select { width: 100%; min-width: 0; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-widget-border)); padding: 5px; font: inherit; }
+    .variable-meta { margin: 8px 0; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+    .variable-usage-list { display: grid; gap: 3px; max-height: 120px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+    .variable-usage-list button { width: 100%; text-align: left; }
+    .variable-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    #settings-apply { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+    #settings-apply:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+    .error { margin: 10px 0 0; color: var(--vscode-errorForeground); }
+    @media (max-width: 600px) { main { padding: 12px; } .mode-control { flex: 1 1 100%; flex-direction: column; align-items: stretch; } .mode-control select { min-width: 0; width: 100%; box-sizing: border-box; } .speed-control { margin-left: 0; } .toolbar { align-items: stretch; } }
+    @media (max-width: 360px) { .inspector-context-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; overflow: visible; } .inspector-context-tabs button { width: 100%; min-width: 0; padding: 8px 2px; white-space: nowrap; } .inspector-tab-label-full { display: none; } .inspector-tab-label-compact { display: inline; } }

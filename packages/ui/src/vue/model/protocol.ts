@@ -1,4 +1,5 @@
 export type SurfaceKind = 'preview' | 'inspector' | 'chord';
+export type InspectorTabId = 'document' | 'variables' | 'settings' | 'progression';
 
 export interface PreviewIdentity {
   readonly surface: 'preview';
@@ -103,9 +104,9 @@ export interface InspectorSnapshot extends SurfaceSnapshotBase {
   readonly surface: 'inspector';
   readonly identity: InspectorIdentity;
   readonly locale: 'ja' | 'en';
-  readonly activeTab: 'document' | 'variables' | 'settings' | 'progression';
-  readonly availableTabs: readonly ('document' | 'variables' | 'settings' | 'progression')[];
-  readonly disabledTabs?: readonly ('document' | 'variables' | 'settings' | 'progression')[];
+  readonly activeTab: InspectorTabId;
+  readonly availableTabs: readonly InspectorTabId[];
+  readonly disabledTabs?: readonly InspectorTabId[];
   readonly context: InspectorContextSnapshot;
 }
 

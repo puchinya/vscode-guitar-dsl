@@ -572,24 +572,39 @@ try {
         state.driveRowClick.defaultPrevented = event.defaultPrevented;
       }, { capture: true });
     });
-    await click('.drive-library-entry[data-file-id="safari-copy"]');
+    const driveRowSelector = '.drive-library-entry[data-file-id="safari-copy"]';
+    let driveRowActivation = 'WebDriver click';
     try {
+      await click(driveRowSelector);
       await waitUntil(async () => await driver.executeScript(() => window.__guitarDslReadSource?.().includes('Safari Drive mock')),
-        'Opening the imported Drive copy did not load the score.');
+        'Opening the imported Drive copy did not load the score.', 1_500);
     } catch (error) {
-      const driveRequestTrace = await driver.executeScript(start => window.__guitardslSafariSmoke.driveRequests
-        .slice(start).map(({ method, path }) => ({ method, path })).slice(-12), driveRequestStart);
-      throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), { details: { driveRequestTrace } });
+      const clickEvidence = await driver.executeScript(() => window.__guitardslSafariSmoke?.driveRowClick);
+      if (clickEvidence?.count !== 0) {
+        const driveRequestTrace = await driver.executeScript(start => window.__guitardslSafariSmoke.driveRequests
+          .slice(start).map(({ method, path }) => ({ method, path })).slice(-12), driveRequestStart);
+        throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), {
+          details: { driveRequestTrace, driveRowActivation, clickEvidence }
+        });
+      }
+      driveRowActivation = 'WebDriver Enter after click delivered no event';
+      await driver.findElement(By.css(driveRowSelector)).sendKeys(Key.ENTER);
+      await waitUntil(async () => await driver.executeScript(() => window.__guitarDslReadSource?.().includes('Safari Drive mock')),
+        'Opening the imported Drive copy by keyboard did not load the score.');
     }
     const details = await driver.executeScript(() => ({
       tokenRequests: window.__guitardslSafariSmoke.tokenRequests,
       pickerOpened: window.__guitardslSafariSmoke.pickerOpened,
-      driveRequests: window.__guitardslSafariSmoke.driveRequests
+      driveRequests: window.__guitardslSafariSmoke.driveRequests,
+      driveRowClick: window.__guitardslSafariSmoke.driveRowClick
     }));
     if (details.tokenRequests < 1 || !details.pickerOpened || !details.driveRequests.some(request => request.path === '/drive/v3/files/safari-file')) {
       throw new Error(`Mocked OAuth/Picker/Drive path was incomplete: ${JSON.stringify(details)}`);
     }
-    return { tokenRequests: details.tokenRequests, pickerOpened: details.pickerOpened, driveApiRequests: details.driveRequests.length, productionDrive: 'NOT RUN' };
+    return {
+      tokenRequests: details.tokenRequests, pickerOpened: details.pickerOpened, driveApiRequests: details.driveRequests.length,
+      driveRowActivation, driveRowClick: details.driveRowClick, productionDrive: 'NOT RUN'
+    };
   });
 } catch (error) {
   failed = true;
