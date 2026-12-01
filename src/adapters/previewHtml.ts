@@ -13,6 +13,7 @@ export function compileGuitarDslToHtml(dslContent: string, options?: CompileHtml
 
 export {
   buildProgressionAuditionPlaybackData,
+  buildPreviewModel,
   isPreviewFocusControl,
   isPreviewLayoutFocusControl,
   renderPracticeGuidePanel
@@ -26,3 +27,4 @@ export type {
   ProgressionAuditionPlaybackResult,
   ScoreFontUris
 } from '@guitardsl/ui/previewHtml';
+export type { PreviewModel } from '@guitardsl/ui/vue/model/preview';

@@ -1,5 +1,6 @@
 import type { DocumentIdentity, StorageKind } from '@guitardsl/document';
 import type { PwaUpdateSnapshot } from '../pwa/registerPwa';
+import type { InspectorSnapshot, InspectorIdentity, SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
 
 export type WorkspaceViewMode = 'source' | 'split' | 'score';
 export type WorkspaceLocale = 'en' | 'ja';
@@ -116,6 +117,7 @@ export interface WorkspaceViewSnapshot {
   cursorPosition?: string;
   previewStatus?: string;
   previewFailed: boolean;
+  inspector?: InspectorSnapshot;
   driveBusy: boolean;
   saveDisabled: boolean;
   pwa: Readonly<PwaUpdateSnapshot>;
@@ -187,6 +189,6 @@ export interface WebWorkspaceController {
 export interface WorkspaceHostBindings {
   mountSourceEditor(container: HTMLElement): void;
   mountScoreFrame(frame: HTMLIFrameElement): void;
-  mountInspectorHosts(hosts: { content: HTMLElement; tabs: HTMLElement; settings: HTMLElement; settingsLabels: HTMLElement }): void;
+  dispatchInspectorAction(action: SurfaceAction, identity: InspectorIdentity): void;
   requestContextMenu(request: WorkspaceContextMenuRequest): void;
 }

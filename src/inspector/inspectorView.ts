@@ -1,14 +1,14 @@
-import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
-import { getMessages, type SupportedLocale } from '../i18n';
-import { renderInspectorHtml } from '../render/inspectorHtml';
+import { getMessages, getScoreSettingsEditorMessages, type SupportedLocale } from '../i18n';
+import { renderSurfaceShell, VSCodeSurfaceHost } from '../adapters/vscodeSurface';
 import type { InspectorContext, InspectorPresentation } from './inspectorController';
+import type { InspectorSnapshot, InspectorIdentity, SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
 
 /** Internal E2E probe for the resolved production view; not used by runtime behavior. */
 export const inspectorViewTestProbe: {
   resolvedView?: vscode.WebviewView;
   ready?: boolean;
-  transformHtml?: (html: string) => string;
+  isCurrentSnapshotApplied?: () => boolean;
   getContext?: () => InspectorContext;
   getGeneration?: () => number;
   dispatchMessage?: (message: unknown) => boolean | Promise<boolean>;
@@ -25,6 +25,9 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
   private handleMessage: (message: unknown) => boolean | Promise<boolean> = () => false;
   private noteGeneration: (generation: number) => void = () => {};
   private onViewDisposed: () => void = () => {};
+  private surfaceHost: VSCodeSurfaceHost | undefined;
+  private activeTab: InspectorSnapshot['activeTab'] = 'document';
+  private shellInitialized = false;
 
   constructor(private readonly locale: SupportedLocale, private readonly extensionUri: vscode.Uri) {}
 
@@ -37,6 +40,7 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
   ): void {
     this.getContext = getContext;
     inspectorViewTestProbe.getContext = getContext;
+    inspectorViewTestProbe.isCurrentSnapshotApplied = () => this.isCurrentSnapshotApplied();
     this.handleMessage = handleMessage;
     inspectorViewTestProbe.getGeneration = () => this.generation;
     inspectorViewTestProbe.dispatchMessage = message => this.handleMessage(message);
@@ -52,23 +56,30 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
     if (this.view) this.releaseView(this.view);
     this.view = webviewView;
     this.viewReady = false;
+    this.shellInitialized = false;
     inspectorViewTestProbe.resolvedView = webviewView;
     inspectorViewTestProbe.ready = false;
     webviewView.webview.options = {
       enableScripts: true,
-      localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')]
+      localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media', 'ui'), vscode.Uri.joinPath(this.extensionUri, 'media', 'fonts')]
     };
+    this.surfaceHost = new VSCodeSurfaceHost('inspector', webviewView.webview, message => {
+      void this.handleSurfaceAction(message.identity as InspectorIdentity, message.action);
+    });
     this.viewSubscriptions = [
       webviewView.onDidChangeVisibility(() => {
         if (webviewView.visible) this.render();
       }),
       webviewView.webview.onDidReceiveMessage(message => {
-        if (isReadyMessage(message)) {
-          this.viewReady = true;
-          inspectorViewTestProbe.ready = true;
-          this.replayCurrentContext();
+        if (isSurfaceMessage(message)) {
+          this.surfaceHost?.handle(message);
+          if ((message as { type?: unknown }).type === 'snapshotApplied') {
+            this.viewReady = true;
+            inspectorViewTestProbe.ready = true;
+          }
+          return;
         }
-        else void this.handleMessage(message);
+        void this.handleMessage(message);
       }),
       webviewView.onDidDispose(() => this.releaseView(webviewView))
     ];
@@ -85,7 +96,7 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
   show(preserveFocus: boolean): boolean {
     if (!this.view) return false;
     this.view.show(preserveFocus);
-    if (!this.viewReady) this.render();
+    if (!this.viewReady) this.surfaceHost?.retry();
     return true;
   }
 
@@ -100,24 +111,17 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
     if (this.view) this.releaseView(this.view);
     if (inspectorViewTestProbe.getGeneration) inspectorViewTestProbe.getGeneration = undefined;
     if (inspectorViewTestProbe.dispatchMessage) inspectorViewTestProbe.dispatchMessage = undefined;
+    if (inspectorViewTestProbe.isCurrentSnapshotApplied) inspectorViewTestProbe.isCurrentSnapshotApplied = undefined;
   }
 
   private render(): void {
     if (!this.view || this.disposed) return;
-    const nonce = randomBytes(16).toString('base64');
-    const settingsScriptUri = this.view.webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'media', 'inspectorSettings.js')
-    ).toString();
-    const html = renderInspectorHtml(
-      this.locale,
-      this.getContext(),
-      this.view.webview.cspSource,
-      nonce,
-      this.generation,
-      settingsScriptUri,
-      this.getProgressionTabAvailable()
-    );
-    this.view.webview.html = inspectorViewTestProbe.transformHtml?.(html) ?? html;
+    if (!this.shellInitialized) {
+      const shell = renderSurfaceShell(this.view.webview, this.extensionUri, 'inspector');
+      this.view.webview.html = shell;
+      this.shellInitialized = true;
+    }
+    this.postCurrentContext();
   }
 
   private replayCurrentContext(): void {
@@ -130,33 +134,125 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
   private postCurrentContext(): void {
     if (!this.view || this.disposed) return;
     const context = this.getContext();
-    const webviewContext = context.kind === 'document' ? { kind: 'document' } : context;
     const messages = getMessages(this.locale);
-    const documentUri = context.kind === 'empty' ? '' : context.uri;
-    const documentVersion = context.kind === 'empty' ? -1 : context.version;
+    const uri = context.kind === 'empty' ? '' : context.uri;
+    const version = context.kind === 'empty' ? -1 : context.version;
+    const identity: InspectorIdentity = {
+      surface: 'inspector', documentUri: uri, documentVersion: version,
+      inspectorGeneration: this.generation,
+      ...(context.kind !== 'empty' && context.kind !== 'document' ? { sessionGeneration: context.sessionGeneration } : {})
+    };
+    const status = context.kind === 'document' ? messages.inspectorDocumentStatus
+      : context.kind === 'progression' ? messages.uiProgressionTitle
+        : context.kind === 'variables' ? messages.inspectorVariablesTitle
+          : context.kind === 'settings' ? context.status : messages.inspectorEmptyStatus;
+    const description = context.kind === 'document' ? messages.inspectorDocumentDescription
+      : context.kind === 'progression' ? messages.uiProgressionDescription
+        : context.kind === 'variables' ? messages.inspectorVariablesDescription
+          : context.kind === 'settings' ? context.description : messages.inspectorEmptyDescription;
+    const snapshotContext = makeContextSnapshot(context, status, description, this.locale);
+    const availableTabs: InspectorSnapshot['availableTabs'] = ['document', 'variables', 'settings', 'progression'];
+    const disabledTabs: NonNullable<InspectorSnapshot['disabledTabs']> = [
+      ...(context.kind === 'empty' ? ['document', 'variables', 'settings'] as const : []),
+      ...(!this.getProgressionTabAvailable() && context.kind !== 'progression' ? ['progression'] as const : [])
+    ];
+    this.activeTab = context.kind === 'variables' ? 'variables' : context.kind === 'settings' ? 'settings'
+      : context.kind === 'progression' ? 'progression' : context.kind === 'empty' ? 'document' : this.activeTab;
+    const snapshot = {
+      surface: 'inspector', identity, locale: this.locale, activeTab: this.activeTab, availableTabs, disabledTabs,
+      context: snapshotContext, labels: inspectorLabels(messages, this.locale),
+      surfaceEpoch: '', attemptId: '', revision: this.generation
+    } satisfies InspectorSnapshot;
+    this.surfaceHost?.set({ surface: 'inspector', identity, content: snapshot as unknown as Record<string, unknown> });
+  }
+
+  private isCurrentSnapshotApplied(): boolean {
+    const context = this.getContext();
+    const identity: InspectorIdentity = {
+      surface: 'inspector',
+      documentUri: context.kind === 'empty' ? '' : context.uri,
+      documentVersion: context.kind === 'empty' ? -1 : context.version,
+      inspectorGeneration: this.generation,
+      ...(context.kind !== 'empty' && context.kind !== 'document' ? { sessionGeneration: context.sessionGeneration } : {})
+    };
+    return this.surfaceHost?.isApplied(identity) ?? false;
+  }
+
+  private async handleSurfaceAction(identity: InspectorIdentity, action: SurfaceAction): Promise<void> {
+    const context = this.getContext();
+    const uri = context.kind === 'empty' ? '' : context.uri;
+    const version = context.kind === 'empty' ? -1 : context.version;
+    if (identity.documentUri !== uri || identity.documentVersion !== version
+      || identity.inspectorGeneration !== this.generation) return;
     const sessionGeneration = context.kind === 'empty' || context.kind === 'document' ? undefined : context.sessionGeneration;
-    void this.view.webview.postMessage({
-      command: 'setContext',
-      generation: this.generation,
-      kind: context.kind,
-      context: webviewContext,
-      documentUri,
-      documentVersion,
-      sessionGeneration,
-      progressionTabAvailable: this.getProgressionTabAvailable(),
-      status: context.kind === 'document' ? messages.inspectorDocumentStatus
-        : context.kind === 'progression' ? messages.uiProgressionTitle
-          : context.kind === 'settings' ? context.status : messages.inspectorEmptyStatus,
-      description: context.kind === 'document'
-        ? messages.inspectorDocumentDescription
-        : context.kind === 'progression' ? messages.uiProgressionDescription
-          : context.kind === 'settings' ? context.description : messages.inspectorEmptyDescription
-    });
+    if (identity.sessionGeneration !== sessionGeneration) return;
+    const base = { generation: this.generation, documentUri: uri, documentVersion: version,
+      sessionUri: uri, sessionVersion: version, ...(sessionGeneration === undefined ? {} : { sessionGeneration }) };
+    const payload = action.payload ?? {};
+    if (action.command === 'variables.apply' && context.kind === 'variables') {
+      const draft = variablesDraftFromOperation(payload.operation);
+      if (!draft) return;
+      const draftRevision = context.draftRevision + 1;
+      await this.handleMessage({ ...base, revision: context.revision, draftRevision, draft, command: 'variablesDraft' });
+      await this.handleMessage({ ...base, revision: context.revision, draftRevision, command: 'variablesApply' });
+      return;
+    }
+    let message: Record<string, unknown> | undefined;
+    if (action.command === 'inspector.tab' && typeof payload.tab === 'string'
+      && ['document', 'variables', 'settings', 'progression'].includes(payload.tab)) {
+      this.activeTab = payload.tab as InspectorSnapshot['activeTab'];
+      message = { ...base, command: 'inspectorSelectTab', tab: payload.tab };
+    } else if (action.command.startsWith('variables.') && context.kind === 'variables') {
+      const variablesCommand: Record<string, string> = {
+        'variables.apply': 'variablesApply', 'variables.cancel': 'variablesCancel',
+        'variables.jump': 'variablesJump', 'variables.select': 'variablesSelect'
+      };
+      const command = variablesCommand[action.command];
+      if (command) message = { ...base, revision: context.revision, draftRevision: payload.draftRevision,
+        ...payload, command };
+    } else if (action.command.startsWith('settings.') && context.kind === 'settings') {
+      const setting = action.command.slice('settings.'.length);
+      const commands: Record<string, string> = {
+        section: 'settingsSelectSection', capo: 'settingsSelectCapo', beginnerCapo: 'settingsSelectBeginnerCapo',
+        barrePolicy: 'settingsSetBarrePolicy', semitones: 'settingsSetSemitones', capoMode: 'settingsSetTransposeCapoMode',
+        apply: 'settingsApply', cancel: 'settingsCancel'
+      };
+      const command = commands[setting];
+      const section = context.section;
+      if (command) message = { ...base, revision: context.revision, section, command,
+        ...(setting === 'section' ? { nextSection: payload.value } : {}),
+        ...(setting === 'capo' ? { capo: payload.value } : {}),
+        ...(setting === 'beginnerCapo' ? { capo: payload.value } : {}),
+        ...(setting === 'barrePolicy' ? { policy: payload.value } : {}),
+        ...(setting === 'semitones' ? { semitones: payload.value } : {}),
+        ...(setting === 'capoMode' ? { mode: payload.value, capo: payload.capo } : {}) };
+    } else if (action.command.startsWith('progression.') && context.kind === 'progression') {
+      const commands: Record<string, string> = {
+        bars: 'progressionSetBars', operation: 'progressionSetOperation', select: 'progressionCandidateChanged',
+        auditionMode: 'progressionAuditionModeChanged', speed: 'progressionSpeedChanged', side: 'progressionSideChanged',
+        play: 'progressionPlay', stop: 'progressionStop', apply: 'progressionApply', cancel: 'progressionDismiss'
+      };
+      const command = commands[action.command.slice('progression.'.length)];
+      if (command) message = { ...base, sessionGeneration, command,
+        selectedCandidateId: context.selectedCandidateId,
+        ...(action.command.endsWith('.bars') ? { bars: payload.value } : {}),
+        ...(action.command.endsWith('.operation') ? { operation: payload.value } : {}),
+        ...(action.command.endsWith('.select') ? { candidateId: payload.id, selectedCandidateId: payload.id } : {}),
+        ...(action.command.endsWith('.auditionMode') ? { mode: payload.value } : {}),
+        ...(action.command.endsWith('.speed') ? { speed: payload.value } : {}),
+        ...(action.command.endsWith('.side') ? { side: payload.value } : {}) };
+    }
+    if (!message) return;
+    await this.handleMessage(message);
+    if (action.command === 'inspector.tab') this.postCurrentContext();
   }
 
   private releaseView(view: vscode.WebviewView): void {
     if (this.view !== view) return;
     this.view = undefined;
+    this.shellInitialized = false;
+    this.surfaceHost?.dispose();
+    this.surfaceHost = undefined;
     this.viewReady = false;
     this.onViewDisposed();
     if (inspectorViewTestProbe.resolvedView === view) {
@@ -174,4 +270,147 @@ function isReadyMessage(message: unknown): message is { command: 'ready' } {
     && message !== null
     && 'command' in message
     && message.command === 'ready';
+}
+
+function variablesDraftFromOperation(value: unknown): { name: string; value: string; operation: string; reference: string } | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const operation = value as Record<string, unknown>;
+  if (operation.kind === 'add' && typeof operation.name === 'string' && typeof operation.value === 'string') {
+    return { name: operation.name, value: operation.value, operation: 'add', reference: '' };
+  }
+  if (operation.kind === 'editGlobal' && typeof operation.name === 'string' && typeof operation.value === 'string') {
+    return { name: operation.name, value: operation.value, operation: 'editGlobal', reference: '' };
+  }
+  if ((operation.kind === 'rename' || operation.kind === 'clone')
+    && typeof operation.name === 'string' && typeof operation.newName === 'string') {
+    return { name: operation.newName, value: '', operation: operation.kind, reference: '' };
+  }
+  if (operation.kind === 'deleteUnused' && typeof operation.name === 'string') {
+    return { name: operation.name, value: '', operation: 'deleteUnused', reference: '' };
+  }
+  if (operation.kind === 'detachLocal' && typeof operation.name === 'string'
+    && typeof operation.line === 'number' && Number.isSafeInteger(operation.line)
+    && typeof operation.startCol === 'number' && Number.isSafeInteger(operation.startCol)
+    && typeof operation.endCol === 'number' && Number.isSafeInteger(operation.endCol)
+    && (operation.value === undefined || typeof operation.value === 'string')) {
+    return { name: operation.name, value: typeof operation.value === 'string' ? operation.value : '',
+      operation: 'detachLocal', reference: [operation.line, operation.startCol, operation.endCol].join(':') };
+  }
+  return undefined;
+}
+
+function isSurfaceMessage(message: unknown): message is Record<string, unknown> {
+  return !!message && typeof message === 'object' && (message as Record<string, unknown>).surface === 'inspector'
+    && ['surfaceReady', 'snapshotApplied', 'action'].includes(String((message as Record<string, unknown>).type));
+}
+
+function makeContextSnapshot(context: InspectorContext, status: string, description: string, locale: SupportedLocale): InspectorSnapshot['context'] {
+  const messages = getMessages(locale);
+  const settingsMessages = getScoreSettingsEditorMessages(locale);
+  if (context.kind === 'empty') return { kind: 'empty', status, description };
+  if (context.kind === 'document') return { kind: 'document', status, description, values: [] };
+  if (context.kind === 'variables') return {
+    kind: 'variables', status, description, draftRevision: context.draftRevision,
+    ...(context.selectedName ? { selectedName: context.selectedName } : {}),
+    ...(context.requiresReferenceChoice ? { requiresReferenceChoice: true } : {}),
+    ...(context.referenceSelection ? { referenceSelection: context.referenceSelection } : {}),
+    ...(context.error ? { error: context.error } : {}),
+    variables: context.definitions.map(item => ({
+      name: item.name, value: item.value, line: item.line, nameStartCol: item.nameStartCol, nameEndCol: item.nameEndCol,
+      valid: item.valid, duplicate: item.duplicate, allowedContexts: item.allowedContexts,
+      usageCount: item.usageLocations.length,
+      directReferences: item.directReferences.map(reference => ({ line: reference.line, startCol: reference.startCol,
+        endCol: reference.endCol, kind: reference.kind, ...(reference.via ? { via: reference.via } : {}),
+        ...(reference.ownerName ? { ownerName: reference.ownerName } : {}) })),
+      references: item.usageLocations.map(reference => ({ line: reference.line, startCol: reference.startCol,
+        endCol: reference.endCol, kind: reference.kind, ...(reference.via ? { via: reference.via } : {}),
+        ...(reference.ownerName ? { ownerName: reference.ownerName } : {}) }))
+    }))
+  };
+  if (context.kind === 'progression') return {
+    kind: 'progression', status, description, bars: context.target.bars, operation: context.target.operation,
+    candidates: context.candidates.map(candidate => ({ id: candidate.id,
+      label: candidate.chords.join(' → '), detail: [candidate.scoreText, candidate.rationale].filter(Boolean).join(' · ') })),
+    selectedCandidateId: context.selectedCandidateId, auditionMode: context.auditionMode, side: context.side,
+    speed: context.auditionSpeed, error: context.error, audioStatus: context.loading ? messages.uiProgressionAudioStarting : messages.uiProgressionAudioStopped,
+    busy: context.loading
+  };
+
+  const model = (context.model && typeof context.model === 'object' ? context.model : {}) as Record<string, unknown>;
+  const sectionOptions = context.sections.map(section => ({ value: section.id, label: section.title }));
+  const fields: { id: string; label: string; value: string | boolean; options?: readonly { value: string; label: string }[] }[] = [
+    { id: 'section', label: settingsMessages.panelTitle, value: context.section, options: sectionOptions }
+  ];
+  const candidates = Array.isArray(model.candidates) ? model.candidates as Array<Record<string, unknown>> : [];
+  if (context.section === 'capo') fields.push({ id: 'capo', label: settingsMessages.selectedCapo,
+    value: String(model.selectedCapo ?? 0) });
+  else if (context.section === 'beginner') {
+    fields.push({ id: 'barrePolicy', label: settingsMessages.barreChords, value: String(model.barrePolicy ?? 'forbid'),
+      options: [{ value: 'allow', label: settingsMessages.barreAllow }, { value: 'forbid', label: settingsMessages.barreForbid }] });
+    fields.push({ id: 'beginnerCapo', label: settingsMessages.capo, value: model.selectedCapo === null ? 'auto' : String(model.selectedCapo ?? 'auto'),
+      options: [{ value: 'auto', label: settingsMessages.capoAuto }, ...candidates.map(candidate => ({
+        value: String(candidate.capo), label: `${candidate.capo}${candidate.supported ? '' : ` — ${settingsMessages.unsupported}`}`
+      }))] });
+  } else {
+    const range = Array.isArray(model.semitoneRange) ? model.semitoneRange as number[] : [-12, 12];
+    fields.push({ id: 'semitones', label: settingsMessages.semitones, value: String(model.semitones ?? 0), options: Array.from(
+      { length: Math.max(0, range[1] - range[0] + 1) }, (_, index) => range[0] + index
+    ).map(value => ({ value: String(value), label: `${value > 0 ? '+' : ''}${value}` })) });
+    const keyOptions = Array.isArray(model.keyOptions) ? model.keyOptions as Array<{ semitones: number; key: string }> : [];
+    if (keyOptions.length) fields.push({ id: 'targetKey', label: settingsMessages.targetKey, value: String(model.semitones ?? 0),
+      options: keyOptions.map(option => ({ value: String(option.semitones), label: `${option.key} (${option.semitones > 0 ? '+' : ''}${option.semitones})` })) });
+    fields.push({ id: 'capoMode', label: settingsMessages.capoPolicy, value: String(model.capoMode ?? 'keep'),
+      options: [{ value: 'keep', label: settingsMessages.capoKeep }, { value: 'recommended', label: settingsMessages.capoRecommended },
+        { value: 'explicit', label: settingsMessages.capoExplicit }] });
+    fields.push({ id: 'capo', label: settingsMessages.targetCapo, value: String(model.explicitCapo ?? 0), options: Array.from(
+      { length: 13 }, (_, value) => ({ value: String(value), label: String(value) })
+    ) });
+  }
+  return { kind: 'settings', status, description, sections: [{ id: context.section, label: context.sections.find(section => section.id === context.section)?.title ?? context.section, fields }],
+    details: { ...model, candidates } };
+}
+
+function inspectorLabels(messages: ReturnType<typeof getMessages>, locale: SupportedLocale): Readonly<Record<string, string>> {
+  const settings = getScoreSettingsEditorMessages(locale);
+  return {
+    document: messages.inspectorTabDocument, variables: messages.inspectorTabVariables,
+    settings: messages.inspectorTabSettings, progression: messages.inspectorTabProgression,
+    documentCompact: messages.inspectorTabDocumentCompact, variablesCompact: messages.inspectorTabVariablesCompact,
+    settingsCompact: messages.inspectorTabSettingsCompact, progressionCompact: messages.inspectorTabProgressionCompact,
+    heading: messages.inspectorHeading, inspectorTablistLabel: messages.inspectorTablistLabel,
+    progressionTitle: messages.uiProgressionTitle, lengthPrompt: messages.progressionLengthPrompt,
+    lengthFour: messages.progressionLengthFour, lengthEight: messages.progressionLengthEight,
+    lengthSixteen: messages.progressionLengthSixteen, candidates: messages.progressionCandidatePrompt,
+    repeatNotice: messages.uiProgressionRepeatNotice, chord: messages.uiProgressionChord,
+    barsLabel: messages.uiProgressionBars, melody: messages.uiProgressionWithMelody,
+    song: messages.uiProgressionFullSong, sideA: messages.uiProgressionSideA,
+    sideB: messages.uiProgressionSideB,
+    apply: locale === 'ja' ? '適用' : 'Apply', applyToDsl: messages.uiProgressionApply,
+    cancel: locale === 'ja' ? 'キャンセル' : 'Cancel', name: messages.inspectorVariableName,
+    value: messages.inspectorVariableValue, usage: messages.inspectorVariableUsage,
+    variablesDirect: messages.inspectorVariableDirect, variablesIndirect: messages.inspectorVariableIndirect,
+    variablesContexts: messages.inspectorVariableContexts,
+    jump: messages.inspectorVariableJump, noVariables: messages.inspectorVariableChoose,
+    bars: messages.uiProgressionBars, operation: messages.progressionOperationPrompt,
+    replace: messages.progressionReplace, append: messages.progressionAppend,
+    auditionMode: messages.uiProgressionAuditionMode, speed: messages.uiProgressionSpeed,
+    side: locale === 'ja' ? '比較' : 'Side', audition: messages.uiProgressionAudition,
+    play: messages.uiProgressionAudition, stop: messages.uiStop,
+    settingsApply: settings.apply, settingsClose: settings.close,
+    settingsCurrentCapo: settings.currentCapo, settingsSelectedCapo: settings.selectedCapo,
+    settingsRecommendedCapo: settings.recommendedCapo, settingsCurrentVocabulary: settings.currentVocabulary,
+    settingsTargetVocabulary: settings.targetVocabulary, settingsUnresolvedChords: settings.unresolvedChords,
+    settingsCandidates: settings.selectable, settingsBeginnerNote: settings.beginnerNote,
+    settingsTransposeNote: settings.transposeNote, settingsCurrentKey: settings.currentKey,
+    settingsTargetKey: settings.targetKey, settingsCurrentPlayability: settings.currentPlayability,
+    settingsTargetPlayability: settings.targetPlayability, settingsColCapoChord: settings.colCapoChord,
+    settingsColCapo: settings.colCapo, settingsColScore: settings.colScore, settingsColLevel: settings.colLevel,
+    settingsColStatus: settings.colStatus, settingsSubstituted: settings.substituted,
+    settingsPanelTitle: settings.panelTitle, settingsBarreChords: settings.barreChords,
+    settingsBarreAllow: settings.barreAllow, settingsBarreForbid: settings.barreForbid,
+    settingsCapoAuto: settings.capoAuto, settingsCapoKeep: settings.capoKeep,
+    settingsCapoRecommended: settings.capoRecommended, settingsCapoExplicit: settings.capoExplicit,
+    settingsCapoPolicy: settings.capoPolicy, settingsSemitones: settings.semitones,
+    settingsApplyConfirm: settings.confirmApply
+  };
 }

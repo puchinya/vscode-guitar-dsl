@@ -16,6 +16,15 @@ interface DevToolsResponse {
   readonly error?: { readonly message?: string };
 }
 
+const DEVTOOLS_TIMEOUT_MS = 10000;
+
+class DevToolsTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DevToolsTimeoutError';
+  }
+}
+
 function getTargets(port: number): Promise<DevToolsTarget[]> {
   return new Promise((resolve, reject) => {
     const request = http.get({ host: '127.0.0.1', port, path: '/json/list' }, response => {
@@ -101,7 +110,8 @@ async function waitForPreviewTarget(port: number, expectedDocumentUri?: string):
           return state.ready === true && (!expectedDocumentUri || state.uri === expectedDocumentUri);
         });
         if (containsPreviewDom) return candidate;
-      } catch {
+      } catch (error) {
+        if (error instanceof DevToolsTimeoutError) throw error;
         // A webview may be shutting down while a different Preview target is opening.
       }
     }
@@ -415,9 +425,12 @@ export async function evaluateInspectorWebview<T>(expression: string): Promise<T
   for (let attempt = 0; attempt < 40; attempt++) {
     const targets = await getTargets(port);
     lastTargetSummary = targets.map(item => `${item.type}:${item.title}:${item.url.slice(0, 180)}`);
-    inspectorTargets = targets.filter(item => item.type === 'iframe'
-      && item.url.includes('purpose=webviewView')
+    const extensionWebviews = targets.filter(item => item.type === 'iframe'
       && item.url.includes('extensionId=puchinya.vscode-guitar-dsl'));
+    const tagged = extensionWebviews.filter(item => item.url.includes('purpose=webviewView'));
+    for (const candidate of tagged.length > 0 ? tagged : extensionWebviews) {
+      if (await targetContainsInspectorDom(candidate)) inspectorTargets.push(candidate);
+    }
     if (inspectorTargets.length === 1) break;
     await new Promise(resolve => setTimeout(resolve, 50));
   }
@@ -481,6 +494,36 @@ export async function evaluateInspectorWebview<T>(expression: string): Promise<T
     const value = (response.result as { value?: unknown } | undefined)?.value;
     return value as T;
   });
+}
+
+async function targetContainsInspectorDom(target: DevToolsTarget): Promise<boolean> {
+  try {
+    return await withDevToolsTarget(target, async send => {
+      await send('Runtime.enable');
+      const tree = await send('Page.getFrameTree');
+      const frames: string[] = [];
+      const visit = (node: Record<string, unknown>): void => {
+        const frame = node.frame as { id?: string } | undefined;
+        if (frame?.id) frames.push(frame.id);
+        if (Array.isArray(node.childFrames)) node.childFrames.forEach(child => visit(child as Record<string, unknown>));
+      };
+      if (tree.frameTree) visit(tree.frameTree as Record<string, unknown>);
+      for (const frameId of frames) {
+        try {
+          const isolated = await send('Page.createIsolatedWorld', { frameId, worldName: 'guitardsl-e2e-target-probe' });
+          const contextId = isolated.executionContextId;
+          if (typeof contextId !== 'number') continue;
+          const result = await send('Runtime.evaluate', { contextId,
+            expression: "!!document.querySelector('#surface-root[data-surface=inspector]') && !!document.getElementById('inspector-context-tabs') && !!document.getElementById('inspector-state')",
+            returnByValue: true });
+          if ((result.result as { value?: unknown } | undefined)?.value === true) return true;
+        } catch { /* Check another frame in this webview target. */ }
+      }
+      return false;
+    });
+  } catch {
+    return false;
+  }
 }
 
 async function evaluatePreviewTarget<T>(target: DevToolsTarget, expression: string): Promise<T> {
@@ -1081,12 +1124,39 @@ export async function resizeActiveEditorGroupToWidth(targetWidth: number): Promi
 async function withDevToolsTarget<T>(target: DevToolsTarget, run: (send: SendDevToolsCommand) => Promise<T>): Promise<T> {
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise<void>((resolve, reject) => {
-    socket.addEventListener('open', () => resolve(), { once: true });
-    socket.addEventListener('error', () => reject(new Error(`Could not connect to DevTools target: ${target.title}`)), { once: true });
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      socket.close();
+      reject(new DevToolsTimeoutError(`Timed out connecting to DevTools target: ${target.title}`));
+    }, DEVTOOLS_TIMEOUT_MS);
+    socket.addEventListener('open', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve();
+    }, { once: true });
+    socket.addEventListener('error', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      reject(new Error(`Could not connect to DevTools target: ${target.title}`));
+    }, { once: true });
+    socket.addEventListener('close', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      reject(new Error(`DevTools target closed before connecting: ${target.title}`));
+    }, { once: true });
   });
 
   let nextId = 0;
-  const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }>();
+  const pending = new Map<number, {
+    resolve: (value: Record<string, unknown>) => void;
+    reject: (error: Error) => void;
+    timeout: ReturnType<typeof setTimeout>;
+  }>();
   socket.addEventListener('message', event => {
     let message: DevToolsResponse;
     try {
@@ -1098,15 +1168,37 @@ async function withDevToolsTarget<T>(target: DevToolsTarget, run: (send: SendDev
     const handler = pending.get(message.id);
     if (!handler) return;
     pending.delete(message.id);
+    clearTimeout(handler.timeout);
     if (message.error) handler.reject(new Error(message.error.message ?? 'DevTools command failed'));
     else handler.resolve(message.result ?? {});
+  });
+  socket.addEventListener('close', () => {
+    for (const [id, handler] of pending) {
+      pending.delete(id);
+      clearTimeout(handler.timeout);
+      handler.reject(new Error('DevTools connection closed before the command completed'));
+    }
   });
 
   const send: SendDevToolsCommand = (method, params = {}) => {
     const id = ++nextId;
     return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject: error => reject(new Error(`${method}: ${error.message}`)) });
-      socket.send(JSON.stringify({ id, method, params }));
+      const timeout = setTimeout(() => {
+        if (!pending.delete(id)) return;
+        reject(new DevToolsTimeoutError(`${method}: DevTools response timed out after ${DEVTOOLS_TIMEOUT_MS}ms`));
+      }, DEVTOOLS_TIMEOUT_MS);
+      pending.set(id, {
+        resolve,
+        reject: error => reject(new Error(`${method}: ${error.message}`)),
+        timeout
+      });
+      try {
+        socket.send(JSON.stringify({ id, method, params }));
+      } catch (error) {
+        pending.delete(id);
+        clearTimeout(timeout);
+        reject(new Error(`${method}: ${error instanceof Error ? error.message : String(error)}`));
+      }
     });
   };
 

@@ -104,6 +104,20 @@ async function pageDiagnostics() {
     inspectorTabs: Array.from(document.querySelectorAll('#inspector-tabs-host [role="tab"]'), tab => ({
       id: tab.id, label: tab.textContent?.trim(), selected: tab.getAttribute('aria-selected')
     })),
+    driveEntries: Array.from(document.querySelectorAll('.drive-library-entry'), entry => {
+      const button = entry;
+      const bounds = button.getBoundingClientRect();
+      return {
+        text: button.textContent?.trim(), fileId: button.dataset.fileId, parentId: button.dataset.parentId,
+        accountId: button.dataset.accountId, driveGeneration: button.dataset.driveGeneration,
+        kind: button.dataset.kind, selected: button.classList.contains('selected'), disabled: button.disabled,
+        bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
+      };
+    }),
+    workspaceTabs: window.__guitarDslReadTabs?.().map(tab => ({
+      identity: tab.identity, accountId: tab.accountId, source: tab.source
+    })),
+    driveRowClick: window.__guitardslSafariSmoke?.driveRowClick,
     buttons: Array.from(document.querySelectorAll('button'), button => ({
       id: button.id, text: button.textContent?.trim(), disabled: button.disabled
     })),
@@ -546,6 +560,18 @@ try {
     await waitUntil(async () => await driver.executeScript(() => document.querySelector('#app-message')?.textContent?.includes('Import: 1 confirmed')),
       'Drive import did not report completion.');
     const driveRequestStart = await driver.executeScript(() => window.__guitardslSafariSmoke.driveRequests.length);
+    await driver.executeScript(() => {
+      const state = window.__guitardslSafariSmoke;
+      const row = document.querySelector('.drive-library-entry[data-file-id="safari-copy"]');
+      if (!state || !row) return;
+      state.driveRowClick = { count: 0, trusted: false, defaultPrevented: false };
+      document.addEventListener('click', event => {
+        if (!(event.target instanceof Element) || !event.target.closest('.drive-library-entry[data-file-id="safari-copy"]')) return;
+        state.driveRowClick.count += 1;
+        state.driveRowClick.trusted = event.isTrusted;
+        state.driveRowClick.defaultPrevented = event.defaultPrevented;
+      }, { capture: true });
+    });
     await click('.drive-library-entry[data-file-id="safari-copy"]');
     try {
       await waitUntil(async () => await driver.executeScript(() => window.__guitarDslReadSource?.().includes('Safari Drive mock')),

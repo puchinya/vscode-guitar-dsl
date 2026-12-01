@@ -25,6 +25,8 @@
     "vue-i18n": "^11.4.22"
   },
   "scripts": {
+    "predev": "npm run build:client --workspace @guitardsl/ui",
+    "build:ui-client": "vite build --config vite.shared-ui.config.ts",
     "dev": "vite --host 127.0.0.1",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
     "build": "vite build",

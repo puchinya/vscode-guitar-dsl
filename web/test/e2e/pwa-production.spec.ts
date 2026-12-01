@@ -658,10 +658,12 @@ test('production PWA cold-starts offline from the same persistent browser profil
     await firstPage.evaluate(async () => { await navigator.serviceWorker.ready; });
     await firstPage.reload();
     await expect.poll(() => firstPage.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await expect(firstPage.locator('#app')).not.toHaveAttribute('aria-busy', 'true');
 
     const createDialog = firstPage.waitForEvent('dialog').then(dialog => dialog.accept('Persistent cold start.guitardsl'));
     await firstPage.locator('#new-score').click();
     await createDialog;
+    await expect(firstPage.locator('#open-tabs').getByRole('tab', { name: 'Persistent cold start.guitardsl' })).toHaveAttribute('aria-selected', 'true');
     const originalSource = 'title: Persistent cold start\n\n[Verse]\nAm | F | C | G |\n';
     const editor = firstPage.getByRole('textbox', { name: 'GuitarDSL source editor' });
     await editor.fill(originalSource);
@@ -692,6 +694,7 @@ test('production PWA cold-starts offline from the same persistent browser profil
     await expect.poll(() => coldPage.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
     await expect(coldPage.locator('html')).toHaveAttribute('lang', 'ja');
     await expect(coldPage.locator('#menu-file-trigger')).toHaveText('ファイル');
+    await expect(coldPage.locator('#app')).not.toHaveAttribute('aria-busy', 'true');
     const coldEditor = coldPage.locator('.cm-content');
     await expect(coldEditor).toContainText('Persistent cold start');
 

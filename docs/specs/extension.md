@@ -398,6 +398,7 @@ GuitarDSL 共通 Inspector（§4D）を明示的に開く。対象は現在ア�
 - **編集追従**: 対象ドキュメントの編集イベント（`onDidChangeTextDocument`）を購読し、キーストロークによる変更をリアルタイムに再コンパイルしてプレビューへ反映する。
 - **アクティブエディタ追従**: 別の GuitarDSL ファイルへエディタタブを切り替えた場合（`onDidChangeActiveTextEditor`）、プレビュー表示も自動的に切り替える。
 - **表示状態の維持**: タブがバックグラウンドに回っても再描画コストや表示位置がリセットされないよう `retainContextWhenHidden: true` を有効化する。
+- 同一文書の更新では現在の有効な譜面を次の描画準備中も表示し続け、空の中間フレームを表示しない。描画内容が同じページは DOM の identity を保ち、変化したページだけ更新する。文書を切り替える場合は旧文書への編集・再生を無効化し、旧譜面を新しい文書の内容として表示しない。
 
 ### 4.2 プレビューUIとツールバー
 プレビュー画面上部には以下の操作を提供するツールバー（HTML）が配置される。
@@ -499,7 +500,7 @@ Preview の HTML には Playback 操作と Practice Mode を表示する。操�
 - **Count-in**: 既定 OFF。Practice OFF は既存仕様どおり、スコア時刻 0 からの停止中 Play だけで 1 小節分を鳴らす。Practice ON では停止状態の Play を非ゼロ位置または Loop 開始から行った場合も Count-in を使い、実際の開始位置を含む出現の拍子とテンポで 1 小節分鳴らす（弱起を含む）。Resume、再生中の Seek、速度変更、Practice 切替時の再同期、Loop wrap では再実行しない。Practice speed に従う。
 - **Metronome**: 既定 OFF。既存の拍グループと小節頭アクセントを保ち、速度および Loop に追従する。Playback 中に ON/OFF を切り替えられる。
 - **Follow**: Practice 専用で既定 ON。アクティブな小節／再生ヘッドが Preview 高さのおよそ 20〜80% の縦方向安全域を外れる場合に Preview だけをスクロールする。Preview の手動スクロールまたはナビゲーションで Follow を OFF にする。ソース選択・キャレットを変更せず、`TextEditor.revealRange()` を呼ばず、ソースエディタへフォーカスを移さない。
-- **保存と再構築**: `currentMode`、Count-in、Metronome に加えて `practiceEnabled`、`practiceSpeed`、`followEnabled` のみを `vscode.getState()/setState()` で保存する。再生、Seek、Loop/A-B、オーバーレイ、予約音源、`AudioContext` は保存しない。ソース／有効 DSL／カポ／初心者表示／レイアウト／対象文書が変わり HTML を再構築すると、停止・時刻 0・Loop Off・A/B 消去・オーバーレイ非表示とし、設定だけ復元する。`pagehide`、`unload`、Panel 破棄時の cleanup は何度呼ばれても安全にする。
+- **保存と再構築**: `currentMode`、Count-in、Metronome に加えて `practiceEnabled`、`practiceSpeed`、`followEnabled` のみを `vscode.getState()/setState()` で保存する。再生、Seek、Loop/A-B、オーバーレイ、予約音源、`AudioContext` は保存しない。ソース／有効 DSL／カポ／初心者表示／レイアウト／対象文書が変わり HTML を再構築すると、停止・時刻 0・Loop Off・A/B 消去・オーバーレイ非表示とし、設定だけ復元する。`pagehide` の `persisted === true` では同じ Vue root、port、listener、observer を保持し、scheduler と音源を停止して Playback・編集・Inspector 操作を閉じる。`pageshow` の `persisted === true` 後も自動再生せず、現在 identity と有効 lease/lock の再同期を確認するまで操作を閉じたままにする。AudioContext の停止確認が失敗または timeout した場合は ACK せず、無音・編集可能とは扱わない。非永続 `pagehide` または実際の unmount では runtime を安全に破棄する。
 - **音と再生不可**: メロディとインライン音高には基本的な合成音を使い、リズムのスラッシュはその小節の同じ位置までに現れた直近のコードを使う。小節をまたいでコードを引き継がず、コードがない場合や合成に対応しないコードは発音しない。ギターの弦・運指を再現するものではない。数値テンポと `tempo primo` は §16.5 に従い、フィール、`rit.` / `accel.` / `a tempo`、強弱、その他の奏法記号は追加の再生効果を与えない。演奏順序が不正、テンポ解決不可、または再生データがない場合は部分再生せず、Practice 操作を無効化または no-op にし、ローカライズされた理由を表示する。
 - **ソース編集**: Practice 操作は GuitarDSL を変更しない。ソース編集時は再構築で古い occurrence index を無効化し、推測で再解決しない。
 
@@ -540,7 +541,7 @@ Compact は共通15×47 SVG masterを使い、grid8 / grid16では参照小節�
 - Inspector は単一 chord、進行全体、既存メロディとの同時試聴、および全曲試聴を選べる。8小節・16小節候補は選択した4小節をそれぞれ2回・4回繰り返し、その制約を Inspector に表示する。A は現在のソース、B はメモリ内の候補ソースであり、メロディ・リズム・テンポ・音色を保つ。再生速度は 50 / 75 / 100 / 125 / 150% とし、score BPM と `PlaybackTimeline` は変更しない。速度と再生モードはホストの一時セッションに保持し、A/B と候補の切替後も維持する。候補選択時に再生せず、Preview も開かない。
 - Inspector から試聴、停止、A/B、適用、閉じるを行う。A/B は Decoration 表示も切り替えるが試聴を開始しない。Play の直接クリックだけが選択した試聴モードを明示的に開始する。クリック内で Inspector の AudioContext を `resume()` してからホストへ lease を要求し、ホストは既存 Preview をロックして停止確認を待つ。停止確認と有効な lease を受け取った Inspector だけが再生する。Apply は確認後にのみ実行し、閉じる・キャンセルではソースを変更しない。
 - 候補テキストは一時的にメモリ内で生成し、通常 parser と既存 `PlaybackTimeline` からホストが A/B の正規再生イベントを作る。Inspector は小節番号から独自に時刻を推測せず、正規 payload の event のみを再生する。Performance occurrence が非連続となる範囲は進行単位で試聴せず、全曲試聴のみを許可する。
-- Preview が候補セッションを表示中に A/B または候補を切り替えたときは Inspector の予約音源を stop/fade し、同じ singleton Preview の表示だけを選択側 DSL へ同期する。Preview が閉じていれば候補切替で開かない。速度・モード変更では予約音源と scheduler を停止する。Inspector の再生中は Preview の UI / command start をロックし、Preview の再構築後もロック状態を適用する。試聴の自然終了または Stop は lease を解放し、通常の Preview / Practice 再生を再び許可する。文書変更・別文書への切替・Inspector / Preview の破棄・通常 Preview への復帰時は必要な音声を止め、session と Decoration を破棄する。同一文書へフォーカスを戻しても Preview の表示を通常 Preview に差し替えない。
+- Preview が候補セッションを表示中に A/B または候補を切り替えたときは、Inspector の予約音源と既存 Preview の AudioContext の停止完了を確認し、同じ singleton Preview の表示だけを選択側 DSL へ同期する。Preview snapshot は URI/version/render generation に加えて session generation、candidate ID、side、layout、mode、編集可否を表示 identity として持つ。B は read-only とし、A→B→A の各切替で source と Undo stack を変更せず、自動再生もしない。停止確認が欠落・遅延した場合、または候補・side・文書が待機中に変わった場合は新 snapshot を適用しない。Preview が閉じていれば候補切替で開かない。速度・モード変更では予約音源と scheduler を停止する。Inspector の再生中は Preview の UI / command start をロックし、Preview の再構築後もロック状態を適用する。試聴の自然終了または Stop は lease を解放し、通常の Preview / Practice 再生を再び許可する。文書変更・別文書への切替・Inspector / Preview の破棄・通常 Preview への復帰時は必要な音声を止め、session と Decoration を破棄する。同一文書へフォーカスを戻しても Preview の表示を通常 Preview に差し替えない。
 - Inspector の Webview message は candidate ID など識別子のみを送信する。ホストは session generation・URI・document version と候補を照合し、同一 URI/version でも以前の session から遅れて届いた message を拒否する。Webview が送る DSL は適用しない。候補 rationale、音声エラー、操作ラベルを日本語・英語で提供する。AudioContext / 合成失敗でも候補選択と適用は使える。
 - lease 取得・解放の非同期メッセージは要求世代、lease ID、現在の session identity を再確認する。Preview の停止確認が遅延・欠落した場合は Inspector の再生を開始しない。後続の A/B・候補・停止・閉じる操作で古くなった許可・描画要求は現在の Preview 表示や再生状態に反映しない。
 
@@ -717,6 +718,7 @@ Inspector は編集補助機能を同じ場所へ段階的に集約するため�
 ### 4D.2 コンテキストと境界
 - ホストは `{kind:'empty'}`、`{kind:'document'; uri:string; version:number}`、設定対象 URI/version/session generation/revision/セクションとモデルを含む `{kind:'settings'}`、または URI/version/session generation と対象・操作・候補一覧・選択・A/B・速度を含む `{kind:'progression'}` のいずれか一つの現在コンテキストを所有する。テキスト変更ではアクティブ文書の version を更新し、該当する設定・進行セッションを失効する。文書切替・クローズでは古い URI の状態を無効化する。通常の文書状態更新はビューを表示しない。設定コマンドまたは CodeLens からの明示操作だけがセッションを表示する。
 - View の再解決時にはホストの最新スナップショットだけを描画する。解決済み View へのコンテキスト更新は単調増加 generation 付きで送り、Webview は古い更新を無視する。文書コンテキストは一時状態で、保存・編集・Undo を作らない。適用可能な操作も提供しない。
+- 現在の文書・revision・有効な設定/進行セッションが変わらない snapshot 更新では、Inspector のフォーカス、スクロール、選択、入力値、編集中 draft を維持する。対象文書・revision・session generation が変わった場合は既存の失効規則を適用し、古い draft や操作を現行文書へ適用しない。
 - 通常再生と Practice は Preview が所有し、コード進行の試聴は Inspector の一時 AudioContext / scheduler が所有する。Extension Host の排他 lease は片方だけが音を出せるようにし、Preview の停止確認後にだけ Inspector を許可する。Inspector はホスト生成 `PlaybackTimeline` のイベントを使い、候補を正規化する独自タイムラインを作らない。適用はホストで再検証し単一 undoable edit とし、既存 Preview / Practice / PDF / コードエディタの動作を維持する。
 - 進行セッションの Webview メッセージはコマンド、session generation、対象 URI/version、および選択候補 ID をホスト状態と照合する。長さ・操作の変更はホストが再計算し、Webview から候補 DSL を受け取らない。Cancel、ビュー破棄、文書切替、Preview 破棄では試聴を止め、セッションと Decoration を破棄する。
 - 1 列のレスポンシブ配置、VS Code テーマ色、見出し・状態の ARIA 名、キーボードとスクリーンリーダーで読める状態表示を用いる。nonce 付き CSP を設定し、リモートの script/style/resource は読み込まない。

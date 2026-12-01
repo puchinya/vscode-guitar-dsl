@@ -1,5 +1,5 @@
-import chordEditorScript from '../../../media/chordEditor.js?raw';
-import { renderChordEditorHtml } from '@guitardsl/ui/chordEditorHtml';
+import uiClient from '../../../packages/ui/dist/client/ui.js?raw';
+import uiStyles from '../../../packages/ui/dist/client/ui.css?raw';
 import { buildChordLine, createEditorSession, planChordSave, stateFromVoicing, type ChordEditorState } from '@guitardsl/core/chordEditorModel';
 import { getChordEditorMessages, formatChordDefinitionError, type SupportedLocale } from '@guitardsl/core/i18n';
 import { PRESET_QUALITIES, PRESET_ROOTS, getPresetVoicings } from '@guitardsl/core/chordPresets';
@@ -13,6 +13,8 @@ interface ChordEditorOptions {
   source: string;
   key: string;
   locale: SupportedLocale;
+  documentUri?: string;
+  documentVersion?: number;
   /** The owner checks active document and source revision before applying. */
   apply(updatedSource: string, originalSource: string): boolean | Promise<boolean>;
 }
@@ -61,7 +63,7 @@ function applyPlan(source: string, plan: Exclude<ReturnType<typeof planChordSave
   return source + (source && !/[\r\n]$/.test(source) ? eol : '') + plan.text + eol;
 }
 
-/** The exact VS Code chord editor HTML and script, with a browser message adapter. */
+/** Sandboxed Web chord editor using the same Vue surface bundle as VS Code. */
 export function showChordDiagramEditor(options: ChordEditorOptions): void {
   const originalSource = options.source;
   const session = createEditorSession(originalSource, options.key);
@@ -74,76 +76,160 @@ export function showChordDiagramEditor(options: ChordEditorOptions): void {
   frame.sandbox.add('allow-scripts');
   frame.style.cssText = 'width:min(90vw,1040px);height:min(78vh,780px);border:0;display:block;background:white';
   const themeStyle = `<style>:root{--vscode-font-family:system-ui,sans-serif;--vscode-foreground:#242933;--vscode-editor-background:white;--vscode-descriptionForeground:#555f6d;--vscode-button-background:#4158c9;--vscode-button-foreground:white;--vscode-button-secondaryBackground:#e9edf3;--vscode-button-secondaryForeground:#263247;--vscode-focusBorder:#526ee8;--vscode-input-background:white;--vscode-input-foreground:#242933;--vscode-textCodeBlock-background:#eef1f5;--vscode-errorForeground:#b71935}</style>`;
-  const bridge = `<script>window.acquireVsCodeApi=()=>({postMessage:message=>parent.postMessage({channel:'${CHANNEL}',message},'*'),getState:()=>null,setState:()=>{}});</script>`;
-  // Inline the same shipped VS Code script: the sandboxed srcdoc has an opaque origin,
-  // so a relative external script may not match inherited self-only CSP rules.
-  const html = renderChordEditorHtml(labels, '__GUITARDSL_CHORD_SCRIPT__', options.locale)
-    .replace('</head>', themeStyle + '</head>')
-    .replace('<script id="l10n"', bridge + '<script id="l10n"')
-    .replace('<script src="__GUITARDSL_CHORD_SCRIPT__"></script>', `<script>${chordEditorScript}</script>`);
+  const safeClient = uiClient.replace(/<\/script/gi, '<\\/script');
+  const html = `<!doctype html><html lang="${options.locale}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${uiStyles}</style>${themeStyle}</head><body data-guitardsl-surface="chord"><div id="chord-root"></div><script>${safeClient}</script><script>
+(() => {
+  const listeners = new Set();
+  let state;
+  const port = { owner:'web', send:message => parent.postMessage({channel:'${CHANNEL}',message},'*'),
+    subscribe:listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    getState:() => state, setState:value => { state = value; } };
+  window.addEventListener('message', event => { if (event.source !== parent || !event.data || event.data.channel !== '${CHANNEL}') return;
+    const message = event.data.message; if (message && message.type === 'setSnapshot') state = message.snapshot;
+    for (const listener of listeners) listener(message); });
+  window.GuitarDslUI.mountSurface(document.getElementById('chord-root'), 'chord', port);
+})();
+</script></body></html>`;
   frame.srcdoc = html;
   dialog.append(frame);
   document.body.append(dialog);
 
-  const send = (payload: Record<string, unknown>): void => frame.contentWindow?.postMessage(payload, '*');
   const editingText = () => session.line === undefined ? labels.editingNew : labels.editingExisting(session.line + 1);
   let saving = false;
+  let disposed = false;
+  let surfaceEpoch: string | undefined;
+  let challenge: string | undefined;
+  let ready = false;
+  let attemptId: string | undefined;
+  let revision = 0;
+  let applied: { attemptId: string; identity: { surface: 'chord'; documentUri: string; documentVersion: number; sessionGeneration: number } } | undefined;
+  let selectedRoot: string | undefined;
+  let selectedSuffix: string | undefined;
+  let status: { text: string; error: boolean } | undefined;
+  const documentUri = options.documentUri ?? 'web:chord-editor';
+  const documentVersion = Number.isSafeInteger(options.documentVersion) ? options.documentVersion! : 0;
+  const identity = { surface: 'chord' as const, documentUri, documentVersion, sessionGeneration: 1 };
+  const makeSnapshot = () => {
+    const parsed = parseChordName(session.state.name);
+    selectedRoot ??= parsed ? NOTE_NAMES[parsed.rootPc] : PRESET_ROOTS[0];
+    selectedSuffix ??= parsed && PRESET_QUALITIES.some(item => item.suffix === parsed.suffix) ? parsed.suffix : '';
+    const built = buildChordLine(session.state, session.instrument);
+    const voicing = { frets: session.state.frets, baseFret: session.state.windowBase, fingers: session.state.fingers, barres: session.state.barres };
+    return {
+      surface: 'chord', identity, locale: options.locale,
+      labels: { title: labels.panelTitle, presets: labels.presets, root: labels.root, quality: labels.quality,
+        name: labels.name, label: labels.label, labelPlaceholder: labels.labelPlaceholder, baseFret: labels.baseFret,
+        toolFret: labels.toolFret, toolFinger: labels.toolFinger, toolBarre: labels.toolBarre,
+        help_fret: labels.help_fret, help_finger: labels.help_finger, help_barre: labels.help_barre,
+        fingerNone: labels.fingerNone, clear: labels.clear, detected: labels.detected, dslLine: labels.dslLine,
+        preview: labels.preview, noPresets: labels.noPresets,
+        save: labels.save, saveAsNew: labels.saveAsNew, close: labels.close },
+      state: session.state, presetRoots: PRESET_ROOTS,
+      presetQualities: PRESET_QUALITIES.map(item => ({ suffix: item.suffix, label: item.label })),
+      presetRoot: selectedRoot, presetSuffix: selectedSuffix,
+      presetItems: getPresetVoicings(selectedRoot, selectedSuffix, session.instrument).map(item => ({
+        state: stateFromVoicing(session.state.name, session.state.label, item),
+        frets: formatFrets(item.frets), svg: diagramSvg(item, 1)
+      })),
+      previewSvg: diagramSvg(voicing, 2), chordLine: built.ok ? built.line : '',
+      candidates: detectChordNames(session.state.frets, 8, session.instrument).map(item => item.name),
+      ...(status ? { status } : {}), editingText: editingText(),
+      surfaceEpoch: '', attemptId: '', revision
+    };
+  };
+  const postToFrame = (message: Record<string, unknown>): void => frame.contentWindow?.postMessage({ channel: CHANNEL, message }, '*');
+  const publish = (): void => {
+    if (!surfaceEpoch) return;
+    postToFrame({ type: 'invalidateSnapshot', surface: 'chord', surfaceEpoch, identity });
+    if (!ready) return;
+    attemptId = crypto.randomUUID();
+    const snapshot = { ...makeSnapshot(), surfaceEpoch, attemptId, revision: ++revision };
+    applied = undefined;
+    postToFrame({ type: 'setSnapshot', surface: 'chord', surfaceEpoch, attemptId, identity, snapshot });
+  };
   const onMessage = (event: MessageEvent): void => {
     if (event.source !== frame.contentWindow || !event.data || event.data.channel !== CHANNEL) return;
     const message = event.data.message as Record<string, unknown> | undefined;
-    if (!message) return;
-    if (message.command === 'ready') {
-      const parsed = parseChordName(session.state.name);
-      const root = parsed ? NOTE_NAMES[parsed.rootPc] : undefined;
-      const suffix = parsed && PRESET_QUALITIES.some(x => x.suffix === parsed.suffix) ? parsed.suffix : undefined;
-      send({ type: 'load', state: session.state, presetRoots: PRESET_ROOTS, presetQualities: PRESET_QUALITIES,
-        presetRoot: root, presetSuffix: suffix, editingText: editingText() });
+    if (!message || disposed) return;
+    if (message.type === 'surfaceReady' && message.surface === 'chord' && typeof message.surfaceEpoch === 'string') {
+      if (surfaceEpoch !== message.surfaceEpoch) {
+        surfaceEpoch = message.surfaceEpoch; ready = false; applied = undefined;
+        challenge = crypto.randomUUID();
+        postToFrame({ type: 'requestReady', surface: 'chord', surfaceEpoch, challenge });
+      } else if (message.challenge === challenge && challenge) {
+        ready = true; challenge = undefined; publish();
+      }
       return;
     }
-    if (message.command === 'close') { dialog.close(); return; }
-    if (message.command === 'presets') {
-      const root = String(message.root ?? '');
-      const suffix = String(message.suffix ?? '');
-      const items = getPresetVoicings(root, suffix, session.instrument).map(voicing => ({
-        state: stateFromVoicing(root + suffix, '', voicing), frets: formatFrets(voicing.frets), svg: diagramSvg(voicing, 1)
-      }));
-      send({ type: 'presets', root, suffix, name: root + suffix, items });
+    if (message.type === 'snapshotApplied' && message.surfaceEpoch === surfaceEpoch
+      && message.attemptId === attemptId && message.revision === revision && sameChordIdentity(message.identity, identity)) {
+      applied = { attemptId: message.attemptId as string, identity };
       return;
     }
-    const state = sanitizeState(message.state);
-    if (!state) return;
-    if (message.command === 'change') {
-      const built = buildChordLine(state, session.instrument);
-      const voicing = { frets: state.frets, baseFret: state.windowBase, fingers: state.fingers, barres: state.barres };
-      send({ type: 'preview', svg: diagramSvg(voicing, 2),
-        line: built.ok ? built.line : '',
-        error: built.ok ? '' : formatChordDefinitionError(built.error, built.detail, options.locale),
-        candidates: detectChordNames(state.frets, 8, session.instrument).map(candidate => candidate.name)
-      });
+    if (message.type !== 'action' || message.surfaceEpoch !== surfaceEpoch || !applied
+      || message.attemptId !== applied.attemptId || !sameChordIdentity(message.identity, identity)
+      || !message.action || typeof message.action !== 'object') return;
+    const action = message.action as Record<string, unknown>;
+    const payload = action.payload && typeof action.payload === 'object' ? action.payload as Record<string, unknown> : {};
+    if (action.command === 'chord.change') {
+      const field = payload.field;
+      const value = payload.value;
+      const next = { ...session.state, frets: [...session.state.frets], fingers: [...session.state.fingers] };
+      if ((field === 'name' || field === 'label') && typeof value === 'string') next[field] = value;
+      else if (field === 'state' && value && typeof value === 'object') {
+        const updated = sanitizeState(value);
+        if (!updated) return;
+        session.state = updated;
+        publish();
+        return;
+      }
+      else if ((field === 'fret' || field === 'finger') && value && typeof value === 'object') {
+        const item = value as Record<string, unknown>;
+        if (!Number.isSafeInteger(item.string) || (item.string as number) < 0 || (item.string as number) >= STRING_COUNT) return;
+        const index = item.string as number;
+        if (field === 'fret') next.frets[index] = item.fret === 'x' ? 'x' : Number.isInteger(Number(item.fret)) && Number(item.fret) >= 0 ? Number(item.fret) : 0;
+        else next.fingers[index] = ['1', '2', '3', '4', 'T'].includes(String(item.finger))
+          ? String(item.finger) as ChordEditorState['fingers'][number] : null;
+      } else return;
+      session.state = sanitizeState(next)!;
+      publish();
       return;
     }
-    if (message.command === 'save' && !saving) {
+    if (action.command === 'chord.applyPreset') {
+      const next = sanitizeState(payload.state); if (next) { session.state = next; publish(); } return;
+    }
+    if (action.command === 'chord.presets' && typeof payload.root === 'string' && typeof payload.suffix === 'string') {
+      selectedRoot = payload.root; selectedSuffix = payload.suffix; session.state = { ...session.state, name: selectedRoot + selectedSuffix }; publish(); return;
+    }
+    if (action.command === 'chord.close') { dialog.close(); return; }
+    if ((action.command === 'chord.save' || action.command === 'chord.saveAsNew') && !saving) {
       saving = true;
       void (async () => {
         try {
-          const built = buildChordLine(state, session.instrument);
+          const built = buildChordLine(session.state, session.instrument);
           if (!built.ok) throw new Error(formatChordDefinitionError(built.error, built.detail, options.locale));
-          const plan = planChordSave(originalSource, built.line, built.definition, session.line, message.asNew === true);
+          const plan = planChordSave(originalSource, built.line, built.definition, session.line, action.command === 'chord.saveAsNew');
           if (plan.kind === 'duplicate') throw new Error(labels.duplicate(plan.key));
           const nextSource = applyPlan(originalSource, plan);
           if (!await options.apply(nextSource, originalSource)) throw new Error('Source changed. Reopen the chord editor before saving.');
-          send({ type: 'status', text: labels.saved(built.definition.name), error: false, editingText: editingText() });
+          status = { text: labels.saved(built.definition.name), error: false }; publish();
           dialog.close();
         } catch (error) {
-          send({ type: 'status', text: error instanceof Error ? error.message : String(error), error: true,
-            editingText: editingText() });
+          status = { text: error instanceof Error ? error.message : String(error), error: true }; publish();
         } finally { saving = false; }
       })();
     }
   };
-  const cleanup = (): void => { window.removeEventListener('message', onMessage); dialog.remove(); };
+  const cleanup = (): void => { disposed = true; window.removeEventListener('message', onMessage); dialog.remove(); };
   window.addEventListener('message', onMessage);
   dialog.addEventListener('close', cleanup, { once: true });
   dialog.addEventListener('cancel', cleanup, { once: true });
   dialog.showModal();
+}
+
+function sameChordIdentity(value: unknown, identity: { surface: 'chord'; documentUri: string; documentVersion: number; sessionGeneration: number }): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Record<string, unknown>;
+  return candidate.surface === identity.surface && candidate.documentUri === identity.documentUri
+    && candidate.documentVersion === identity.documentVersion && candidate.sessionGeneration === identity.sessionGeneration;
 }

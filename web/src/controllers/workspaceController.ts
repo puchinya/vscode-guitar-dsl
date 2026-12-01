@@ -28,7 +28,7 @@ export function createWorkspaceController(logger?: WorkspaceLogger): WebWorkspac
   let disposed = false;
   const listeners = new Set<(snapshot: Readonly<WorkspaceViewSnapshot>) => void>();
   const pendingCommands: WorkspaceCommand[] = [];
-  const hosts: Partial<Parameters<WorkspaceHostBindings['mountInspectorHosts']>[0]> & {
+  const hosts: {
     sourceEditor?: HTMLElement;
     scoreFrame?: HTMLIFrameElement;
   } = {};
@@ -59,9 +59,6 @@ export function createWorkspaceController(logger?: WorkspaceLogger): WebWorkspac
         }
         runtime.mountSourceEditor(hosts.sourceEditor!);
         runtime.mountScoreFrame(hosts.scoreFrame!);
-        if (hosts.content && hosts.tabs && hosts.settings && hosts.settingsLabels) {
-          runtime.mountInspectorHosts({ content: hosts.content, tabs: hosts.tabs, settings: hosts.settings, settingsLabels: hosts.settingsLabels });
-        }
         runtime.subscribe(publish);
         publish(runtime.snapshot());
         for (const command of pendingCommands.splice(0)) void runtime.dispatch(command);
@@ -90,8 +87,9 @@ export function createWorkspaceController(logger?: WorkspaceLogger): WebWorkspac
     mountScoreFrame(frame) {
       hosts.scoreFrame = frame;
     },
-    mountInspectorHosts(value) {
-      Object.assign(hosts, value);
+    dispatchInspectorAction(action, identity) {
+      if (disposed) return;
+      runtime?.dispatchInspectorAction(action, identity);
     },
     requestContextMenu(request: WorkspaceContextMenuRequest) {
       if (disposed) return;

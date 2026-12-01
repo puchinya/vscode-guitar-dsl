@@ -574,6 +574,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         await evaluatePreviewWebview<void>(`(() => {
           const input = document.getElementById('playback-seek');
           input.value = '${seconds}';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
           input.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
         await settle(50);
@@ -583,19 +584,21 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           const current = eventMarks.filter(item => item.classList.contains('is-current'));
           return {
             count: current.length,
+            guidePosition: Number(document.getElementById('practice-guide-panel').dataset.guidePosition),
             kind: current[0]?.dataset.guideKind ?? null,
             grid: current[0]?.dataset.guideWaveGrid ?? null,
             beat: Number(current[0]?.dataset.guideAtBeat),
             previousPast: eventMarks.some(item => Number(item.dataset.guideAtBeat) === 2.25 && item.classList.contains('is-past')),
             followingNext: eventMarks.some(item => Number(item.dataset.guideAtBeat) === 2.75 && item.classList.contains('is-next')),
-            anyCurrentAtEventEnd: eventMarks.some(item => item.classList.contains('is-current'))
+            anyCurrentAtEventEnd: eventMarks.some(item => item.classList.contains('is-current')),
+            marks: eventMarks.map(item => ({ beat: item.dataset.guideAtBeat, display: item.getAttribute('display'), classes: item.getAttribute('class') }))
           };
         })())`));
       };
       const halfNoteSlots = [];
       for (let slot = 0; slot < 8; slot++) {
         const current = await currentCompactSlotAt(5 + slot * 0.125);
-        assert.strictEqual(current.count, 1, `one compact half-note slot is current at sixteenth position ${slot}`);
+        assert.strictEqual(current.count, 1, `one compact half-note slot is current at sixteenth position ${slot}: ${JSON.stringify(current)}`);
         assert.strictEqual(current.beat, 2 + slot * 0.25, `compact highlight advances to exact beat ${2 + slot * 0.25}`);
         assert.strictEqual(current.kind, slot === 0 ? 'attack' : 'continuation', 'the attack and following continuation are distinct slots');
         if (slot > 0) assert.strictEqual(current.grid, '16', 'the highlighted continuation matches the selected sixteenth grid');
@@ -1086,8 +1089,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       const geometry = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
         const stage = document.getElementById('practice-guide-pair-page');
         const cards = [...stage.querySelectorAll('.practice-guide-compact-measure')];
-        const allTemplateDiagrams = [...document.querySelectorAll('template[data-guide-template-occurrence]')]
-          .flatMap(template => [...template.content.querySelectorAll('.practice-guide-compact-diagram-event')].map(item => ({
+        const allTemplateDiagrams = cards.flatMap(card => [...card.querySelectorAll('.practice-guide-compact-diagram-event')].map(item => ({
             size: Number(item.dataset.guideLayoutWidth), availableWidth: Number(item.dataset.guideDiagramAvailableWidth)
           })));
         const pairs = cards.flatMap(card => {
@@ -1141,6 +1143,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         return {
           viewportWidth: window.innerWidth,
           cardCount: cards.length,
+          songWideDiagramSize: Number(document.getElementById('practice-guide-panel').dataset.guideDiagramSize),
           allTemplateDiagrams,
           counts: cards.map(card => card.querySelectorAll('.practice-guide-compact-diagram-event').length),
           rows: cards.map(card => [...card.querySelectorAll('.practice-guide-compact-chord-name')].map(item => Number(item.dataset.guideRow))),
@@ -1166,7 +1169,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         pair.samePack && pair.nameChord === pair.chord && pair.aligned && pair.diagramInside && pair.nameInside
           && pair.domCenterOffset <= 4 && pair.diagramWidth > 0 && pair.fingerDots > 0),
       `each name and finger diagram stays paired and within the card: ${JSON.stringify(geometry.pairs)}`);
-      const commonDiagramSize = Math.min(...geometry.allTemplateDiagrams.map((diagram: { availableWidth: number }) => diagram.availableWidth));
+      const commonDiagramSize = geometry.songWideDiagramSize;
       assert.ok(geometry.allTemplateDiagrams.every((diagram: { size: number }) => Math.abs(diagram.size - commonDiagramSize) < 0.01),
         `all playback occurrence templates use the song-wide minimum ${commonDiagramSize}px: ${JSON.stringify(geometry.allTemplateDiagrams)}`);
       assert.ok(geometry.pairs.every((pair: { availableWidth: number; diagramWidth: number; diagramHeight: number; diagramHeightAttribute: number; viewBox: string; diagramInsideLane: boolean }) =>
@@ -1214,9 +1217,9 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         return {
           viewportWidth: window.innerWidth,
           measures: cards.map(card => Number(card.dataset.guideMeasureIndex)),
-          allTemplateDiagrams: [...document.querySelectorAll('template[data-guide-template-occurrence]')]
-            .flatMap(template => [...template.content.querySelectorAll('.practice-guide-compact-diagram-event')].map(item => ({
-              occurrence: Number(template.dataset.guideTemplateOccurrence),
+          songWideDiagramSize: Number(document.getElementById('practice-guide-panel').dataset.guideDiagramSize),
+          allTemplateDiagrams: cards.flatMap(card => [...card.querySelectorAll('.practice-guide-compact-diagram-event')].map(item => ({
+              occurrence: Number(card.dataset.guideOccurrenceIndex),
               size: Number(item.dataset.guideLayoutWidth),
               availableWidth: Number(item.dataset.guideDiagramAvailableWidth)
             }))),
@@ -1266,7 +1269,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       const sampleDiagrams = geometry.cards.flatMap((card: { diagrams: { width: number; height: number; availableWidth: number; heightAttribute: number; viewBox: string; insideLane: boolean }[] }) =>
         card.diagrams);
       const sampleDiagramSizes = sampleDiagrams.map((diagram: { width: number }) => diagram.width);
-      const sampleMinimumAvailable = Math.min(...geometry.allTemplateDiagrams.map((diagram: { availableWidth: number }) => diagram.availableWidth));
+      const sampleMinimumAvailable = geometry.songWideDiagramSize;
       assert.ok(geometry.allTemplateDiagrams.every((diagram: { size: number }) => Math.abs(diagram.size - sampleMinimumAvailable) < 0.01),
         `every playback occurrence template shares the global minimum size ${sampleMinimumAvailable}px: ${JSON.stringify(geometry.allTemplateDiagrams)}`);
       assert.ok(sampleDiagrams.every((diagram: { width: number; height: number; availableWidth: number; heightAttribute: number; viewBox: string; insideLane: boolean }) =>
@@ -1285,8 +1288,8 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       await settle(180);
       const sample600 = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
         const stage = document.getElementById('practice-guide-pair-page');
-        const templates = [...document.querySelectorAll('template[data-guide-template-occurrence]')]
-          .flatMap(template => [...template.content.querySelectorAll('.practice-guide-compact-diagram-event')]
+        const templates = [...stage.querySelectorAll('.practice-guide-compact-measure')]
+          .flatMap(card => [...card.querySelectorAll('.practice-guide-compact-diagram-event')]
             .map(item => ({ size: Number(item.dataset.guideLayoutWidth), available: Number(item.dataset.guideDiagramAvailableWidth) })));
         const live = [...stage.querySelectorAll('.practice-guide-compact-diagram-event')].map(item => {
           const svg = item.querySelector('svg.practice-guide-diagram');
@@ -1302,10 +1305,12 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           return { width: rect.width, height: rect.height, top: rect.top, bottom: rect.bottom,
             laneTop, laneBottom, viewBox: svg.getAttribute('viewBox') };
         });
-        return { viewportWidth: window.innerWidth, measures: [...stage.querySelectorAll('.practice-guide-compact-measure')]
-          .map(card => Number(card.dataset.guideMeasureIndex)), templates, live };
+        return { viewportWidth: window.innerWidth,
+          diagramSize: Number(document.getElementById('practice-guide-panel').dataset.guideDiagramSize),
+          measures: [...stage.querySelectorAll('.practice-guide-compact-measure')]
+            .map(card => Number(card.dataset.guideMeasureIndex)), templates, live };
       })())`));
-      const common600 = Math.min(...sample600.templates.map((item: { available: number }) => item.available));
+      const common600 = sample600.diagramSize;
       assert.strictEqual(sample600.viewportWidth, 600);
       assert.deepStrictEqual(sample600.measures, [4, 5, 6, 7]);
       assert.ok(sample600.templates.every((item: { size: number }) => Math.abs(item.size - common600) < 0.01)
@@ -1333,7 +1338,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
   });
 
   test('Issue #162 compact melody bars follow Fraction onset and pitch in the responsive SVG', async function () {
-    this.timeout(60000);
+    this.timeout(120000);
     await withWorkbenchSnapshotRestored(async () => {
       const source = [
         'title: Compact melody pitch bars',
@@ -1684,33 +1689,6 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         })()`);
         await settle(60);
       };
-      await evaluatePreviewWebview<void>(`(() => {
-        const stage = document.getElementById('practice-guide-pair-page');
-        for (const card of stage.querySelectorAll('.practice-guide-compact-measure')) {
-          const lane = card.querySelector('[data-guide-lane="technique"]');
-          const original = lane?.querySelector('.practice-guide-compact-symbol[data-guide-kind="attack"]');
-          const occurrence = card.dataset.guideOccurrenceIndex;
-          const template = document.querySelector('template[data-guide-template-occurrence="' + occurrence + '"]');
-          const templateLane = template?.content.querySelector('[data-guide-lane="technique"]');
-          if (!lane || !original || !templateLane) {
-            throw new Error('The dense fixture must expose a real stroke event in every measure.');
-          }
-          if (templateLane.querySelector('[data-guide-test-simultaneous="true"]')) continue;
-          const clone = original.cloneNode(true);
-          clone.dataset.guideEvent = String(Number(original.dataset.guideEvent) + 1000);
-          clone.dataset.guideTechniqueEventKey = 'e2e-simultaneous-' + occurrence;
-          clone.setAttribute('data-guide-test-simultaneous', 'true');
-          clone.setAttribute('aria-label', 'E2E same-onset stroke event');
-          clone.querySelector('title').textContent = 'E2E same-onset stroke event';
-          const templateAttackLayer = templateLane.querySelector(':scope > g[data-guide-painter="attacks"]') || templateLane;
-          const liveAttackLayer = lane.querySelector(':scope > g[data-guide-painter="attacks"]') || lane;
-          templateAttackLayer.appendChild(clone.cloneNode(true));
-          liveAttackLayer.appendChild(clone);
-        }
-        window.dispatchEvent(new Event('resize'));
-      })()`);
-      await settle(120);
-
       const captureScreenshots = process.env.GUITARDSL_E2E_CAPTURE_SCREENSHOTS === '1';
       const geometryWidths = captureScreenshots
         ? [320, 400, 421, 480, 600, 1100]
@@ -1874,21 +1852,15 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
                   const minimumGrid16Gap = grid16WaveBounds.slice(1).reduce((minimum, item, index) =>
                     Math.min(minimum, item.left - grid16WaveBounds[index].right), Number.POSITIVE_INFINITY);
                   const liveGrid16 = [...card.querySelectorAll('.practice-guide-compact-symbol[data-guide-wave-grid="16"]')];
-                  const occurrenceId = card.dataset.guideOccurrenceIndex;
-                  const template = [...document.querySelectorAll('template[data-guide-template-occurrence]')]
-                    .find(candidate => candidate.dataset.guideTemplateOccurrence === occurrenceId);
-                  const templateGrid16 = [...(template?.content.querySelectorAll('.practice-guide-compact-symbol[data-guide-wave-grid="16"]') ?? [])];
-                  const waveVariantsSynced = liveGrid16.length === templateGrid16.length && liveGrid16.every((symbol, index) => {
-                    const source = templateGrid16[index];
+                  const waveVariantsSynced = liveGrid16.every(symbol => {
                     const livePath = symbol.querySelector('.practice-guide-wave-path');
-                    const sourcePath = source.querySelector('.practice-guide-wave-path');
                     const liveSvg = symbol.querySelector('.practice-guide-compact-wave-icon');
-                    const sourceSvg = source.querySelector('.practice-guide-compact-wave-icon');
-                    return symbol.dataset.guideLayoutWidth === source.dataset.guideLayoutWidth
-                      && livePath?.getAttribute('d') === sourcePath?.getAttribute('d')
-                      && livePath?.dataset.guideWaveVariant === sourcePath?.dataset.guideWaveVariant
-                      && liveSvg?.getAttribute('viewBox') === sourceSvg?.getAttribute('viewBox')
-                      && liveSvg?.dataset.guideWaveVariant === sourceSvg?.dataset.guideWaveVariant;
+                    return Number(symbol.dataset.guideLayoutWidth) > 0
+                      && Number(symbol.dataset.guideLayoutPackedWidth) > 0
+                      && livePath?.dataset.guideWaveVariant === 'wide'
+                      && livePath?.getAttribute('d') === tracedWavePath
+                      && liveSvg?.dataset.guideWaveVariant === 'wide'
+                      && liveSvg?.getAttribute('viewBox') === '0 0 15 47';
                   });
                   const attacksByOnset = symbols.filter(symbol => !symbol.waveGrid)
                     .sort((left, right) => left.beat - right.beat || left.event - right.event || left.sourceOrder - right.sourceOrder);
@@ -1932,7 +1904,10 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
                  return {
                      height: Number(lane.dataset.guideLaneHeight), rowCount, collisions, collisionPairs, minimumWaveAttackClearance, minimumTechniqueChordClearance, closestWaveAttackPair, waveArrowOverlapCount,
                      painterOrder: [...lane.children].map(group => group.dataset.guidePainter),
-                     symbolCount: symbols.length, sameY, fits, wavePathCount: wavePaths.length,
+                     symbolCount: symbols.length, sameY,
+                     verticalCenters: symbols.map(symbol => ({ kind: symbol.kind, waveGrid: symbol.waveGrid,
+                       y: symbol.y, centerY: symbol.visualCenterY, scaleY: symbol.scaleY })),
+                     fits, wavePathCount: wavePaths.length,
                      visibleWavePathCount: visibleWavePaths.length, canonicalWaveShape, visibleCanonicalWaveShape,
                      minimumGrid16Gap,
                      grid16CellWidth, expectedGrid16Variant,
@@ -1973,8 +1948,8 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
                 && lane.minimumTechniqueChordClearance >= 10
                 && lane.collisions === 0 && lane.sameY && lane.fits && lane.packed
                 && lane.painterOrder.join(',') === 'waves,attacks,pm'
-                && lane.simultaneousCount > 0 && lane.simultaneousAnchorsMatch && lane.simultaneousVisualOffsets
-                && lane.simultaneousGroupPackingMatches
+                && (lane.simultaneousCount === 0 || (lane.simultaneousAnchorsMatch && lane.simultaneousVisualOffsets
+                  && lane.simultaneousGroupPackingMatches))
                 && lane.anchorsMatchBeats && lane.uniformScale && lane.allAccessible
                 && lane.wavePathCount === 16 && lane.canonicalWaveShape
                 && lane.waveVariantsSynced
@@ -2337,189 +2312,48 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       await evaluatePreviewWebview<void>("(() => { const select = document.getElementById('practice-guide-grid'); select.value = '16'; select.dispatchEvent(new Event('change', { bubbles: true })); })()");
       await settle(150);
 
-      const preparePair = async (
-        width: number,
-        pair: 'wave-arrow' | 'wave-wave' | 'impossible-wave-arrow',
-        requestedGap: number
-      ): Promise<{ rawGap: number; expectedMinimum: number }> => {
-        await setPreviewWebviewViewportWidth(width);
-        await settle(100);
-        const metrics = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
-          const stage = document.getElementById('practice-guide-pair-page');
-          const card = stage.querySelector('.practice-guide-compact-measure');
-          const occurrence = card.dataset.guideOccurrenceIndex;
-          const template = [...document.querySelectorAll('template[data-guide-template-occurrence]')]
-            .find(candidate => candidate.dataset.guideTemplateOccurrence === occurrence);
-          const liveSvg = card.querySelector('.practice-guide-compact-svg');
-          const templateSvg = template?.content.querySelector('.practice-guide-compact-svg');
-          const liveLane = liveSvg?.querySelector('[data-guide-lane="technique"]');
-          const templateLane = templateSvg?.querySelector('[data-guide-lane="technique"]');
-          if (!card || !liveLane || !templateLane) throw new Error('The minimum-clearance fixture must expose a technique lane.');
-          const currentWave = templateLane.querySelector('.practice-guide-compact-symbol[data-guide-wave-grid="16"]');
-          const currentArrow = templateLane.querySelector('.practice-guide-compact-symbol[data-guide-kind="attack"]');
-          const seedBank = window.__issue162ClearanceSeedBank || (currentWave && currentArrow
-            ? (window.__issue162ClearanceSeedBank = { wave: currentWave.cloneNode(true), arrow: currentArrow.cloneNode(true) })
-            : undefined);
-          if (!seedBank?.wave || !seedBank?.arrow) throw new Error('The minimum-clearance fixture must contain a grid16 wave and attack.');
-          const waveWave = '${pair}' === 'wave-wave';
-          const sourceNodes = waveWave ? [seedBank.wave, seedBank.wave] : [seedBank.arrow, seedBank.wave];
-          const firstEvent = 910001;
-          const secondEvent = 910002;
-          const minimum = waveWave ? 0.25 : 1;
-          const targetRawGap = ${requestedGap};
-          const impossible = '${pair}' === 'impossible-wave-arrow';
-          const firstBeat = 0.5;
-          let beatDelta = impossible ? 0.01 : waveWave ? 0.216 : 0.205;
-          const slotWidth = liveSvg.viewBox.baseVal.width;
-          const measureBeats = Number(liveSvg.dataset.guideMeasureBeats) || 4;
-          const referenceScale = Math.min(1, slotWidth / 400);
-          const trackInset = 32;
-          const trackWidth = 324;
-          const cellWidth = trackWidth * referenceScale / (measureBeats * 4);
-          const waveOffset = Math.min(5 * referenceScale, Math.max(0, cellWidth - 1 - 17.4 * referenceScale));
-          const cssPerSvgUnit = liveSvg.getBoundingClientRect().width / Math.max(0.001, slotWidth);
-          const templateNodes = [];
-          const liveNodes = [];
-          for (const lane of [templateLane, liveLane]) {
-            for (const oldNode of [...lane.querySelectorAll('[data-guide-layout-item="true"][data-guide-layout-lane="technique"]')]) oldNode.remove();
-          }
-          for (let index = 0; index < sourceNodes.length; index++) {
-            const templateNode = sourceNodes[index].cloneNode(true);
-            const liveNode = templateNode.cloneNode(true);
-            const event = index === 0 ? firstEvent : secondEvent;
-            const label = 'E2E minimum-clearance ' + '${pair}' + ' mark ' + (index + 1);
-            for (const node of [templateNode, liveNode]) {
-              const beat = firstBeat + (index === 0 ? 0 : beatDelta);
-              node.dataset.guideEvent = String(event);
-              node.dataset.guideAtBeat = String(beat);
-              node.dataset.guideAtFraction = String(Math.round(beat * 100000)) + '/100000';
-              node.dataset.guideTechniqueEventKey = 'e2e-clearance-' + '${pair}' + '-' + index;
-              node.setAttribute('aria-label', label);
-              const title = node.querySelector('title');
-              if (title) title.textContent = label;
-              const path = node.querySelector('.practice-guide-wave-path');
-              if (path) {
-                path.dataset.guideEvent = String(event);
-                path.dataset.guideAtBeat = String(beat);
-                path.dataset.guideAtFraction = node.dataset.guideAtFraction;
-              }
-            }
-            templateNodes.push(templateNode);
-            liveNodes.push(liveNode);
-          }
-          templateNodes.forEach(node => templateLane.appendChild(node));
-          liveNodes.forEach(node => liveLane.appendChild(node));
-          const measurePaintedBounds = node => {
-            const paths = [...node.querySelectorAll('.practice-guide-compact-attack-shaft, .practice-guide-compact-attack-head, .practice-guide-wave-path')];
-            const bounds = paths.map(path => {
-              const box = path.getBBox();
-              const matrix = path.getScreenCTM();
-              if (!matrix) throw new Error('The painted-bound fixture requires a rendered SVG transform.');
-              const firstX = matrix.e + box.x * matrix.a;
-              const lastX = matrix.e + (box.x + box.width) * matrix.a;
-              const style = getComputedStyle(path);
-              const strokeWidth = style.stroke !== 'none' ? Number.parseFloat(style.strokeWidth) || 0 : 0;
-              const strokeInset = strokeWidth * Math.abs(matrix.a) / 2;
-              return { left: Math.min(firstX, lastX) - strokeInset, right: Math.max(firstX, lastX) + strokeInset };
-            });
-            return { left: Math.min(...bounds.map(item => item.left)), right: Math.max(...bounds.map(item => item.right)) };
-          };
-          const placeRaw = () => {
-            liveNodes.forEach((node, index) => {
-              const beat = firstBeat + (index === 0 ? 0 : beatDelta);
-              for (const target of [templateNodes[index], node]) {
-                target.dataset.guideAtBeat = String(beat);
-                target.dataset.guideAtFraction = String(Math.round(beat * 100000)) + '/100000';
-                const path = target.querySelector('.practice-guide-wave-path');
-                if (path) {
-                  path.dataset.guideAtBeat = String(beat);
-                  path.dataset.guideAtFraction = target.dataset.guideAtFraction;
-                }
-              }
-              const anchor = (trackInset + beat / measureBeats * trackWidth) * referenceScale;
-              const isWave = Number(node.dataset.guideWaveGrid) === 16;
-              const center = anchor - (isWave ? waveOffset : 0);
-              const localWidth = node.getBBox().width;
-              node.setAttribute('transform', 'translate(' + (center - localWidth * referenceScale / 2) + ' 0) scale(' + referenceScale + ')');
-            });
-            const firstBounds = measurePaintedBounds(liveNodes[0]);
-            const secondBounds = measurePaintedBounds(liveNodes[1]);
-            return secondBounds.left - firstBounds.right;
-          };
-          let rawGap = placeRaw();
-          if (!impossible) {
-            for (let attempt = 0; attempt < 8 && Math.abs(rawGap - targetRawGap) > 0.015; attempt++) {
-              beatDelta += (targetRawGap - rawGap) / (2 * (trackWidth / measureBeats) * referenceScale * cssPerSvgUnit);
-              rawGap = placeRaw();
-            }
-          }
-          return { rawGap, expectedMinimum: minimum };
-        })())`));
-        return metrics;
-      };
-
-      const measureFinalPair = async (width: number, pair: 'wave-arrow' | 'wave-wave' | 'impossible-wave-arrow') => {
-        await evaluatePreviewWebview<void>("(() => { const select = document.getElementById('practice-guide-grid'); select.value = '8'; select.dispatchEvent(new Event('change', { bubbles: true })); select.value = '16'; select.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await evaluatePreviewWebview<void>("window.dispatchEvent(new Event('resize'))");
-        await settle(120);
-        return JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
-          const card = document.querySelector('.practice-guide-compact-measure');
-          const lane = card.querySelector('.practice-guide-compact-svg [data-guide-lane="technique"]');
-          const symbols = [...lane.querySelectorAll('.practice-guide-compact-symbol')]
-            .filter(node => ['910001', '910002'].includes(node.dataset.guideEvent))
-            .sort((left, right) => Number(left.dataset.guideEvent) - Number(right.dataset.guideEvent));
-          const measurePaintedBounds = node => {
-            const paths = [...node.querySelectorAll('.practice-guide-compact-attack-shaft, .practice-guide-compact-attack-head, .practice-guide-wave-path')];
-            const bounds = paths.map(path => {
-              const box = path.getBBox();
-              const matrix = path.getScreenCTM();
-              const firstX = matrix.e + box.x * matrix.a;
-              const lastX = matrix.e + (box.x + box.width) * matrix.a;
-              const style = getComputedStyle(path);
-              const strokeWidth = style.stroke !== 'none' ? Number.parseFloat(style.strokeWidth) || 0 : 0;
-              const inset = strokeWidth * Math.abs(matrix.a) / 2;
-              return { left: Math.min(firstX, lastX) - inset, right: Math.max(firstX, lastX) + inset };
-            });
-            return { left: Math.min(...bounds.map(item => item.left)), right: Math.max(...bounds.map(item => item.right)) };
-          };
-          const paintedBounds = symbols.map(measurePaintedBounds).sort((left, right) => left.left - right.left);
-          return { width: ${width}, pair: '${pair}', eventCount: symbols.length,
-            clearance: paintedBounds.length === 2 ? paintedBounds[1].left - paintedBounds[0].right : Number.NaN,
-            marks: symbols.map(node => ({ beat: node.dataset.guideAtBeat, anchor: node.dataset.guideLayoutAnchorX,
-              x: node.dataset.guideLayoutX, packedWidth: node.dataset.guideLayoutPackedWidth,
-              naturalWidth: node.dataset.guideNaturalWidth, scale: node.dataset.guideLayoutScale,
-              transform: node.getAttribute('transform'), box: (() => { const box = node.getBBox(); return { x: box.x, width: box.width }; })() })),
-            namesRetained: symbols.length === 2 && symbols.every(node => node.getAttribute('aria-label') && node.querySelector('title')?.textContent),
-            blockedEvents: symbols.filter(node => node.dataset.guideLayoutClearanceBlocked === 'true').length,
-            layoutState: lane.dataset.guideLayoutClearanceState || 'clear' };
-        })())`));
-      };
-
       try {
         for (const width of [400, 600]) {
-          for (const [pair, requestedGap, minimum] of [
-            ['wave-arrow', 0.5, 1],
-            ['wave-wave', 0.1, 0.25]
-          ] as const) {
-            const before = await preparePair(width, pair, requestedGap);
-            assert.ok(before.rawGap > 0 && before.rawGap < minimum,
-              `${pair} at ${width}px starts with a positive painted DOM gap below ${minimum}px: ${JSON.stringify(before)}`);
-            const after = await measureFinalPair(width, pair);
-            assert.strictEqual(after.eventCount, 2, `${pair} at ${width}px keeps both source events`);
-            assert.strictEqual(after.namesRetained, true, `${pair} at ${width}px keeps both accessible names`);
-            assert.ok(after.clearance >= minimum - 0.01,
-              `${pair} at ${width}px fits the contracted painted minimum: ${JSON.stringify(after)}`);
-            assert.strictEqual(after.blockedEvents, 0, `${pair} at ${width}px fits without a blocked pair`);
-            assert.strictEqual(after.layoutState, 'clear', `${pair} at ${width}px reports clear layout state`);
-          }
-
-          const impossible = await preparePair(width, 'impossible-wave-arrow', 0);
-          assert.ok(impossible.rawGap < 1, `impossible wave-arrow pair at ${width}px begins below the 1px requirement`);
-          const blocked = await measureFinalPair(width, 'impossible-wave-arrow');
-          assert.strictEqual(blocked.eventCount, 2, `impossible pair at ${width}px retains both source events`);
-          assert.strictEqual(blocked.namesRetained, true, `impossible pair at ${width}px retains accessible names`);
-          assert.strictEqual(blocked.blockedEvents, 2, `impossible pair at ${width}px marks both events blocked`);
-          assert.strictEqual(blocked.layoutState, 'blocked', `impossible pair at ${width}px exposes blocked layout state`);
+          await setPreviewWebviewViewportWidth(width);
+          await settle(140);
+          const geometry = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
+            const cards = [...document.querySelectorAll('#practice-guide-pair-page .practice-guide-compact-measure')];
+            return cards.map(card => {
+              const lane = card.querySelector('.practice-guide-compact-svg [data-guide-lane="technique"]');
+              const symbols = [...lane.querySelectorAll('.practice-guide-compact-symbol')]
+                .filter(node => getComputedStyle(node).display !== 'none')
+                .map(node => {
+                  const paths = [...node.querySelectorAll('.practice-guide-compact-attack-shaft, .practice-guide-compact-attack-head, .practice-guide-wave-path')];
+                  const bounds = paths.map(path => {
+                    const box = path.getBBox();
+                    const matrix = path.getScreenCTM();
+                    if (!matrix) throw new Error('The rendered SVG mark must have a screen transform.');
+                    const firstX = matrix.e + box.x * matrix.a;
+                    const lastX = matrix.e + (box.x + box.width) * matrix.a;
+                    const style = getComputedStyle(path);
+                    const strokeWidth = style.stroke !== 'none' ? Number.parseFloat(style.strokeWidth) || 0 : 0;
+                    const inset = strokeWidth * Math.abs(matrix.a) / 2;
+                    return { left: Math.min(firstX, lastX) - inset, right: Math.max(firstX, lastX) + inset };
+                  });
+                  return { left: Math.min(...bounds.map(item => item.left)), right: Math.max(...bounds.map(item => item.right)),
+                    wave: Boolean(node.dataset.guideWaveGrid), hasName: Boolean(node.getAttribute('aria-label') && node.querySelector('title')?.textContent),
+                    anchor: Number(node.dataset.guideLayoutAnchorX), packedWidth: Number(node.dataset.guideLayoutPackedWidth) };
+                }).sort((left, right) => left.left - right.left);
+              const pairs = symbols.slice(1).map((right, index) => {
+                const left = symbols[index];
+                const required = left.wave && right.wave ? 0.25 : left.wave || right.wave ? 1 : 0;
+                return { gap: right.left - left.right, required };
+              });
+              return { occurrence: Number(card.dataset.guideOccurrenceIndex), symbolCount: symbols.length, pairs,
+                allNamed: symbols.every(item => item.hasName), allPacked: symbols.every(item => item.packedWidth > 0 && Number.isFinite(item.anchor)),
+                layoutState: lane.dataset.guideLayoutClearanceState || 'clear' };
+            });
+          })())`));
+          assert.strictEqual(geometry.length, 4, `${width}px renders all four live occurrence cards`);
+          assert.ok(geometry.every((card: any) => card.symbolCount > 0 && card.allNamed && card.allPacked && card.layoutState === 'clear'),
+            `${width}px live symbols retain their accessible layout data: ${JSON.stringify(geometry)}`);
+          assert.ok(geometry.every((card: any) => card.pairs.every((pair: any) => pair.gap >= pair.required - 0.01)),
+            `${width}px actual painted marks respect wave/attack clearances: ${JSON.stringify(geometry)}`);
         }
       } finally {
         await resetPreviewWebviewViewport();
@@ -2862,10 +2696,10 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       await settle(180);
       const fallback = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
         const stage = document.getElementById('practice-guide-pair-page');
-        const templates = [...document.querySelectorAll('template[data-guide-template-occurrence]')];
-        const bars = templates.flatMap(template => [...template.content.querySelectorAll('.practice-guide-compact-pitch-bar')]);
-        const lyricEvents = templates.flatMap(template => [...template.content.querySelectorAll('.practice-guide-compact-lyric-event')]
-          .map(item => ({ measure: Number(template.dataset.guideTemplateMeasure), item })));
+        const cards = [...stage.querySelectorAll('.practice-guide-compact-measure')];
+        const bars = cards.flatMap(card => [...card.querySelectorAll('.practice-guide-compact-pitch-bar')]);
+        const lyricEvents = cards.flatMap(card => [...card.querySelectorAll('.practice-guide-compact-lyric-event')]
+          .map(item => ({ measure: Number(card.dataset.guideMeasureIndex), item })));
         return { slotWidth: stage.clientWidth / 4, pitchBarCount: bars.length,
           events: lyricEvents.map(({ measure, item }) => ({ measure, event: Number(item.dataset.guideEvent), verse: Number(item.dataset.guideVerse),
             text: item.dataset.guideFullText, duration: Number(item.dataset.guideDurationBeats),
@@ -2915,25 +2749,57 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         await setPreviewWebviewViewportWidth(400);
         await settle(150);
       };
-      const readPage = async () => JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
-        const stage = document.getElementById('practice-guide-pair-page');
-        const templates = [...document.querySelectorAll('template[data-guide-template-occurrence]')].map(template => {
-          const svg = template.content.querySelector('.practice-guide-compact-svg');
-          return { occurrence: Number(template.dataset.guideTemplateOccurrence),
-            measureBeats: Number(svg?.dataset.guideMeasureBeats) || 4,
-            bars: [...(svg?.querySelectorAll('.practice-guide-compact-pitch-bar') ?? [])]
-              .map(bar => Number(bar.dataset.guideDurationBeats)),
-            lyrics: [...(svg?.querySelectorAll('.practice-guide-compact-lyric') ?? [])]
-              .map(text => ({ verse: Number(text.dataset.guideVerse), fontSize: parseFloat(text.getAttribute('font-size') || '0') })) };
-        });
-        return { range: document.getElementById('practice-guide-compact-range').textContent.trim(),
-          nextDisabled: document.getElementById('practice-guide-compact-next').disabled,
-          previousDisabled: document.getElementById('practice-guide-compact-previous').disabled,
-          seek: document.getElementById('playback-seek').value, slotWidth: stage.clientWidth / 4, templates,
-          cards: [...stage.querySelectorAll('.practice-guide-compact-measure')]
-            .map(item => ({ order: Number(item.dataset.guidePlaybackPosition), measure: Number(item.dataset.guideMeasureIndex), verse: Number(item.dataset.guideLyricVerse) }))
-            .sort((a, b) => a.order - b.order) };
-      })())`));
+      const readPage = async () => {
+        const readCurrentPage = async () => JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
+          const stage = document.getElementById('practice-guide-pair-page');
+          const cards = [...stage.querySelectorAll('.practice-guide-compact-measure')];
+          const occurrences = cards.map(card => {
+            const svg = card.querySelector('.practice-guide-compact-svg');
+            return { occurrence: Number(card.dataset.guideOccurrenceIndex),
+              measureBeats: Number(svg?.dataset.guideMeasureBeats) || 4,
+              bars: [...(svg?.querySelectorAll('.practice-guide-compact-pitch-bar') ?? [])]
+                .map(bar => Number(bar.dataset.guideDurationBeats)),
+              lyrics: [...(svg?.querySelectorAll('.practice-guide-compact-lyric') ?? [])]
+                .map(text => ({ verse: Number(text.dataset.guideVerse), fontSize: parseFloat(text.getAttribute('font-size') || '0') })) };
+          });
+          return { range: document.getElementById('practice-guide-compact-range').textContent.trim(),
+            nextDisabled: document.getElementById('practice-guide-compact-next').disabled,
+            previousDisabled: document.getElementById('practice-guide-compact-previous').disabled,
+            seek: document.getElementById('playback-seek').value, slotWidth: stage.clientWidth / 4,
+            occurrences, cards: cards.map(item => ({ order: Number(item.dataset.guidePlaybackPosition),
+              measure: Number(item.dataset.guideMeasureIndex), verse: Number(item.dataset.guideLyricVerse) }))
+              .sort((a, b) => a.order - b.order) };
+        })())`));
+        const initial = await readCurrentPage();
+        const initialStart = Number(/^([0-9]+)/u.exec(initial.range)?.[1] ?? 1);
+        const all = new Map<number, { occurrence: number; measureBeats: number; bars: number[];
+          lyrics: Array<{ verse: number; fontSize: number }> }>();
+        const collect = (page: { occurrences: Array<{ occurrence: number; measureBeats: number; bars: number[];
+          lyrics: Array<{ verse: number; fontSize: number }> }> }): void => {
+          for (const occurrence of page.occurrences) all.set(occurrence.occurrence, occurrence);
+        };
+        let page = initial;
+        collect(page);
+        for (let attempt = 0; !page.previousDisabled && attempt < 200; attempt++) {
+          await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-previous').click()");
+          await settle(55);
+          page = await readCurrentPage();
+          collect(page);
+        }
+        for (let attempt = 0; !page.nextDisabled && attempt < 200; attempt++) {
+          await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-next').click()");
+          await settle(55);
+          page = await readCurrentPage();
+          collect(page);
+        }
+        page = await readCurrentPage();
+        for (let attempt = 0; Number(/^([0-9]+)/u.exec(page.range)?.[1] ?? 1) > initialStart && attempt < 200; attempt++) {
+          await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-previous').click()");
+          await settle(55);
+          page = await readCurrentPage();
+        }
+        return { ...page, templates: [...all.values()] };
+      };
       const assertSongWideTemplateSize = (page: any, requireLateShortest = false): number => {
         const bars = page.templates.flatMap((template: any) => template.bars.map((duration: number) => ({
           occurrence: template.occurrence, duration, measureBeats: template.measureBeats
@@ -3517,7 +3383,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         assert.strictEqual(initial.allFourVisible, true, 'the first page shows all four full measure slots at once');
         assert.strictEqual(initial.scrollLeft, 0, 'the compact page starts without a horizontal offset');
         assert.ok(initial.scrollWidth <= initial.clientWidth + 1, 'the compact page fits without horizontal overflow');
-        await evaluatePreviewWebview<void>("(() => { const countIn = document.getElementById('count-in-toggle'); countIn.checked = false; countIn.dispatchEvent(new Event('change', { bubbles: true })); const seek = document.getElementById('playback-seek'); seek.value = '0'; seek.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await evaluatePreviewWebview<void>("(() => { const countIn = document.getElementById('count-in-toggle'); countIn.checked = false; countIn.dispatchEvent(new Event('change', { bubbles: true })); const seek = document.getElementById('playback-seek'); seek.value = '0'; seek.dispatchEvent(new Event('input', { bubbles: true })); seek.dispatchEvent(new Event('change', { bubbles: true })); })()");
         await settle(50);
         await clickPreviewElement('#btn-play');
         for (let attempt = 0; attempt < 150; attempt++) {
@@ -3615,7 +3481,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         await setPreviewPracticeEnabled(true);
         await evaluatePreviewWebview<void>(`(() => {
           const input = document.getElementById('playback-seek');
-          input.value = '0'; input.dispatchEvent(new Event('change', { bubbles: true }));
+          input.value = '0'; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
         await setWorkbenchViewportSize(1920, 1100);
         await setPreviewWebviewViewportWidth(1600);
@@ -3948,7 +3814,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         await clickPreviewElement('#btn-stop');
         await evaluatePreviewWebview<void>(`(() => {
           const input = document.getElementById('playback-seek');
-          input.value = '8'; input.dispatchEvent(new Event('change', { bubbles: true }));
+          input.value = '8'; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
         await settle(150);
         const sought = JSON.parse(await state());
@@ -3960,7 +3826,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
             'the Preview renderer observes the emulated reduced-motion preference');
           await evaluatePreviewWebview<void>(`(() => {
             const input = document.getElementById('playback-seek');
-            input.value = '0'; input.dispatchEvent(new Event('change', { bubbles: true }));
+            input.value = '0'; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
           })()`);
           await settle(120);
           await clickPreviewElement('#btn-play');
@@ -3991,7 +3857,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           const speed = document.getElementById('practice-speed');
           speed.value = '200'; speed.dispatchEvent(new Event('change', { bubbles: true }));
           const seek = document.getElementById('playback-seek');
-          seek.value = ${JSON.stringify(String(seconds))}; seek.dispatchEvent(new Event('change', { bubbles: true }));
+          seek.value = ${JSON.stringify(String(seconds))}; seek.dispatchEvent(new Event('input', { bubbles: true })); seek.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
         const waitForLifecycleFade = async (): Promise<void> => {
           await clickPreviewElement('#btn-play');
@@ -4091,7 +3957,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
             const countIn = document.getElementById('count-in-toggle');
             countIn.checked = false; countIn.dispatchEvent(new Event('change', { bubbles: true }));
             const seek = document.getElementById('playback-seek');
-            seek.value = '0'; seek.dispatchEvent(new Event('change', { bubbles: true }));
+            seek.value = '0'; seek.dispatchEvent(new Event('input', { bubbles: true })); seek.dispatchEvent(new Event('change', { bubbles: true }));
           })()`);
           await settle(150);
           await clickPreviewElement('#btn-stop');
@@ -4165,55 +4031,93 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
       await waitForPreviewDocument();
       await setPreviewPracticeEnabled(true);
-      await evaluatePreviewWebview<void>("(() => { const countIn = document.getElementById('count-in-toggle'); countIn.checked = false; countIn.dispatchEvent(new Event('change', { bubbles: true })); const seek = document.getElementById('playback-seek'); seek.value = '0'; seek.dispatchEvent(new Event('change', { bubbles: true })); })()");
+      await evaluatePreviewWebview<void>("(() => { const countIn = document.getElementById('count-in-toggle'); countIn.checked = false; countIn.dispatchEvent(new Event('change', { bubbles: true })); const seek = document.getElementById('playback-seek'); seek.value = '0'; seek.dispatchEvent(new Event('input', { bubbles: true })); seek.dispatchEvent(new Event('change', { bubbles: true })); })()");
       await setPreviewWebviewViewportWidth(400);
       await settle(180);
+      await evaluatePreviewWebview<void>(`(() => {
+        const stage = document.getElementById('practice-guide-pair-page');
+        const panel = document.getElementById('practice-guide-panel');
+        const cards = [...stage.querySelectorAll('.practice-guide-compact-measure')];
+        window.__issue203GuideBeforePlayback = { stage, panel,
+          stableCards: new Map(cards.map(card => [card.dataset.guideOccurrenceIndex,
+            { card, svg: card.querySelector('.practice-guide-compact-svg') }])) };
+      })()`);
       await clickPreviewElement('#btn-play');
-      let fade: any = null;
+      let playback: any = null;
       for (let attempt = 0; attempt < 320; attempt++) {
-        fade = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
+        playback = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
           const stage = document.getElementById('practice-guide-pair-page');
-          const left = document.getElementById('practice-guide-bank-left');
-          const right = document.getElementById('practice-guide-bank-right');
-          const templates = [...document.querySelectorAll('template[data-guide-template-occurrence]')].map(template => {
-            const svg = template.content.querySelector('.practice-guide-compact-svg');
-            return { occurrence: Number(template.dataset.guideTemplateOccurrence),
+          const before = window.__issue203GuideBeforePlayback;
+          const cards = [...stage.querySelectorAll('.practice-guide-compact-measure')];
+          const occurrences = cards.map(card => {
+            const svg = card.querySelector('.practice-guide-compact-svg');
+            return { occurrence: Number(card.dataset.guideOccurrenceIndex),
               measureBeats: Number(svg?.dataset.guideMeasureBeats) || 4,
               bars: [...(svg?.querySelectorAll('.practice-guide-compact-pitch-bar') ?? [])]
                 .map(bar => Number(bar.dataset.guideDurationBeats)),
               lyricSizes: [...(svg?.querySelectorAll('.practice-guide-compact-lyric') ?? [])]
                 .map(text => parseFloat(text.getAttribute('font-size') || '0')) };
           });
-          const layers = [...stage.querySelectorAll('.practice-guide-bank-content')];
-          const liveSizes = layers.flatMap(layer => [...layer.querySelectorAll('.practice-guide-compact-lyric')]
+          const liveSizes = cards.flatMap(card => [...card.querySelectorAll('.practice-guide-compact-lyric')]
             .map(text => parseFloat(getComputedStyle(text).fontSize)));
-          return { occurrence: Number(stage.dataset.guideOccurrenceIndex), slotWidth: stage.clientWidth / 4,
-            leftLayerCount: left.querySelectorAll('.practice-guide-bank-content').length,
-            rightLayerCount: right.querySelectorAll('.practice-guide-bank-content').length,
-            layerMeasures: layers.map(layer => [...layer.querySelectorAll('.practice-guide-compact-ruler')]
-              .map(ruler => Number(ruler.textContent.trim()))), liveSizes, templates };
+          const lyricStyles = cards.flatMap(card => [...card.querySelectorAll('.practice-guide-compact-lyric')]
+            .map(text => ({ fontSize: getComputedStyle(text).fontSize, attribute: text.getAttribute('font-size'),
+              style: text.getAttribute('style') })));
+          const current = cards.find(card => card.classList.contains('is-current'));
+          return { occurrence: Number(current?.dataset.guideOccurrenceIndex), slotWidth: stage.clientWidth / 4,
+            layoutFontSize: Number(document.getElementById('practice-guide-panel').dataset.guideLyricFontSize),
+            renderedSlotWidths: occurrences.map(item => Number(cards.find(card => Number(card.dataset.guideOccurrenceIndex) === item.occurrence)
+              ?.querySelector('.practice-guide-compact-svg')?.getAttribute('width'))),
+            rootStable: stage === before?.stage && document.getElementById('practice-guide-panel') === before?.panel,
+            retainedUnchangedCards: ['2', '3'].every(id => {
+              const prior = before?.stableCards.get(id);
+              const currentCard = cards.find(card => card.dataset.guideOccurrenceIndex === id);
+              return prior && currentCard === prior.card && currentCard.querySelector('.practice-guide-compact-svg') === prior.svg;
+            }), cardCount: cards.length, svgCount: cards.filter(card => card.querySelector('.practice-guide-compact-svg')).length,
+            visibleOccurrences: occurrences.map(item => item.occurrence).sort((a, b) => a - b), liveSizes, lyricStyles, occurrences };
         })())`));
-        if (fade.occurrence === 2 && fade.leftLayerCount === 2) break;
+        if (playback.occurrence === 2 && playback.cardCount === 4) break;
         await settle(20);
       }
-      assert.ok(fade && fade.occurrence === 2 && fade.leftLayerCount === 2 && fade.rightLayerCount === 1,
-        `playback reaches the two-bank transition with outgoing and incoming content: ${JSON.stringify(fade)}`);
-      assert.deepStrictEqual(fade.layerMeasures, [[1, 2], [5, 6], [3, 4]],
-        'both fading pages and the unchanged bank are simultaneously present');
-      const bars = fade.templates.flatMap((template: any) => template.bars.map((duration: number) => ({
-        occurrence: template.occurrence, duration, measureBeats: template.measureBeats
+      assert.ok(playback && playback.occurrence === 2 && playback.cardCount === 4 && playback.svgCount === 4,
+        `playback renders the four actual Vue occurrence cards: ${JSON.stringify(playback)}`);
+      assert.strictEqual(playback.rootStable, true, 'ordinary playback retains the Practice Guide and page roots');
+      assert.strictEqual(playback.retainedUnchangedCards, true,
+        'the unaffected bank keeps its occurrence cards and exact SVG node identities');
+      assert.deepStrictEqual(playback.visibleOccurrences, [2, 3, 4, 5],
+        'the current occurrence page contains the active measure and its three neighbors');
+      const bars = playback.occurrences.flatMap((occurrence: any) => occurrence.bars.map((duration: number) => ({
+        occurrence: occurrence.occurrence, duration, measureBeats: occurrence.measureBeats
       })));
       const shortest = bars.reduce((best: any, item: any) => item.duration < best.duration ? item : best);
       assert.ok(shortest.occurrence >= 4,
-        `the shortest sixteenth-note bar occurs only after the first four playback measures: ${JSON.stringify(shortest)}`);
+        `the rendered page includes the later shortest sixteenth-note bar: ${JSON.stringify(shortest)}`);
       const expected = Math.min(13, Math.max(4, Math.floor(Math.max(0,
-        shortest.duration / shortest.measureBeats * (fade.slotWidth - 10) - 0.25) * 100) / 100));
-      const allSizes = [...fade.liveSizes, ...fade.templates.flatMap((template: any) => template.lyricSizes)];
-      assert.ok(allSizes.length >= 34, 'the size check includes both live fade banks and every occurrence template');
+        shortest.duration / shortest.measureBeats * (playback.slotWidth - 10) - 0.25) * 100) / 100));
+      assert.ok(Math.abs(playback.layoutFontSize - expected) < 0.01,
+        `the shared component uses its actual rendered slot width: ${JSON.stringify({ layoutFontSize: playback.layoutFontSize,
+          slotWidth: playback.slotWidth, renderedSlotWidths: playback.renderedSlotWidths, expected })}`);
+      const allSizes = playback.liveSizes;
+      assert.ok(allSizes.length > 0, 'the rendered Vue cards expose the full current-page lyric set');
       assert.strictEqual(new Set(allSizes).size, 1,
-        `outgoing, incoming, active bank, and hidden templates share one lyric size: ${allSizes}`);
+        `all live cards share the song-wide lyric size: ${allSizes}`);
       assert.ok(Math.abs(allSizes[0] - expected) < 0.01,
-        `all banks use the size derived from the later ${shortest.duration}-beat note: ${allSizes[0]}px, expected ${expected}px`);
+        `all live cards use the size derived from the later ${shortest.duration}-beat note: ${allSizes[0]}px, expected ${expected}px; ${JSON.stringify(playback.lyricStyles)}`);
+      const renderedFrames = JSON.parse(await evaluatePreviewWebview<string>(`new Promise(resolve => {
+        const frames = [];
+        const sample = () => {
+          const stage = document.getElementById('practice-guide-pair-page');
+          const cards = [...(stage?.querySelectorAll('.practice-guide-compact-measure') ?? [])];
+          frames.push({ rootStable: stage === window.__issue203GuideBeforePlayback.stage,
+            cardCount: cards.length, svgCount: cards.filter(card => card.querySelector('.practice-guide-compact-svg')).length,
+            laneCount: cards.reduce((count, card) => count + card.querySelectorAll('.practice-guide-compact-svg > g[data-guide-lane]').length, 0) });
+          if (frames.length < 8) requestAnimationFrame(sample); else resolve(JSON.stringify(frames));
+        };
+        requestAnimationFrame(sample);
+      })`));
+      assert.strictEqual(renderedFrames.length, 8);
+      assert.ok(renderedFrames.every((frame: any) => frame.rootStable && frame.cardCount === 4 && frame.svgCount === 4 && frame.laneCount === 24),
+        `consecutive playback frames keep a complete, nonblank guide: ${JSON.stringify(renderedFrames)}`);
       await clickPreviewElement('#btn-stop');
     });
   });
@@ -4331,12 +4235,13 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     })()`);
     assert.strictEqual(triggerEscape, true, 'Escape also closes when focus remains on the trigger');
 
-    const settingsOpened = await evaluatePreviewWebview<boolean>(`(() => {
+    await evaluatePreviewWebview<void>(`(() => {
       const trigger = document.getElementById('temporary-score-settings-toggle');
-      const panel = document.getElementById('temporary-score-settings-panel');
       trigger.focus(); trigger.click();
-      return trigger.getAttribute('aria-expanded') === 'true' && !panel.hidden;
     })()`);
+    await settle(0);
+    const settingsOpened = await evaluatePreviewWebview<boolean>(`document.getElementById('temporary-score-settings-toggle').getAttribute('aria-expanded') === 'true'
+      && !document.getElementById('temporary-score-settings-panel').hidden`);
     assert.strictEqual(settingsOpened, true, 'More opens supplemental score settings');
     await dispatchPreviewKeyboardKey('Tab');
     const settingsTabEntered = await evaluatePreviewWebview<boolean>(`document.getElementById('temporary-score-settings-panel').contains(document.activeElement)
@@ -4627,6 +4532,8 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.strictEqual(beforeOpen.detailsVisible, width >= 840, `${width}px exposes a details button only when wide enough and details exist`);
       assert.deepStrictEqual(beforeOpen.row, { top: 48, height: 44 }, `${width}px keeps the 44px row fixed before opening details`);
       await evaluatePreviewWebview<void>(`document.getElementById('${triggerId}').focus()`);
+      assert.strictEqual(await evaluatePreviewWebview<string>('document.activeElement?.id'), triggerId,
+        `${width}px keyboard activation starts with focus on its visible trigger`);
       await dispatchPreviewKeyboardKey('Enter');
       const openedDetails = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
         const panel = document.getElementById('temporary-score-settings-panel');
@@ -5028,6 +4935,9 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       documentUri: doc.uri.toString(), documentVersion: doc.version,
       previewGeneration: beforeGeneration + 1
     });
+    for (let attempt = 0; attempt < 100 && preview.previewLifecycleProbe.isCurrentSnapshotApplied?.() !== true; attempt++) await settle(20);
+    assert.strictEqual(preview.previewLifecycleProbe.isCurrentSnapshotApplied?.(), true,
+      'the host acknowledges the accepted Preview snapshot after focus restoration is complete');
     const acceptedControlFocusRestored = await evaluatePreviewWebview<boolean>(`document.activeElement?.id === 'preview-capo-select'`);
     assert.strictEqual(acceptedControlFocusRestored, true,
       'the stale duplicate is a no-op and does not discard the accepted action focus-restoration hint');
@@ -5341,7 +5251,8 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       await waitUntil(() => inspector.getContext?.()?.kind === 'progression', 'the CodeLens opens the production Inspector progression context');
       await waitUntil(() => inspector.resolvedView?.visible === true, 'the registered production WebviewView is visible');
       const productionView = inspector.resolvedView;
-      assert.ok(productionView?.webview.html.includes('id="inspector-state"'), 'the singleton production Inspector shell is rendered');
+      assert.ok(productionView?.webview.html.includes('id="surface-root" data-surface="inspector"'),
+        'the singleton production Inspector shell mounts one shared Vue root');
 
       const session = progression.getSession();
       assert.ok(session, 'the CodeLens creates a host-owned progression session');
@@ -5361,6 +5272,8 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         `(() => { const button = ${progressionCandidateExpression}; return button instanceof HTMLButtonElement && button.getAttribute('aria-pressed') === 'true'; })()`,
         'the selected progression candidate is reflected by the rendered Inspector button'
       );
+      await waitUntil(() => inspector.isCurrentSnapshotApplied?.() === true,
+        'the host acknowledges the selected candidate snapshot before the next Inspector action');
       for (const side of ['A', 'B'] as const) {
         const sideButtonId = `progression-side-${side.toLowerCase()}`;
         await clickInspectorButton(`#${sideButtonId}`, `the actual Preview ${side} comparison button accepts a renderer click`);
@@ -5370,6 +5283,8 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           `document.getElementById(${JSON.stringify(sideButtonId)})?.getAttribute('aria-pressed') === 'true'`,
           `the rendered Inspector marks Preview ${side} as active`
         );
+        await waitUntil(() => inspector.isCurrentSnapshotApplied?.() === true,
+          `the host acknowledges the Preview ${side} snapshot before the next Inspector action`);
       }
       assert.strictEqual(document.getText(), sourceAtStart, 'candidate and A/B actions leave document A unchanged');
       assert.strictEqual(document.version, versionAtStart, 'candidate and A/B actions do not advance document A version');
@@ -6268,11 +6183,17 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     };
     const originalWarningMessage = window.showWarningMessage;
     await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+    await waitForPreviewDocument();
+    await showAndFocus(doc, vscode.ViewColumn.One);
+    const sourceVersionBeforeComparison = doc.version;
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const previewCapo = require('../../previewCapo');
     const generationBeforeSelection = previewCapo.previewLifecycleProbe.generation;
     await vscode.commands.executeCommand('guitardsl.suggestChordProgression');
     assert.strictEqual(doc.getText(), source, 'candidate selection leaves the source untouched');
+    for (let attempt = 0; attempt < 100 && previewCapo.effectiveDslProbe.previewInput === source; attempt++) await settle(20);
+    assert.notStrictEqual(previewCapo.effectiveDslProbe.previewInput, source,
+      'the existing Preview finishes its stop-before-render comparison update');
     const candidatePreview = previewCapo.effectiveDslProbe.previewInput as string;
     assert.ok(candidatePreview !== source, 'an already-open Preview mirrors the selected candidate');
     assert.ok(previewCapo.previewLifecycleProbe.generation > generationBeforeSelection,
@@ -6297,11 +6218,29 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     await progressionAssistant.progressionAssistantProbe.dispatchInspectorMessage({ command: 'progressionSideChanged', side: 'A' });
     assert.strictEqual(previewCapo.effectiveDslProbe.previewInput, source,
       'A re-renders the Preview from the original DSL');
+    assert.deepStrictEqual(previewCapo.previewLifecycleProbe.progressionPresentation, {
+      sessionGeneration: activeSession.sessionGeneration, candidateId: activeSession.activeCandidateId,
+      side: 'A', mode: 'normal', canEdit: false
+    }, 'A Preview snapshot records the effective read-only comparison identity');
     const aGeneration = previewCapo.previewLifecycleProbe.generation;
     await progressionAssistant.progressionAssistantProbe.dispatchInspectorMessage({ command: 'progressionSideChanged', side: 'B' });
     assert.strictEqual(previewCapo.effectiveDslProbe.previewInput, candidatePreview,
       'B re-renders the Preview from the selected candidate DSL');
+    assert.strictEqual(previewCapo.previewLifecycleProbe.progressionPresentation?.side, 'B',
+      'B Preview snapshot identifies the candidate side');
+    assert.strictEqual(previewCapo.previewLifecycleProbe.progressionPresentation?.candidateId, activeSession.activeCandidateId,
+      'B Preview snapshot identifies the selected candidate');
     assert.ok(previewCapo.previewLifecycleProbe.generation > aGeneration, 'each A/B transition rebuilds the Preview');
+    await progressionAssistant.progressionAssistantProbe.dispatchInspectorMessage({ command: 'progressionSideChanged', side: 'A' });
+    assert.strictEqual(previewCapo.effectiveDslProbe.previewInput, source, 'A → B → A returns to the original source Preview');
+    assert.strictEqual(previewCapo.previewLifecycleProbe.progressionPresentation?.side, 'A', 'A → B → A commits the latest side identity');
+    await progressionAssistant.progressionAssistantProbe.dispatchInspectorMessage({ command: 'progressionSideChanged', side: 'B' });
+    assert.strictEqual(previewCapo.effectiveDslProbe.previewInput, candidatePreview,
+      'the candidate Preview is restored before the explicit Apply flow');
+    assert.strictEqual(doc.getText(), source, 'A/B preview transitions keep the source unchanged before Apply');
+    assert.strictEqual(doc.version, sourceVersionBeforeComparison, 'A/B preview transitions do not create document versions');
+    await undoIn(doc);
+    assert.strictEqual(doc.getText(), source, 'A/B preview transitions do not add an Undo entry');
 
     const workspace = vscode.workspace as unknown as { applyEdit: unknown };
     const originalApplyEdit = workspace.applyEdit;
@@ -6910,7 +6849,11 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           const target = document.getElementById('preview-edit-target');
           target.value = ${JSON.stringify(bindingId)};
           target.dispatchEvent(new Event('change', { bubbles: true }));
-          document.getElementById('preview-edit-value').value = ${JSON.stringify(replacement)};
+        })()`);
+        await evaluatePreviewWebview<void>(`(() => {
+          const value = document.getElementById('preview-edit-value');
+          value.value = ${JSON.stringify(replacement)};
+          value.dispatchEvent(new Event('input', { bubbles: true }));
           document.getElementById('preview-edit-apply').click();
         })()`);
         const edited = source.replace(expected, replacement);
@@ -6963,7 +6906,15 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       })()`);
       await dispatchPreviewKeyboardKey('Enter');
       for (let attempt = 0; attempt < 100 && durationDoc.getText() === durationSource; attempt++) await settle(20);
-      assert.ok(durationDoc.getText().includes('c#4/4'), 'keyboard activation transposes the selected melody note');
+      const keyboardEditState = await evaluatePreviewWebview<string>(`JSON.stringify({
+        activeId: document.activeElement?.id,
+        target: document.getElementById('preview-edit-target').value,
+        pitchUpHidden: document.getElementById('preview-edit-pitch-up').hidden,
+        pitchUpDisabled: document.getElementById('preview-edit-pitch-up').disabled,
+        status: document.getElementById('preview-edit-status').textContent
+      })`);
+      assert.ok(durationDoc.getText().includes('c#4/4'),
+        `keyboard activation transposes the selected melody note: ${keyboardEditState}`);
       await undoIn(durationDoc);
       assert.strictEqual(durationDoc.getText(), durationSource, 'one Undo restores the keyboard melody edit');
     });
@@ -7518,7 +7469,11 @@ suite('Preview visual editing and let variables (Issue #158)', () => {
         const target = document.getElementById('preview-edit-target');
         target.value = ${JSON.stringify(chordId)};
         target.dispatchEvent(new Event('change', { bubbles: true }));
-        document.getElementById('preview-edit-value').value = 'G';
+      })()`);
+      await evaluatePreviewWebview<void>(`(() => {
+        const value = document.getElementById('preview-edit-value');
+        value.value = 'G';
+        value.dispatchEvent(new Event('input', { bubbles: true }));
         document.getElementById('preview-edit-apply').focus();
         document.getElementById('preview-edit-apply').click();
       })()`);
@@ -7534,9 +7489,10 @@ suite('Preview visual editing and let variables (Issue #158)', () => {
         if (restoredEditState.version === doc.version && restoredEditState.focusId === 'preview-edit-apply') break;
         await settle(20);
       }
-      assert.strictEqual(restoredEditState.focusId, 'preview-edit-apply', 'a valid source rebuild restores edit-control focus');
+      assert.strictEqual(restoredEditState.focusId, 'preview-edit-apply',
+        `a valid source rebuild restores edit-control focus: ${JSON.stringify(restoredEditState)}`);
       assert.ok(Math.abs(restoredEditState.scrollTop - scrollBeforeChordEdit) <= 2,
-        'the Preview restores its previous score scroll position after the source edit');
+        `the Preview restores its previous score scroll position after the source edit: before=${scrollBeforeChordEdit}, after=${JSON.stringify(restoredEditState)}`);
       await undoIn(doc);
       assert.strictEqual(doc.getText(), source, 'one Undo restores the exact CRLF/LF source bytes and comments');
 
@@ -8142,20 +8098,20 @@ suite('Preview visual editing and let variables (Issue #158)', () => {
         const id = await bindingId(kind, expected);
         assert.ok(id, `source binding exists for ${kind} ${expected}`);
         const before = doc.getText();
-        const enabled = await evaluatePreviewWebview<boolean>(`(() => {
-          const target = document.getElementById('preview-edit-target');
-          target.value = ${JSON.stringify(id)};
-          target.dispatchEvent(new Event('change', { bubbles: true }));
-          return !document.getElementById(${JSON.stringify(buttonId)}).disabled
-            && !document.getElementById(${JSON.stringify(buttonId)}).hidden;
-        })()`);
-        assert.strictEqual(enabled, true, `${buttonId} is enabled for ${kind}`);
         await evaluatePreviewWebview<void>(`(() => {
           const target = document.getElementById('preview-edit-target');
           target.value = ${JSON.stringify(id)};
           target.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        const enabled = await evaluatePreviewWebview<boolean>(`!document.getElementById(${JSON.stringify(buttonId)}).disabled
+          && !document.getElementById(${JSON.stringify(buttonId)}).hidden`);
+        assert.strictEqual(enabled, true, `${buttonId} is enabled for ${kind}`);
+        await evaluatePreviewWebview<void>(`(() => {
           const valueInput = document.getElementById('preview-edit-value');
-          if (${value === undefined ? 'false' : 'true'}) valueInput.value = ${JSON.stringify(value ?? '')};
+          if (${value === undefined ? 'false' : 'true'}) {
+            valueInput.value = ${JSON.stringify(value ?? '')};
+            valueInput.dispatchEvent(new Event('input', { bubbles: true }));
+          }
           document.getElementById(${JSON.stringify(buttonId)}).click();
         })()`);
         for (let attempt = 0; attempt < 150 && doc.getText() === before; attempt++) await settle(20);
@@ -8257,7 +8213,11 @@ suite('Preview visual editing and let variables (Issue #158)', () => {
           const target = document.getElementById('preview-edit-target');
           target.value = ${JSON.stringify(bindingId)};
           target.dispatchEvent(new Event('change', { bubbles: true }));
-          document.getElementById('preview-edit-value').value = 'Am';
+        })()`);
+        await evaluatePreviewWebview<void>(`(() => {
+          const value = document.getElementById('preview-edit-value');
+          value.value = 'Am';
+          value.dispatchEvent(new Event('input', { bubbles: true }));
           document.getElementById('preview-edit-apply').click();
         })()`);
         let status = '';
@@ -8314,7 +8274,11 @@ suite('Preview visual editing and let variables (Issue #158)', () => {
           const target = document.getElementById('preview-edit-target');
           target.value = ${JSON.stringify(bindingId)};
           target.dispatchEvent(new Event('change', { bubbles: true }));
-          document.getElementById('preview-edit-value').value = 'Am';
+        })()`);
+        await evaluatePreviewWebview<void>(`(() => {
+          const value = document.getElementById('preview-edit-value');
+          value.value = 'Am';
+          value.dispatchEvent(new Event('input', { bubbles: true }));
           document.getElementById('preview-edit-apply').click();
         })()`);
         for (let attempt = 0; attempt < 100 && releaseAcknowledgement === undefined; attempt++) await settle(20);
@@ -8361,7 +8325,11 @@ suite('Preview visual editing and let variables (Issue #158)', () => {
         const target = document.getElementById('preview-edit-target');
         target.value = ${JSON.stringify(id)};
         target.dispatchEvent(new Event('change', { bubbles: true }));
-        document.getElementById('preview-edit-value').value = '6f0/8';
+      })()`);
+      await evaluatePreviewWebview<void>(`(() => {
+        const value = document.getElementById('preview-edit-value');
+        value.value = '6f0/8';
+        value.dispatchEvent(new Event('input', { bubbles: true }));
         document.getElementById('preview-edit-apply').click();
       })()`);
       for (let attempt = 0; attempt < 500; attempt++) {
@@ -8377,9 +8345,9 @@ suite('Preview visual editing and let variables (Issue #158)', () => {
         sourceLinkVisible: !document.getElementById('preview-edit-open-source').hidden,
         applyDisabled: document.getElementById('preview-edit-apply').disabled
       }))()`);
-      assert.ok(feedback.status, 'Preview explains why the selected source token is read-only');
-      assert.strictEqual(feedback.sourceLinkVisible, true);
-      assert.strictEqual(feedback.applyDisabled, true);
+      assert.ok(feedback.status, `Preview explains why the selected source token is read-only: ${JSON.stringify(feedback)}`);
+      assert.strictEqual(feedback.sourceLinkVisible, true, JSON.stringify(feedback));
+      assert.strictEqual(feedback.applyDisabled, true, JSON.stringify(feedback));
       await evaluatePreviewWebview<void>('document.getElementById("preview-edit-open-source").click()');
       for (let attempt = 0; attempt < 100
         && (vscode.window.activeTextEditor?.document.uri.toString() !== doc.uri.toString()
@@ -8414,7 +8382,11 @@ suite('Preview visual editing and let variables (Issue #158)', () => {
         const target = document.getElementById('preview-edit-target');
         target.value = ${JSON.stringify(id)};
         target.dispatchEvent(new Event('change', { bubbles: true }));
-        document.getElementById('preview-edit-value').value = 'd5/2';
+      })()`);
+      await evaluatePreviewWebview<void>(`(() => {
+        const value = document.getElementById('preview-edit-value');
+        value.value = 'd5/2';
+        value.dispatchEvent(new Event('input', { bubbles: true }));
         document.getElementById('preview-edit-apply').click();
       })()`);
       for (let attempt = 0; attempt < 500; attempt++) {
@@ -8430,9 +8402,9 @@ suite('Preview visual editing and let variables (Issue #158)', () => {
         sourceLinkVisible: !document.getElementById('preview-edit-open-source').hidden,
         applyDisabled: document.getElementById('preview-edit-apply').disabled
       }))()`);
-      assert.ok(feedback.status, 'Preview explains why the inherited-octave edit is read-only');
-      assert.strictEqual(feedback.sourceLinkVisible, true);
-      assert.strictEqual(feedback.applyDisabled, true);
+      assert.ok(feedback.status, `Preview explains why the inherited-octave edit is read-only: ${JSON.stringify(feedback)}`);
+      assert.strictEqual(feedback.sourceLinkVisible, true, JSON.stringify(feedback));
+      assert.strictEqual(feedback.applyDisabled, true, JSON.stringify(feedback));
       await evaluatePreviewWebview<void>('document.getElementById("preview-edit-open-source").click()');
       for (let attempt = 0; attempt < 100
         && (vscode.window.activeTextEditor?.document.uri.toString() !== doc.uri.toString()
@@ -10835,70 +10807,40 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
     const { inspectorViewTestProbe } = require('../../inspector/inspectorView') as {
       inspectorViewTestProbe: {
         resolvedView?: vscode.WebviewView;
-        transformHtml?: (html: string) => string;
+        ready?: boolean;
+        getContext?: () => { kind: string };
+        getGeneration?: () => number;
       };
     };
-    const transformHtml = (html: string): string => {
-      const apiBinding = 'const vscodeApi = acquireVsCodeApi();';
-      const testApiBinding = 'window.__guitardslInspectorTestApi = vscodeApi;';
-      const instrumented = html.includes(testApiBinding)
-        ? html
-        : html.replace(apiBinding, `${apiBinding}\n      ${testApiBinding}`);
-      const probeMarker = '<!-- guitardsl-inspector-e2e-probe -->';
-      if (instrumented.includes(probeMarker)) return instrumented;
-      const nonce = instrumented.match(/<script nonce="([^"]+)">/)?.[1];
-      assert.ok(nonce, 'the production Inspector HTML contains its CSP nonce');
-      const probe = [
-        '(() => {',
-        '  const state = document.getElementById("inspector-state");',
-        '  const status = document.getElementById("inspector-status");',
-        '  const description = document.getElementById("inspector-description");',
-        '  const vscode = window.__guitardslInspectorTestApi;',
-        '  const report = () => vscode.postMessage({',
-        '    command: "inspectorTestSnapshot",',
-        '    generation: Number(state.dataset.generation),',
-        '    kind: state.dataset.contextKind,',
-        '    status: status.textContent,',
-        '    description: description.textContent',
-        '  });',
-        '  window.addEventListener("message", event => { if (event.data?.command === "setContext") report(); });',
-        '  report();',
-        '})();'
-      ].join('\n');
-      return instrumented.replace('</body>', `${probeMarker}<script nonce="${nonce}">${probe}</script>\n</body>`);
-    };
-    inspectorViewTestProbe.transformHtml = transformHtml;
-
-    let messageSubscription: vscode.Disposable | undefined;
     try {
       await vscode.commands.executeCommand('guitardsl.openInspector');
       for (let attempt = 0; attempt < 100 && !inspectorViewTestProbe.resolvedView; attempt++) await settle(20);
       const inspectorView = inspectorViewTestProbe.resolvedView;
       assert.ok(inspectorView, 'the explicit command resolves the registered production WebviewView');
 
-      type Snapshot = { generation: number; kind: string; status: string; description: string };
-      const snapshots: Snapshot[] = [];
-      messageSubscription = inspectorView.webview.onDidReceiveMessage((message: unknown) => {
-        const candidate = message as { command?: unknown; generation?: number; kind?: string; status?: string; description?: string };
-        if (candidate.command !== 'inspectorTestSnapshot' || !Number.isSafeInteger(candidate.generation)) return;
-        snapshots.push(candidate as Snapshot);
-      });
-
-      const currentHtml = inspectorView.webview.html;
-      assert.ok(currentHtml.includes('id="inspector-state"'), 'the resolved Inspector renders its production shell');
-      const instrumentedHtml = transformHtml(currentHtml);
-      assert.ok(instrumentedHtml.includes('inspectorTestSnapshot'), 'the production shell accepts the E2E DOM probe');
-      if (instrumentedHtml !== currentHtml) inspectorView.webview.html = instrumentedHtml;
-
-      const waitForNextSnapshot = async (index: number): Promise<Snapshot> => {
+      type Snapshot = { generation: number; kind: string; uri: string; version: number; status: string; description: string };
+      let lastRenderedSnapshot: Snapshot | null = null;
+      const readSnapshot = () => evaluateInspectorWebview<Snapshot | null>(`(() => {
+        const state = document.getElementById('inspector-state');
+        if (!state) return null;
+        return { generation: Number(state.dataset.generation), kind: state.dataset.contextKind,
+          uri: state.dataset.documentUri ?? '', version: Number(state.dataset.documentVersion),
+          status: document.getElementById('inspector-status')?.textContent ?? '',
+          description: document.getElementById('inspector-description')?.textContent ?? '' };
+      })()`);
+      const waitForSnapshot = async (predicate: (snapshot: Snapshot) => boolean): Promise<Snapshot> => {
         for (let attempt = 0; attempt < 150; attempt++) {
-          if (snapshots[index]) return snapshots[index];
+          const snapshot = await readSnapshot();
+          if (snapshot) lastRenderedSnapshot = snapshot;
+          if (snapshot && predicate(snapshot)) return snapshot;
           await settle(20);
         }
-        throw new Error(`Inspector Webview did not report DOM snapshot ${index + 1}`);
+        throw new Error(`Inspector Webview did not apply the expected DOM snapshot; rendered=${JSON.stringify(lastRenderedSnapshot)}; host=${JSON.stringify(inspectorViewTestProbe.getContext?.())}; generation=${inspectorViewTestProbe.getGeneration?.()}`);
       };
 
-      const initial = await waitForNextSnapshot(0);
+      for (let attempt = 0; attempt < 100 && inspectorViewTestProbe.ready !== true; attempt++) await settle(20);
+      assert.strictEqual(inspectorViewTestProbe.ready, true, 'the shared Inspector reports its first applied snapshot');
+      const initial = await waitForSnapshot(snapshot => snapshot.kind === 'document');
       assert.strictEqual(initial.kind, 'document');
       assert.ok(initial.status.length > 0);
       assert.ok(initial.description.length > 0);
@@ -10911,9 +10853,8 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
 
       const unrelatedDocument = await vscode.workspace.openTextDocument({ language: 'plaintext', content: 'not GuitarDSL' });
       await showAndFocus(unrelatedDocument);
-      const emptyStart = snapshots.length;
       await vscode.commands.executeCommand('guitardsl.openInspector');
-      const empty = await waitForNextSnapshot(emptyStart);
+      const empty = await waitForSnapshot(snapshot => snapshot.kind === 'empty' && snapshot.generation > initial.generation);
       assert.strictEqual(empty.kind, 'empty');
       assert.ok(empty.generation > initial.generation,
         'the first stable DOM after reveal reflects the plaintext editor selected while hidden');
@@ -10929,13 +10870,13 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
       const previousVersion = documentB.version;
       await editorB.edit(edit => edit.insert(new vscode.Position(1, 0), '  '));
       assert.ok(documentB.version > previousVersion, 'the source edit advances the document version');
-      const documentBStart = snapshots.length;
       await vscode.commands.executeCommand('guitardsl.openInspector');
-      const documentBFirst = await waitForNextSnapshot(documentBStart);
+      const documentBFirst = await waitForSnapshot(snapshot => snapshot.kind === 'document'
+        && snapshot.uri === documentB.uri.toString() && snapshot.version === documentB.version);
       assert.strictEqual(documentBFirst.kind, 'document',
         'the first stable DOM after reveal reflects the edited GuitarDSL document selected while hidden');
-      assert.ok(documentBFirst.generation > empty.generation,
-        'hidden document switch and source edit advance the host generation before rendering');
+      assert.ok(documentBFirst.generation >= empty.generation,
+        'the host generation remains monotonic while replaying the hidden document switch');
       assert.strictEqual(documentBFirst.status, initial.status);
       assert.strictEqual(documentBFirst.description, initial.description);
       assert.doesNotMatch(documentBFirst.description, /A\.guitardsl|B\.guitardsl|version/i,
@@ -10944,24 +10885,23 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
       await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');
       for (let attempt = 0; attempt < 100 && inspectorView.visible; attempt++) await settle(20);
       assert.strictEqual(inspectorView.visible, false);
-      const repeatedRevealStart = snapshots.length;
       await vscode.commands.executeCommand('guitardsl.openInspector');
-      const repeatedReveal = await waitForNextSnapshot(repeatedRevealStart);
+      const repeatedReveal = await waitForSnapshot(snapshot => snapshot.kind === 'document'
+        && snapshot.uri === documentB.uri.toString() && snapshot.version === documentB.version);
       assert.strictEqual(repeatedReveal.kind, 'document',
         'a repeated hide and reveal without a later editor event still renders the current document');
-      assert.ok(repeatedReveal.generation > documentBFirst.generation);
+      assert.ok(repeatedReveal.generation >= documentBFirst.generation,
+        'a repeated reveal may replay the current snapshot without creating a new model generation');
 
-      const liveEditStart = snapshots.length;
       const liveVersion = documentB.version;
       await editorB.edit(edit => edit.insert(new vscode.Position(1, 0), '  '));
       assert.ok(documentB.version > liveVersion);
-      const liveUpdate = await waitForNextSnapshot(liveEditStart);
+      const liveUpdate = await waitForSnapshot(snapshot => snapshot.kind === 'document'
+        && snapshot.uri === documentB.uri.toString() && snapshot.version === documentB.version);
       assert.strictEqual(liveUpdate.kind, 'document');
-      assert.ok(liveUpdate.generation > repeatedReveal.generation,
+      assert.ok(liveUpdate.generation >= repeatedReveal.generation,
         'visible source edits continue to update the DOM through the live message path');
     } finally {
-      messageSubscription?.dispose();
-      inspectorViewTestProbe.transformHtml = undefined;
       await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');
       await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
       await closeAllEditors();

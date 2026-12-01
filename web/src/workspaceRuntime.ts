@@ -1,4 +1,3 @@
-import inspectorSettingsSource from '../../packages/ui/src/inspectorSettings.js?raw';
 import { parseGuitarDsl, type ParsedScore } from '@guitardsl/core/compiler';
 import { createWorkspaceScoreCache } from './controllers/workspaceScoreCache';
 import { canOpenDriveFile, createLatestRequestSequence, readLocalExplorerRowsIfCurrent } from './controllers/workspaceAsyncGuards';
@@ -9,22 +8,21 @@ import { planTransposeWithCapo } from '@guitardsl/core/transpose';
 import { BeginnerSection, CapoSection, TransposeSection } from '@guitardsl/core/scoreSettingsSections';
 import type { BeginnerSectionModel, CapoSectionModel, ScoreSettingsSectionContext, TransposeSectionModel } from '@guitardsl/core/scoreSettingsSections';
 import { planVisualEdit } from '@guitardsl/core/visualEditing/planners';
-import type { VisualEditOperation } from '@guitardsl/core/visualEditing/model';
+import { planLetOperation } from '@guitardsl/core/visualEditing/planners';
+import type { LetOperation, VisualEditOperation } from '@guitardsl/core/visualEditing/model';
 import { suggestProgressions } from '@guitardsl/core/progressionSuggestions';
 import type { ProgressionBars, ProgressionCandidate, ProgressionTarget } from '@guitardsl/core/progressionSuggestions';
 import { planProgressionEdit, type ProgressionEditOperation } from '@guitardsl/core/progressionSourceEdits';
-import { buildProgressionAuditionPlaybackData, compileGuitarDslToHtml } from '@guitardsl/ui/previewHtml';
+import { buildPreviewModel, buildProgressionAuditionPlaybackData } from '@guitardsl/ui/previewHtml';
 import { ProgressionAudioLeaseCoordinator, type ProgressionAudioStartMessage } from '@guitardsl/ui/progressionAudioLease';
-import { renderInspectorTabsMarkup, type InspectorTabId } from '@guitardsl/ui/inspectorTabs';
-import { renderProgressionInspectorMarkup } from '@guitardsl/ui/progressionInspectorMarkup';
+import type { InspectorTabId } from '@guitardsl/ui/inspectorTabs';
 import type { PageOrientation, PageSize } from '@guitardsl/pdf';
 import type { DocumentIdentity, DocumentSnapshot, StorageKind } from '@guitardsl/document';
 import { SourceEditorSurface } from './editor/sourceEditor';
 import { showChordDiagramEditor } from './editor/chordDiagramEditor';
-import { renderVariablesEditor } from './editor/variableInspector';
 import { activeTab as findActiveTab, sameTabIdentity, tabKey } from './tabs/documentTabs';
 import { downloadScorePdf, scoreFontUrls } from './pdfExporter';
-import { listenForPreviewMessages, WEB_PREVIEW_BOOTSTRAP_HTML, WEB_PREVIEW_BRIDGE, WEB_PREVIEW_STYLE, type PreviewMessage, type PreviewPostMessage } from './adapters/previewBridge';
+import { listenForPreviewMessages, type PreviewMessage, type PreviewPostMessage } from './adapters/previewBridge';
 import { GoogleAuthError, GoogleOAuth, type GoogleAccount } from './auth/googleOAuth';
 import { DriveApiError, driveIdentity, GoogleDriveApi, isSupportedDriveFile, isSupportedDriveMimeType,
   type DriveFile, type DrivePickerSelection } from './storage/googleDrive';
@@ -36,6 +34,8 @@ import { downloadSource, importLocalFile, moveLocalDocumentToDrive, LocalMoveCon
 import { createWebIcon, setIconButton, WEB_ICON_SPRITE } from './icons';
 import { registerPwa, type PwaRuntime } from './pwa/registerPwa';
 import type { WebWorkspaceController, WorkspaceCommand, WorkspaceContextMenuRequest, WorkspaceDiagnosticSnapshot, WorkspaceFileSnapshot, DriveLibraryEntrySnapshot, WorkspaceMenuSnapshot, WorkspaceViewSnapshot, WorkspaceHostBindings } from './types/workspace';
+import type { InspectorContextSnapshot, InspectorIdentity, InspectorSnapshot, SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
+import type { PreviewSnapshot } from '@guitardsl/ui/vue/model/protocol';
 import { getWorkspaceLogger } from './logging/workspaceLogger';
 import { createCorrelationId, type LogOperationContext, type SafeErrorCode, type SafeLogInput, type SafeOperation } from '@guitardsl/logging';
 
@@ -157,12 +157,13 @@ interface PreviewDocumentIdentity {
   previewGeneration: number;
 }
 interface PreviewDocumentUpdate {
-  html: string;
+  snapshot: Omit<PreviewSnapshot, 'surfaceEpoch' | 'attemptId' | 'revision'>;
   identity: PreviewDocumentIdentity;
   rendered?: { key: string; inputs: PreviewRenderInputs; generation: number };
   attemptId?: string;
+  snapshotRevision?: number;
   readyRequested?: boolean;
-  readyReceived?: boolean;
+  appliedReceived?: boolean;
 }
 interface PreviewLeaseStateSyncWatchdog {
   identity: PreviewDocumentIdentity;
@@ -331,6 +332,10 @@ let renderedPreview: { key: string; inputs: PreviewRenderInputs; generation: num
 let desiredPreviewRender: { key: string; inputs: PreviewRenderInputs; generation: number } | undefined;
 let previewFrameReadyIdentity: PreviewDocumentIdentity | undefined;
 let previewFrameReadyAttemptId: string | undefined;
+let previewSurfaceEpoch: string | undefined;
+let previewReadyChallenge: string | undefined;
+let previewSurfaceReady = false;
+let previewSnapshotRevision = 0;
 let previewFrameRestorePending = false;
 let previewFrameRestoreExpected: { identity: PreviewDocumentIdentity; attemptId: string } | undefined;
 let pendingPreviewDocumentUpdate: PreviewDocumentUpdate | undefined;
@@ -339,7 +344,6 @@ let previewDocumentUpdateInFlight: PreviewDocumentUpdate | undefined;
 let previewFrameReadyCheckTimer = 0;
 let previewDocumentReadyTimer = 0;
 let previewLeaseStateSyncWatchdog: PreviewLeaseStateSyncWatchdog | undefined;
-let previewDocumentNonce: string | undefined;
 let previewDocumentAttemptSequence = 0;
 let previewRetryRequested = false;
 let previewLeaseStateRevision = 0;
@@ -353,10 +357,6 @@ let unsubscribePwaRuntime = () => {};
 // Do not accept edits or create documents until the persisted workspace has loaded.
 app.inert = true;
 app.setAttribute('aria-busy', 'true');
-const sharedSettingsScript = document.createElement('script');
-sharedSettingsScript.textContent = inspectorSettingsSource;
-document.body.append(sharedSettingsScript);
-sharedSettingsScript.remove();
 const state: AppState = {
   tabs: [], activeKey: null, activeStorage: 'local', inspectorTab: 'variables', mobilePane: 'source',
   locale: navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en', theme: 'system', pageSize: 'A4',
@@ -448,6 +448,7 @@ const workspaceListeners = new Set<(snapshot: Readonly<WorkspaceViewSnapshot>) =
 let pwaRuntime: PwaRuntime;
 let compilerOperationNumber = 0;
 let previewOperationNumber = 0;
+let inspectorOperationNumber = 0;
 let pdfOperationNumber = 0;
 const derivedScoreCache = createWorkspaceScoreCache(
   (source, expandPageBreakRepeats) => {
@@ -494,7 +495,7 @@ function requestPreviewAudioLock(purpose: 'reload' | 'bfcache' | 'close'): Promi
       waiter.resolve(false);
     }, 2000);
     previewAudioStopWaiters.set(leaseId, { resolve, timeout, revision: previewLeaseStateRevision });
-    sendPreviewProgressionAudioLeaseState();
+    if (!sendPreviewProgressionAudioLeaseState()) requestPreviewSurfaceChallenge();
   });
 }
 
@@ -700,6 +701,8 @@ if (import.meta.env.DEV) {
     __guitarDslHoldPreviewAudioStopAcknowledgement?: (leaseId: string) => Promise<void> | undefined;
     __guitarDslHoldPreviewDocumentReady?: (identity: PreviewDocumentIdentity) => Promise<void> | undefined;
     __guitarDslDropPreviewDocumentReady?: (identity: PreviewDocumentIdentity, attemptId: string) => boolean;
+    __guitarDslHoldPreviewSnapshotApplied?: (identity: PreviewDocumentIdentity, attemptId: string) => Promise<void> | undefined;
+    __guitarDslDropPreviewSnapshotApplied?: (identity: PreviewDocumentIdentity, attemptId: string) => boolean;
     __guitarDslDropPreviewLeaseStateAcknowledgement?: (message: Record<string, unknown>) => boolean;
     __guitarDslReadPreviewDeliveryState?: () => {
       acknowledged?: PreviewDocumentIdentity;
@@ -713,6 +716,10 @@ if (import.meta.env.DEV) {
       activeLeaseId?: string;
       readyRecoveryRequestCount: number;
       attemptSequence: number;
+      surfaceEpoch?: string;
+      surfaceReady: boolean;
+      readyChallenge?: string;
+      inFlightRevision?: number;
       renderedKey?: string;
       desiredKey?: string;
       failed: boolean;
@@ -743,16 +750,16 @@ if (import.meta.env.DEV) {
     activeLeaseId: progressionAudioLease.activeLeaseId,
     readyRecoveryRequestCount: previewReadyRecoveryRequestCount,
     attemptSequence: previewDocumentAttemptSequence,
+    surfaceEpoch: previewSurfaceEpoch,
+    surfaceReady: previewSurfaceReady,
+    readyChallenge: previewReadyChallenge,
+    inFlightRevision: previewDocumentUpdateInFlight?.snapshotRevision,
     renderedKey: renderedPreview?.key,
     desiredKey: desiredPreviewRender?.key,
     failed: previewRenderFailed
   });
 }
 const scoreFrame = app.querySelector<HTMLIFrameElement>('#score-frame')!;
-const inspectorContent = app.querySelector<HTMLDivElement>('#inspector-content')!;
-const sharedSettingsHost = app.querySelector<HTMLDivElement>('#shared-inspector-settings')!;
-const sharedSettingsParking = app.querySelector<HTMLDivElement>('#inspector-settings-parking')!;
-const inspectorTabsHost = app.querySelector<HTMLDivElement>('#inspector-tabs-host')!;
 interface ActiveWebAudioRun {
   leaseId: string;
   requestId: string;
@@ -760,8 +767,11 @@ interface ActiveWebAudioRun {
 }
 const audioResumePromises = new Map<string, Promise<boolean>>();
 const playbackStartLogContexts = new Map<string, { context: LogOperationContext; startedAt: number }>();
-let inspectorLogOperationNumber = 0;
-let lastInspectorLogKey = '';
+let inspectorGeneration = 0;
+let inspectorSessionKey = '';
+let inspectorSessionGeneration = 0;
+let inspectorVariableError: string | undefined;
+const inspectorSurfaceEpoch = crypto.randomUUID();
 let auditionAudioContext: AudioContext | undefined;
 let auditionMasterGain: GainNode | undefined;
 let activeWebAudioRun: ActiveWebAudioRun | undefined;
@@ -785,11 +795,10 @@ function currentWorkspaceAudioLockIds(): string[] {
 function sendPreviewProgressionAudioLeaseState(leaseId = progressionAudioLease.activeLeaseId): boolean {
   const identity = activePreviewFrameIdentity();
   const attemptId = activePreviewFrameAttemptId();
-  const frame = scoreFrame.contentWindow;
-  if (!identity || !previewRequiresAudioStateSync(identity) || !attemptId || !frame) return false;
-  frame.postMessage({ channel: 'guitardsl-preview-host', command: 'progressionAudioLeaseState',
+  if (!identity || !previewRequiresAudioStateSync(identity) || !attemptId || !previewSurfaceReady) return false;
+  postPreviewHostMessage({ command: 'progressionAudioLeaseState',
     leaseId: leaseId ?? null, workspaceLockIds: currentWorkspaceAudioLockIds(),
-    leaseRevision: previewLeaseStateRevision, attemptId, ...identity }, '*');
+    leaseRevision: previewLeaseStateRevision, attemptId, ...identity });
   return true;
 }
 
@@ -939,6 +948,212 @@ function driveLibraryEntriesSnapshot(): DriveLibraryEntrySnapshot[] {
   if (state.folderId && driveExpanded) visit(state.folderId, 0);
   return entries;
 }
+
+function inspectorSurfaceSnapshot(): InspectorSnapshot {
+  const tab = activeTab();
+  const score = tab ? currentScore(tab.source, tab) : undefined;
+  const sessionKey = tab ? tabKey(tab) : '';
+  if (sessionKey !== inspectorSessionKey) {
+    inspectorSessionKey = sessionKey;
+    inspectorSessionGeneration++;
+  }
+  const messages = getMessages(state.locale);
+  const text = strings();
+  const editorMessages = getScoreSettingsEditorMessages(state.locale);
+  const labels: Record<string, string> = {
+    document: messages.inspectorTabDocument, variables: messages.inspectorTabVariables,
+    settings: messages.inspectorTabSettings, progression: messages.inspectorTabProgression,
+    documentCompact: messages.inspectorTabDocumentCompact, variablesCompact: messages.inspectorTabVariablesCompact,
+    settingsCompact: messages.inspectorTabSettingsCompact, progressionCompact: messages.inspectorTabProgressionCompact,
+    heading: messages.inspectorHeading, inspectorTablistLabel: messages.inspectorTablistLabel,
+    progressionTitle: messages.uiProgressionTitle, lengthPrompt: messages.progressionLengthPrompt,
+    lengthFour: messages.progressionLengthFour, lengthEight: messages.progressionLengthEight,
+    lengthSixteen: messages.progressionLengthSixteen, candidates: messages.progressionCandidatePrompt,
+    repeatNotice: messages.uiProgressionRepeatNotice, chord: messages.uiProgressionChord,
+    barsLabel: messages.uiProgressionBars, melody: messages.uiProgressionWithMelody,
+    song: messages.uiProgressionFullSong, sideA: messages.uiProgressionSideA,
+    sideB: messages.uiProgressionSideB,
+    title: text.title, artist: text.artist, tempo: text.tempo, measures: text.measures, chords: text.chords,
+    pageSize: messages.uiPaper, orientation: messages.uiOrientation,
+    expandRepeats: state.locale === 'ja' ? '改ページリピートを展開' : 'Expand page-break repeats',
+    goToSource: state.locale === 'ja' ? 'ソースへ移動' : 'Go to source',
+    apply: state.locale === 'ja' ? '適用' : 'Apply', cancel: state.locale === 'ja' ? 'キャンセル' : 'Cancel',
+    rename: state.locale === 'ja' ? '名前を変更' : 'Rename', delete: state.locale === 'ja' ? '削除' : 'Delete',
+    replace: messages.progressionReplace, append: messages.progressionAppend,
+    auditionMode: messages.uiPlaybackOptions, speed: state.locale === 'ja' ? '速度' : 'Speed',
+    side: state.locale === 'ja' ? '試聴側' : 'Audition side', play: state.locale === 'ja' ? '再生' : 'Play',
+    audition: messages.uiProgressionAudition, stop: state.locale === 'ja' ? '停止' : 'Stop',
+    applyCandidate: messages.uiProgressionApply, closeProgression: messages.uiProgressionClose,
+    name: messages.inspectorVariableName, value: messages.inspectorVariableValue,
+    reference: messages.inspectorVariableReference, usage: messages.inspectorVariableUsage,
+    variablesDirect: messages.inspectorVariableDirect, variablesIndirect: messages.inspectorVariableIndirect,
+    variablesContexts: messages.inspectorVariableContexts,
+    choose: messages.inspectorVariableChoose, add: messages.inspectorVariableAdd,
+    editGlobal: messages.inspectorVariableEditGlobal,
+    clone: messages.inspectorVariableClone, deleteUnused: messages.inspectorVariableDelete,
+    detachLocal: messages.inspectorVariableDetach, jump: messages.inspectorVariableJump,
+    noVariables: state.locale === 'ja' ? '変数定義はありません。' : 'No variable definitions.',
+    renameOperation: messages.inspectorVariableRename,
+    applyToDsl: messages.uiApplyToDsl,
+    settingsCandidates: editorMessages.selectable,
+    settingsCurrent: editorMessages.current,
+    settingsRecommended: editorMessages.recommended,
+    settingsSupported: editorMessages.supported,
+    settingsUnsupported: editorMessages.unsupported,
+    settingsMapping: editorMessages.mapping,
+    settingsSource: editorMessages.colSource,
+    settingsTarget: editorMessages.colTarget,
+    settingsWarnings: editorMessages.warnings,
+    settingsNoChords: editorMessages.noChords,
+    settingsCurrentCapo: editorMessages.currentCapo,
+    settingsSelectedCapo: editorMessages.selectedCapo,
+    settingsRecommendedCapo: editorMessages.recommendedCapo,
+    settingsCurrentVocabulary: editorMessages.currentVocabulary,
+    settingsTargetVocabulary: editorMessages.targetVocabulary,
+    settingsUnresolvedChords: editorMessages.unresolvedChords,
+    settingsBeginnerNote: editorMessages.beginnerNote,
+    settingsTransposeNote: editorMessages.transposeNote,
+    settingsCurrentKey: editorMessages.currentKey,
+    settingsTargetKey: editorMessages.targetKey,
+    settingsCurrentPlayability: editorMessages.currentPlayability,
+    settingsTargetPlayability: editorMessages.targetPlayability,
+    settingsColCapoChord: editorMessages.colCapoChord,
+    settingsColCapo: editorMessages.colCapo,
+    settingsColScore: editorMessages.colScore,
+    settingsColLevel: editorMessages.colLevel,
+    settingsColStatus: editorMessages.colStatus,
+    settingsSubstituted: editorMessages.substituted,
+    settingsApply: editorMessages.apply,
+    settingsClose: editorMessages.close,
+    settingsPanelTitle: editorMessages.panelTitle,
+    settingsBarreChords: editorMessages.barreChords,
+    settingsBarreAllow: editorMessages.barreAllow,
+    settingsBarreForbid: editorMessages.barreForbid,
+    settingsCapoAuto: editorMessages.capoAuto,
+    settingsCapoKeep: editorMessages.capoKeep,
+    settingsCapoRecommended: editorMessages.capoRecommended,
+    settingsCapoExplicit: editorMessages.capoExplicit,
+    settingsCapoPolicy: editorMessages.capoPolicy,
+    settingsSemitones: editorMessages.semitones,
+    settingsApplyConfirm: editorMessages.confirmApply
+  };
+  const identity: InspectorIdentity = {
+    surface: 'inspector', documentUri: tab ? activeIdentityLabel(tab) : '', documentVersion: tab?.revision ?? -1,
+    inspectorGeneration, sessionGeneration: inspectorSessionGeneration
+  };
+  let context: InspectorContextSnapshot;
+  if (!tab) {
+    context = { kind: 'empty', status: state.locale === 'ja' ? '文書がありません' : 'No document', description: strings().createFirst };
+  } else if (state.inspectorTab === 'document') {
+    context = {
+      kind: 'document', status: text.document, description: '',
+      values: [
+        { label: text.title, value: score?.title || '—' }, { label: text.artist, value: score?.artist || '—' },
+        { label: text.tempo, value: score?.bpm || '96' }, { label: text.measures, value: String(score?.measures.length ?? 0) },
+        { label: text.chords, value: String(score?.usedChords.length ?? 0) }
+      ],
+      actions: tab.document.identity.storage === 'local'
+        ? [{ id: 'rename', label: labels.rename }, { id: 'delete', label: labels.delete }]
+        : []
+    };
+  } else if (state.inspectorTab === 'variables') {
+    context = {
+      kind: 'variables', status: messages.inspectorVariablesTitle, description: messages.inspectorVariablesDescription,
+      variables: (score?.letDefinitions ?? []).map(item => {
+        return {
+          name: item.name, value: item.value, line: item.line, nameStartCol: item.nameStartCol, nameEndCol: item.nameEndCol,
+          valid: item.valid, duplicate: item.duplicate, allowedContexts: item.allowedContexts,
+          usageCount: item.usageLocations.length,
+          directReferences: item.directReferences.map(reference => ({ line: reference.line, startCol: reference.startCol,
+            endCol: reference.endCol, kind: reference.kind, ...(reference.via ? { via: reference.via } : {}),
+            ...(reference.ownerName ? { ownerName: reference.ownerName } : {}) })),
+          references: item.usageLocations.map(reference => ({ line: reference.line, startCol: reference.startCol,
+            endCol: reference.endCol, kind: reference.kind, ...(reference.via ? { via: reference.via } : {}),
+            ...(reference.ownerName ? { ownerName: reference.ownerName } : {}) }))
+        };
+      }),
+      draftRevision: tab.revision, selectedName: tab.variableSelectedName, error: inspectorVariableError
+    };
+  } else if (state.inspectorTab === 'settings') {
+    const model = webScoreSettingsSections[state.scoreSettingsSection].buildModel(webSettingsContext(tab)) as unknown as Record<string, unknown>;
+    const sectionOptions = [
+      { value: 'capo', label: editorMessages.sectionCapo },
+      { value: 'beginner', label: editorMessages.sectionBeginner },
+      { value: 'transpose', label: editorMessages.sectionTranspose }
+    ];
+    const options = Array.isArray(model.candidates) ? (model.candidates as Array<Record<string, unknown>>).map(candidate => ({
+      value: String(candidate.capo), label: `${candidate.capo}${candidate.recommended ? ' ★' : ''}${candidate.supported ? '' : ` · ${candidate.reason ?? '—'}`}`
+    })) : [];
+    const fields: Array<{ id: string; label: string; value: string | boolean; options?: readonly { value: string; label: string }[] }> = [
+      { id: 'section', label: editorMessages.panelTitle, value: state.scoreSettingsSection, options: sectionOptions }
+    ];
+    if (state.scoreSettingsSection === 'capo') {
+      fields.push({ id: 'capo', label: editorMessages.selectedCapo, value: String(model.selectedCapo ?? 0), options });
+    } else if (state.scoreSettingsSection === 'beginner') {
+      fields.push(
+        { id: 'barrePolicy', label: state.locale === 'ja' ? 'バレーコード' : 'Barre chords', value: String(model.barrePolicy ?? 'forbid'), options: [
+          { value: 'allow', label: state.locale === 'ja' ? '許可' : 'Allow' }, { value: 'forbid', label: state.locale === 'ja' ? '禁止' : 'Forbid' }
+        ] },
+        { id: 'beginnerCapo', label: editorMessages.selectedCapo, value: model.selectedCapo === null ? 'auto' : String(model.selectedCapo), options: [
+          { value: 'auto', label: state.locale === 'ja' ? '自動' : 'Auto' }, ...options
+        ] }
+      );
+    } else {
+      const semitoneRange = Array.isArray(model.semitoneRange) ? model.semitoneRange as number[] : [-12, 12];
+      fields.push(
+        { id: 'semitones', label: editorMessages.semitones, value: String(model.semitones ?? 0), options: Array.from(
+          { length: Math.max(0, semitoneRange[1] - semitoneRange[0] + 1) }, (_, index) => semitoneRange[0] + index
+        ).map(value => ({ value: String(value), label: `${value > 0 ? '+' : ''}${value}` })) },
+        { id: 'targetKey', label: editorMessages.targetKey, value: String(model.semitones ?? 0), options: (Array.isArray(model.keyOptions)
+          ? model.keyOptions as Array<{ semitones: number; key: string }> : []).map(option => ({
+          value: String(option.semitones), label: `${option.key} (${option.semitones > 0 ? '+' : ''}${option.semitones})`
+        })) },
+        { id: 'capoMode', label: editorMessages.capoPolicy, value: String(model.capoMode ?? 'keep'), options: [
+          { value: 'keep', label: editorMessages.capoKeep }, { value: 'recommended', label: editorMessages.capoRecommended },
+          { value: 'explicit', label: editorMessages.capoExplicit }
+        ] },
+        { id: 'capo', label: editorMessages.targetCapo, value: String(model.explicitCapo ?? 0), options: Array.from(
+          { length: 13 }, (_, capo) => ({ value: String(capo), label: String(capo) })
+        ) }
+      );
+    }
+    context = {
+      kind: 'settings', status: editorMessages.panelTitle, description: '', details: model,
+      sections: [
+        { id: 'paper', label: text.settings, fields: [
+          { id: 'pageSize', label: messages.uiPaper, value: tab.pageSize, options: ['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'].map(value => ({ value, label: value })) },
+          { id: 'orientation', label: messages.uiOrientation, value: tab.orientation, options: [
+            { value: 'portrait', label: messages.uiPortrait }, { value: 'landscape', label: messages.uiLandscape }
+          ] },
+          { id: 'expandPageBreakRepeats', label: labels.expandRepeats, value: state.expandPageBreakRepeats }
+        ] },
+        { id: 'advanced', label: editorMessages.panelTitle, fields }
+      ]
+    };
+  } else {
+    const progression = state.lastProgression?.source === tab.source && state.lastProgression.revision === tab.revision
+      ? state.lastProgression : undefined;
+    context = {
+      kind: 'progression', status: messages.uiProgressionTitle, description: messages.uiProgressionDescription,
+      bars: state.progressionBars, operation: state.progressionOperation, auditionMode: state.progressionAuditionMode,
+      side: state.progressionSide, speed: state.progressionSpeed,
+      candidates: (progression?.candidates ?? []).map(candidate => ({
+        id: candidate.id,
+        label: `${candidate.romanNumerals.join(' · ')} · ${messages.progressionCompletionDetail(candidate.score.total)} — ${candidate.chords.join(' | ')}`,
+        detail: messages.progressionScoreBreakdown(candidate.score.followsPreviousRoot, candidate.score.identicalOpeningChord,
+          candidate.score.tonicEnding, candidate.melodyEvaluated ? `${candidate.score.melody >= 0 ? '+' : ''}${candidate.score.melody}` : 'not evaluated')
+      })),
+      selectedCandidateId: state.progressionCandidateId, error: state.progressionError ?? (!score ? messages.progressionSourceErrors : undefined),
+      audioStatus: state.audioStatus, busy: Boolean(progressionAudioLease.activeLeaseId)
+    };
+  }
+  return {
+    surface: 'inspector', surfaceEpoch: inspectorSurfaceEpoch, attemptId: `inspector-${inspectorGeneration}`,
+    identity, revision: inspectorGeneration, locale: state.locale, activeTab: state.inspectorTab,
+    availableTabs: ['document', 'variables', 'settings', 'progression'], labels, context
+  };
+}
+
 function workspaceSnapshot(): Readonly<WorkspaceViewSnapshot> {
   const tab = activeTab();
   const derived = tab ? derivedScoreFor(tab) : undefined;
@@ -998,6 +1213,7 @@ function workspaceSnapshot(): Readonly<WorkspaceViewSnapshot> {
     driveOverwriteWarning: state.account && state.drive && navigator.onLine ? strings().driveOverwriteWarning : undefined,
     storageStatus: workspaceStorageStatus, cursorPosition: cursorPositionLabel,
     previewStatus: previewStatusLabel, previewFailed: previewRenderFailed,
+    inspector: inspectorSurfaceSnapshot(),
     driveBusy: activeDriveOperations > 0 || driveConnectInProgress,
     saveDisabled: activeDriveOperations > 0 || Boolean(tab?.document.identity.storage === 'drive' && tab.accountId !== state.account?.accountId),
     pwa: pwaRuntime?.snapshot() ?? { updateAvailable: false, offlineReady: false, updating: false, online: navigator.onLine },
@@ -1740,24 +1956,49 @@ function previewMatchesCurrentDocument(tab: OpenTab): boolean {
     && samePreviewRenderInputs(current.inputs, previewRenderInputs(tab)));
 }
 
-function previewHtml(tab: OpenTab, score: ParsedScore): string {
+function previewSnapshot(tab: OpenTab, score: ParsedScore): Omit<PreviewSnapshot, 'surfaceEpoch' | 'attemptId' | 'revision'> {
   const generation = ++state.previewGeneration;
-  previewDocumentNonce ??= crypto.randomUUID().replace(/-/g, '');
-  const cspSource = `${new URL(scoreFontUrls.regular, location.href).origin} data: blob:`;
-  return compileGuitarDslToHtml(tab.source, {
+  const model = buildPreviewModel(tab.source, {
     locale: state.locale, pageSize: tab.pageSize, orientation: tab.orientation,
     previewUiMode: tab.previewMode, previewEditAvailable: true,
     visualBindings: score.visualSourceBindings ?? [],
     documentUri: activeIdentityLabel(tab), documentVersion: tab.revision, previewGeneration: generation,
     expandPageBreakRepeats: state.expandPageBreakRepeats,
-    fontUris: scoreFontUrls,
-    nonce: previewDocumentNonce,
     progressionAudioLeaseId: progressionAudioLease.activeLeaseId,
-    requireProgressionAudioLeaseSync: true,
-    cspSource,
-    hostBootstrapScript: WEB_PREVIEW_BRIDGE,
-    hostStyle: WEB_PREVIEW_STYLE
+    requireProgressionAudioLeaseSync: true
   });
+  return {
+    surface: 'preview', identity: model.identity, locale: model.locale, title: model.title, pages: model.pages,
+    continuousSvg: model.continuousSvg, labels: model.labels, pageSize: model.pageSize, orientation: model.orientation,
+    mode: model.mode, canEdit: model.canEdit,
+    visualBindings: model.visualBindings.map(binding => ({ ...binding })),
+    dimensions: { ...model.dimensions }, playback: { ...model.playback }, practiceGuide: { ...model.practiceGuide }
+  };
+}
+
+function emptyPreviewSnapshot(generation: number): Omit<PreviewSnapshot, 'surfaceEpoch' | 'attemptId' | 'revision'> {
+  const message = strings();
+  return {
+    surface: 'preview', identity: { surface: 'preview', documentUri: '', documentVersion: -1, previewGeneration: generation },
+    locale: state.locale, title: message.previewEmpty, pages: [], continuousSvg: '',
+    labels: { settings: message.settings, pageSize: message.pageSize, orientation: message.orientation,
+      portrait: message.portrait, landscape: message.landscape, playback: state.locale === 'ja' ? '再生' : 'Playback' },
+    pageSize: state.pageSize, orientation: state.orientation, mode: 'normal', canEdit: false,
+    dimensions: {}, playback: { available: false, playing: false, locked: true }, practiceGuide: {}
+  };
+}
+
+function postPreviewHostMessage(payload: Record<string, unknown>): void {
+  scoreFrame.contentWindow?.postMessage({ channel: 'guitardsl-preview-host', message: payload }, '*');
+}
+
+function requestPreviewSurfaceChallenge(): boolean {
+  if (!previewSurfaceEpoch) return false;
+  previewReadyChallenge ??= crypto.randomUUID();
+  previewSurfaceReady = false;
+  postPreviewHostMessage({ type: 'requestReady', surface: 'preview', surfaceEpoch: previewSurfaceEpoch,
+    challenge: previewReadyChallenge });
+  return true;
 }
 
 function samePreviewDocumentIdentity(left: PreviewDocumentIdentity, right: PreviewDocumentIdentity): boolean {
@@ -1838,8 +2079,7 @@ function schedulePreviewDocumentReadyTimeout(update: PreviewDocumentUpdate): voi
     if (!update.readyRequested) {
       update.readyRequested = true;
       previewReadyRecoveryRequestCount += 1;
-      scoreFrame.contentWindow?.postMessage({ channel: 'guitardsl-preview-host', command: 'requestReady' }, '*');
-      if (update.readyReceived) sendPreviewProgressionAudioLeaseState();
+      requestPreviewSurfaceChallenge();
       schedulePreviewDocumentReadyTimeout(update);
       return;
     }
@@ -1854,8 +2094,7 @@ function requestCurrentPreviewLeaseState(update: PreviewDocumentUpdate): void {
   const sync = { identity, attemptId, update, retried: false };
   previewLeaseStateSyncWatchdog = sync;
   previewReadyRecoveryRequestCount += 1;
-  scoreFrame.contentWindow?.postMessage({ channel: 'guitardsl-preview-host', command: 'requestReady' }, '*');
-  sendPreviewProgressionAudioLeaseState();
+  requestPreviewSurfaceChallenge();
   schedulePreviewLeaseStateTimeout(sync);
 }
 
@@ -1869,8 +2108,7 @@ function schedulePreviewLeaseStateTimeout(sync: PreviewLeaseStateSyncWatchdog): 
     if (!sync.retried) {
       sync.retried = true;
       previewReadyRecoveryRequestCount += 1;
-      scoreFrame.contentWindow?.postMessage({ channel: 'guitardsl-preview-host', command: 'requestReady' }, '*');
-      sendPreviewProgressionAudioLeaseState();
+      requestPreviewSurfaceChallenge();
       schedulePreviewLeaseStateTimeout(sync);
       return;
     }
@@ -1878,13 +2116,10 @@ function schedulePreviewLeaseStateTimeout(sync: PreviewLeaseStateSyncWatchdog): 
   }, 1500);
 }
 
-function previewHtmlForAttempt(html: string, attemptId: string): string {
-  return html.replace(/<body(?=[\s>])/iu, `<body data-preview-attempt-id="${attemptId}"`);
-}
-
 function flushPendingPreviewDocumentUpdate(): void {
   if (previewRenderFailed && !previewRetryRequested) return;
-  if (!previewFrameReadyIdentity || previewDocumentUpdateInFlight || !pendingPreviewDocumentUpdate) return;
+  if (!previewSurfaceReady || !previewSurfaceEpoch || !previewFrameReadyIdentity
+    || previewDocumentUpdateInFlight || !pendingPreviewDocumentUpdate) return;
   if (previewRequiresAudioStateSync(previewFrameReadyIdentity)
     && !previewLeaseStateMatches(previewFrameReadyIdentity, previewFrameReadyAttemptId)) {
     const update = pendingPreviewDocumentUpdate;
@@ -1897,30 +2132,37 @@ function flushPendingPreviewDocumentUpdate(): void {
     requestCurrentPreviewLeaseState(update);
     return;
   }
-  const frame = scoreFrame.contentWindow;
-  if (!frame) return;
+  if (!scoreFrame.contentWindow) return;
   clearPreviewDeliveryWatchdog();
   const update = pendingPreviewDocumentUpdate;
   pendingPreviewDocumentUpdate = undefined;
   previewRetryRequested = false;
   update.attemptId = `preview-attempt-${++previewDocumentAttemptSequence}`;
   update.readyRequested = false;
-  update.readyReceived = false;
+  update.appliedReceived = false;
   previewDocumentUpdateInFlight = update;
   if (previewAudioLockId) previewAudioLockAcknowledged = false;
-  frame.postMessage({ channel: 'guitardsl-preview-host', command: 'replaceDocument',
-    attemptId: update.attemptId, html: previewHtmlForAttempt(update.html, update.attemptId) }, '*');
+  update.snapshotRevision = ++previewSnapshotRevision;
+  const snapshot: PreviewSnapshot = { ...update.snapshot, surfaceEpoch: previewSurfaceEpoch,
+    attemptId: update.attemptId, revision: update.snapshotRevision };
+  postPreviewHostMessage({ type: 'setSnapshot', surface: 'preview', surfaceEpoch: previewSurfaceEpoch,
+    attemptId: update.attemptId, identity: snapshot.identity, snapshot });
   schedulePreviewDocumentReadyTimeout(update);
 }
 
 function queuePreviewDocumentUpdate(
-  html: string, identity: PreviewDocumentIdentity,
+  snapshot: Omit<PreviewSnapshot, 'surfaceEpoch' | 'attemptId' | 'revision'>,
+  identity: PreviewDocumentIdentity,
   rendered?: PreviewDocumentUpdate['rendered']
 ): void {
-  const update = { html, identity, rendered };
+  const update = { snapshot, identity, rendered };
   const retryingFailure = previewRenderFailed && !previewDocumentUpdateInFlight;
   latestDesiredPreviewDocumentUpdate = update;
   pendingPreviewDocumentUpdate = update;
+  if (previewSurfaceEpoch) {
+    postPreviewHostMessage({ type: 'invalidateSnapshot', surface: 'preview', surfaceEpoch: previewSurfaceEpoch,
+      identity: { surface: 'preview', ...identity } });
+  }
   if (retryingFailure) {
     previewRetryRequested = true;
     previewLeaseStateRevision += 1;
@@ -1933,7 +2175,7 @@ function queuePreviewDocumentUpdate(
 }
 
 function completePreviewDocumentUpdate(update: PreviewDocumentUpdate): void {
-  if (!update.attemptId || !update.readyReceived || !previewLeaseStateMatches(update.identity, update.attemptId)) return;
+  if (!update.attemptId || !update.appliedReceived || !previewLeaseStateMatches(update.identity, update.attemptId)) return;
   if (previewDocumentUpdateInFlight !== update) return;
   clearPreviewDeliveryWatchdog();
   previewDocumentUpdateInFlight = undefined;
@@ -1959,6 +2201,50 @@ function completePreviewDocumentUpdate(update: PreviewDocumentUpdate): void {
   if (previewAudioLockId) previewAudioLockAcknowledged = true;
   flushPendingPreviewDocumentUpdate();
   publishWorkspaceSnapshot();
+}
+
+function handlePreviewSurfaceReady(message: PreviewMessage): void {
+  if (message.surface !== 'preview' || typeof message.surfaceEpoch !== 'string' || !message.surfaceEpoch) return;
+  const epoch = message.surfaceEpoch;
+  if (previewSurfaceEpoch !== epoch) {
+    if (previewDocumentUpdateInFlight) {
+      pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate ?? previewDocumentUpdateInFlight;
+      previewDocumentUpdateInFlight = undefined;
+    }
+    clearPreviewDeliveryWatchdog();
+    previewSurfaceEpoch = epoch;
+    previewReadyChallenge = undefined;
+    previewSurfaceReady = false;
+    previewFrameReadyIdentity = undefined;
+    previewFrameReadyAttemptId = undefined;
+    previewLeaseStateAcknowledged = undefined;
+    previewAudioLockAcknowledged = false;
+  }
+  if (typeof message.challenge === 'string' && message.challenge.length > 0
+    && message.challenge === previewReadyChallenge) {
+    previewSurfaceReady = true;
+    previewReadyChallenge = undefined;
+    window.clearTimeout(previewFrameReadyCheckTimer);
+    previewFrameReadyCheckTimer = 0;
+    if (previewFrameRestorePending) {
+      previewFrameRestorePending = false;
+      previewFrameRestoreExpected = undefined;
+      if (previewDocumentUpdateInFlight) {
+        pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate ?? previewDocumentUpdateInFlight;
+        previewDocumentUpdateInFlight = undefined;
+      }
+    }
+    if (!previewFrameReadyIdentity) {
+      previewFrameReadyIdentity = { documentUri: '', documentVersion: -1, previewGeneration: -1 };
+      previewFrameReadyAttemptId = undefined;
+    }
+    if (previewLeaseStateSyncWatchdog || previewAudioLockId || progressionAudioLease.activeLeaseId) {
+      sendPreviewProgressionAudioLeaseState();
+    }
+    flushPendingPreviewDocumentUpdate();
+    return;
+  }
+  requestPreviewSurfaceChallenge();
 }
 
 function handlePreviewDocumentReady(identity: PreviewDocumentIdentity, attemptId: string): void {
@@ -1995,7 +2281,7 @@ function handlePreviewDocumentReady(identity: PreviewDocumentIdentity, attemptId
   const inFlight = previewDocumentUpdateInFlight;
   if (inFlight) {
     if (!attemptId || attemptId !== inFlight.attemptId || !samePreviewDocumentIdentity(identity, inFlight.identity)) return;
-    inFlight.readyReceived = true;
+    inFlight.appliedReceived = true;
     previewLeaseStateAcknowledged = undefined;
     if (previewRequiresAudioStateSync(identity)) sendPreviewProgressionAudioLeaseState();
     completePreviewDocumentUpdate(inFlight);
@@ -2026,28 +2312,8 @@ function handlePreviewDocumentReady(identity: PreviewDocumentIdentity, attemptId
   flushPendingPreviewDocumentUpdate();
 }
 
-function previewEmptyHtml(message: string, generation: number): string {
-  previewDocumentNonce ??= crypto.randomUUID().replace(/-/g, '');
-  const cspSource = `${new URL(scoreFontUrls.regular, location.href).origin} data: blob:`;
-  const contentSecurityPolicy = [
-    "default-src 'none'",
-    `font-src ${cspSource}`,
-    `img-src ${cspSource} data:`,
-    `style-src 'nonce-${previewDocumentNonce}'`,
-    "style-src-attr 'unsafe-inline'",
-    `script-src 'nonce-${previewDocumentNonce}'`,
-    "connect-src 'none'",
-    "media-src 'none'",
-    "object-src 'none'",
-    "worker-src 'none'"
-  ].join('; ');
-  const escaped: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-  const safeMessage = message.replace(/[&<>"']/gu, character => escaped[character] ?? character);
-  return `<!doctype html><html lang="${state.locale}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy}"><script nonce="${previewDocumentNonce}">${WEB_PREVIEW_BRIDGE}</script><style nonce="${previewDocumentNonce}">${WEB_PREVIEW_STYLE}</style></head><body data-preview-document-uri="" data-preview-document-version="-1" data-preview-generation="${generation}"><p style="font:14px system-ui;padding:24px;color:#6b7280">${safeMessage}</p></body></html>`;
-}
-
 function requestPreviewFrameReady(attempt = 0): void {
-  if (runtimeDisposed || previewFrameReadyIdentity && !previewFrameRestorePending || previewFrameReadyCheckTimer) return;
+  if (runtimeDisposed || previewSurfaceReady && !previewFrameRestorePending || previewFrameReadyCheckTimer) return;
   if (attempt >= 40) {
     previewFrameReadyCheckTimer = 0;
     if (previewFrameRestorePending) {
@@ -2063,7 +2329,7 @@ function requestPreviewFrameReady(attempt = 0): void {
     }
     return;
   }
-  scoreFrame.contentWindow?.postMessage({ channel: 'guitardsl-preview-host', command: 'requestReady' }, '*');
+  if (previewSurfaceEpoch) requestPreviewSurfaceChallenge();
   previewFrameReadyCheckTimer = window.setTimeout(() => {
     previewFrameReadyCheckTimer = 0;
     requestPreviewFrameReady(attempt + 1);
@@ -2077,7 +2343,7 @@ function renderPreview(tab: OpenTab | undefined): void {
     pendingPreviewViewportRestore = undefined;
     previewStatusLabel = strings().previewEmpty;
     const generation = ++state.previewGeneration;
-    queuePreviewDocumentUpdate(previewEmptyHtml(strings().previewEmpty, generation), {
+    queuePreviewDocumentUpdate(emptyPreviewSnapshot(generation), {
       documentUri: '', documentVersion: -1, previewGeneration: generation
     });
     publishWorkspaceSnapshot();
@@ -2111,10 +2377,10 @@ function renderPreview(tab: OpenTab | undefined): void {
   const startedAt = Date.now();
   getWorkspaceLogger().emit({ event: 'preview.operation.result', level: 'DEBUG', operation: 'preview.render', outcome: 'started', ...logContext });
   try {
-    const html = previewHtml(tab, score);
+    const snapshot = previewSnapshot(tab, score);
     const rendered = { key: inputs.key, inputs, generation: state.previewGeneration };
     desiredPreviewRender = rendered;
-    queuePreviewDocumentUpdate(html, {
+    queuePreviewDocumentUpdate(snapshot, {
       documentUri: activeIdentityLabel(tab), documentVersion: tab.revision,
       previewGeneration: state.previewGeneration
     }, rendered);
@@ -2165,7 +2431,7 @@ function requestPreviewViewportState(tab: OpenTab): Promise<PreviewViewportState
       resolve(undefined);
     }, 500);
     previewViewportChecks.set(requestId, { key: tabKey(tab), identity, resolve, timeout });
-    try { scoreFrame.contentWindow?.postMessage({ command: 'previewViewportStateCheck', requestId, ...identity }, '*'); }
+    try { postPreviewHostMessage({ command: 'previewViewportStateCheck', requestId, ...identity }); }
     catch {
       window.clearTimeout(timeout);
       previewViewportChecks.delete(requestId);
@@ -2189,11 +2455,11 @@ function restorePreviewViewport(tab: OpenTab): void {
     || saved.revision !== tab.revision || saved.generation !== rendered.generation) return;
   const requestId = `preview-viewport-restore-${++previewViewportRestoreSequence}`;
   pendingPreviewViewportRestore = { ...saved, requestId };
-  scoreFrame.contentWindow?.postMessage({
+  postPreviewHostMessage({
     command: 'previewViewportStateRestore', requestId,
     documentUri: saved.identity, documentVersion: saved.revision,
     previewGeneration: saved.generation, scrollTop: saved.scrollTop
-  }, '*');
+  });
 }
 
 function schedulePreviewAfterReveal(tab: OpenTab): void {
@@ -2484,192 +2750,185 @@ async function stopCandidateAudition(): Promise<void> {
   }
 }
 
-function renderInspector(): void {
+function dispatchInspectorAction(action: SurfaceAction, identity: InspectorIdentity): void {
+  if (runtimeDisposed || reloadPreparationActive || pageCacheSuspended || moveToDriveInProgress) return;
   const tab = activeTab();
-  const t = strings();
-  const renderKey = [tab ? tabKey(tab) : 'empty', tab?.revision ?? -1, state.inspectorTab, state.locale,
-    state.audioStatus, state.progressionCandidateId ?? '', state.progressionBars, state.progressionOperation].join('|');
-  const logContext: LogOperationContext | undefined = renderKey === lastInspectorLogKey ? undefined : {
-    correlationId: createCorrelationId(), generation: tab?.revision, operationNumber: ++inspectorLogOperationNumber
+  const currentUri = tab ? activeIdentityLabel(tab) : '';
+  if (identity.surface !== 'inspector' || identity.documentUri !== currentUri
+    || identity.documentVersion !== (tab?.revision ?? -1)
+    || identity.inspectorGeneration !== inspectorGeneration
+    || identity.sessionGeneration !== inspectorSessionGeneration) return;
+  const logContext: LogOperationContext = {
+    correlationId: createCorrelationId(), generation: identity.inspectorGeneration,
+    operationNumber: ++inspectorOperationNumber
   };
-  if (logContext) {
-    lastInspectorLogKey = renderKey;
-    getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'DEBUG', operation: 'inspector.update', outcome: 'started', ...logContext });
+  const startedAt = Date.now();
+  getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'DEBUG', operation: 'inspector.update', outcome: 'started', ...logContext });
+  try {
+    dispatchInspectorActionCurrent(action, identity);
+    getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'INFO', operation: 'inspector.update', outcome: 'success',
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+  } catch (error) {
+    getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'WARN', operation: 'inspector.update', outcome: 'failure', code: 'unknown',
+      durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+    throw error;
   }
-  const tabLabels = {
-    document: { full: t.document, compact: state.locale === 'ja' ? '文書' : 'Doc' },
-    variables: { full: t.variables, compact: state.locale === 'ja' ? '変数' : 'Vars' },
-    settings: { full: t.settings, compact: state.locale === 'ja' ? '設定' : 'Set' },
-    progression: { full: t.progression, compact: state.locale === 'ja' ? '進行' : 'Progress' }
-  };
-  app.querySelector('#inspector-tabs-host')!.innerHTML = renderInspectorTabsMarkup({
-    listLabel: state.locale === 'ja' ? 'インスペクターの項目' : 'Inspector sections',
-    active: state.inspectorTab, labels: tabLabels, controlsId: 'inspector-content', disabled: tab ? [] : ['document', 'variables', 'settings', 'progression']
-  });
-  inspectorContent.setAttribute('aria-labelledby', `inspector-tab-${state.inspectorTab}`);
-  if (sharedSettingsHost.parentElement === inspectorContent) sharedSettingsParking.append(sharedSettingsHost);
-  inspectorContent.replaceChildren();
-  if (!tab) {
-    inspectorContent.textContent = t.createFirst;
-    if (logContext) getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'INFO', operation: 'inspector.update', outcome: 'success', ...logContext });
-    return;
-  }
-  const score = currentScore(tab.source, tab);
-  if (state.inspectorTab === 'document') {
-    addInspectorHeading(inspectorContent, t.document);
-    addInspectorValue(inspectorContent, t.title, score?.title || '—');
-    addInspectorValue(inspectorContent, t.artist, score?.artist || '—');
-    addInspectorValue(inspectorContent, t.tempo, score?.bpm || '96');
-    addInspectorValue(inspectorContent, t.measures, String(score?.measures.length ?? 0));
-    addInspectorValue(inspectorContent, t.chords, String(score?.usedChords.length ?? 0));
-    const actions = document.createElement('div'); actions.className = 'inspector-actions';
-    if (tab.document.identity.storage === 'local') {
-      const rename = actionButton(state.locale === 'ja' ? '名前を変更' : 'Rename', () => {
-        const name = window.prompt(state.locale === 'ja' ? 'ファイル名' : 'File name', tab.document.name);
-        if (name?.trim()) void renameLocal(tab, name.trim());
-      });
-      const remove = actionButton(state.locale === 'ja' ? '削除' : 'Delete', () => void deleteLocal(tab));
-      actions.append(rename, remove);
-    }
-    inspectorContent.append(actions);
-  } else if (state.inspectorTab === 'variables') {
-    if (!score) {
-      inspectorContent.textContent = t.noDiagnostics;
-      if (logContext) getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'INFO', operation: 'inspector.update', outcome: 'success', ...logContext });
-      return;
-    }
-    const sourceRevision = tab.revision;
-    const sourceAtOpen = tab.source;
-    renderVariablesEditor({
-      root: inspectorContent, score, source: sourceAtOpen, locale: state.locale,
-      selectedName: tab.variableSelectedName,
-      onSelect: name => {
-        if (activeTab() !== tab) return;
-        tab.variableSelectedName = name;
-        renderInspector();
-      },
-      onApply: (nextSource, expectedSource) => {
-        if (moveToDriveInProgress || activeTab() !== tab || tab.source !== expectedSource
-          || tab.revision !== sourceRevision) return false;
-        replaceEditorSourceWithUndo(nextSource);
-        return tab.source === nextSource;
-      },
-      onJump: (line, startCol, endCol) => {
-        if (activeTab() !== tab) return;
-        const lines = sourceEditor.getText().split('\n');
-        const offset = lines.slice(0, line).reduce((total, value) => total + value.length + 1, 0);
-        sourceEditor.setSelection(offset + startCol, offset + endCol);
-      }
-    });
-  } else if (state.inspectorTab === 'settings') {
-    addInspectorHeading(inspectorContent, t.settings);
-    addInspectorSelect(inspectorContent, t.pageSize, ['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'], tab.pageSize,
-      value => { tab.pageSize = value as PageSize; state.pageSize = tab.pageSize; savePreferences(); requestPreviewRender(tab); });
-    addInspectorSelect(inspectorContent, t.orientation, ['portrait', 'landscape'], tab.orientation,
-      value => { tab.orientation = value as PageOrientation; state.orientation = tab.orientation; savePreferences(); requestPreviewRender(tab); });
-    const label = document.createElement('label'); label.className = 'inspector-check';
-    const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = state.expandPageBreakRepeats;
-    checkbox.addEventListener('change', () => { state.expandPageBreakRepeats = checkbox.checked; savePreferences(); requestPreviewRender(tab); renderInspector(); });
-    label.append(checkbox, document.createTextNode(state.locale === 'ja' ? '改ページリピートを展開' : 'Expand page-break repeats'));
-    inspectorContent.append(label);
-    renderWebScoreSettings(tab, inspectorContent);
-  } else {
-    const messages = getMessages(state.locale);
-    inspectorContent.innerHTML = renderProgressionInspectorMarkup(messages, {
-      hidden: false, repeatNoticeVisible: state.progressionBars > 4
-    });
-    renderWebProgressionInspector(tab, score, messages);
-  }
-  if (logContext) getWorkspaceLogger().emit({ event: 'inspector.operation.result', level: 'INFO', operation: 'inspector.update', outcome: 'success', ...logContext });
 }
 
-function renderWebProgressionInspector(tab: OpenTab, score: ParsedScore | undefined, messages: ReturnType<typeof getMessages>): void {
-  const barsContainer = inspectorContent.querySelector<HTMLDivElement>('#bars-options')!;
-  const operationContainer = inspectorContent.querySelector<HTMLDivElement>('#operation-options')!;
-  const candidateList = inspectorContent.querySelector<HTMLUListElement>('#candidate-list')!;
-  const error = inspectorContent.querySelector<HTMLParagraphElement>('#progression-error')!;
-  const status = inspectorContent.querySelector<HTMLParagraphElement>('#progression-audio-status')!;
-  const repeatNotice = inspectorContent.querySelector<HTMLParagraphElement>('#progression-repeat-notice')!;
-  repeatNotice.textContent = messages.uiProgressionRepeatNotice;
-  repeatNotice.hidden = state.progressionBars <= 4;
-  const progression = state.lastProgression?.source === tab.source && state.lastProgression.revision === tab.revision
-    ? state.lastProgression : undefined;
-  const choices = (parent: HTMLElement, values: Array<{ value: string; label: string; disabled?: boolean }>, selected: string,
-    select: (value: string) => void, group: 'bars' | 'operation') => {
-    parent.replaceChildren();
-    for (const item of values) {
-      const button = document.createElement('button'); button.type = 'button'; button.textContent = item.label;
-      button.dataset.inspectorControl = group; button.dataset.inspectorKey = item.value;
-      button.disabled = item.disabled === true; button.setAttribute('aria-pressed', String(item.value === selected));
-      button.addEventListener('click', () => select(item.value)); parent.append(button);
+function dispatchInspectorActionCurrent(action: SurfaceAction, identity: InspectorIdentity): void {
+  if (runtimeDisposed || reloadPreparationActive || pageCacheSuspended || moveToDriveInProgress) return;
+  const tab = activeTab();
+  const currentUri = tab ? activeIdentityLabel(tab) : '';
+  if (identity.surface !== 'inspector' || identity.documentUri !== currentUri
+    || identity.documentVersion !== (tab?.revision ?? -1)
+    || identity.inspectorGeneration !== inspectorGeneration
+    || identity.sessionGeneration !== inspectorSessionGeneration) return;
+  const payload = action.payload ?? {};
+  if (action.command === 'inspector.tab') {
+    const next = payload.tab;
+    if (next === 'document' || next === 'variables' || next === 'settings' || next === 'progression') {
+      if (next !== 'progression' && state.inspectorTab === 'progression' && progressionAudioLease.activeLeaseId) void stopCandidateAudition();
+      state.inspectorTab = next;
+      if (next === 'progression' && tab && (!state.lastProgression || state.lastProgression.source !== tab.source || state.lastProgression.revision !== tab.revision
+        || state.lastProgression.bars !== state.progressionBars || state.lastProgression.operation !== state.progressionOperation)) {
+        void suggestProgression(tab);
+      } else renderInspector();
     }
-  };
-  choices(barsContainer, [
-    { value: '4', label: messages.progressionLengthFour, disabled: state.progressionOperation === 'replace' && (score?.measures.length ?? 0) < 4 },
-    { value: '8', label: messages.progressionLengthEight, disabled: state.progressionOperation === 'replace' && (score?.measures.length ?? 0) < 8 },
-    { value: '16', label: messages.progressionLengthSixteen, disabled: state.progressionOperation === 'replace' && (score?.measures.length ?? 0) < 16 }
-  ], String(state.progressionBars), value => {
-    state.progressionBars = Number(value) as ProgressionBars; state.lastProgression = undefined;
-    void suggestProgression(tab);
-  }, 'bars');
-  choices(operationContainer, [
-    { value: 'replace', label: messages.progressionReplace, disabled: (score?.measures.length ?? 0) < state.progressionBars },
-    { value: 'append', label: messages.progressionAppend }
-  ], state.progressionOperation, value => {
-    state.progressionOperation = value as ProgressionEditOperation; state.progressionStartMeasure = undefined;
-    state.lastProgression = undefined; void suggestProgression(tab);
-  }, 'operation');
-  candidateList.replaceChildren();
-  for (const candidate of progression?.candidates ?? []) {
-    const item = document.createElement('li');
-    const button = document.createElement('button'); button.type = 'button'; button.dataset.inspectorControl = 'candidate';
-    button.dataset.inspectorKey = candidate.id; button.setAttribute('aria-pressed', String(candidate.id === state.progressionCandidateId));
-    const chords = document.createElement('span'); chords.className = 'candidate-chords';
-    chords.textContent = `${candidate.romanNumerals.join(' · ')} · ${messages.progressionCompletionDetail(candidate.score.total)} — ${candidate.chords.join(' | ')}`;
-    const rationale = document.createElement('span'); rationale.className = 'candidate-rationale';
-    rationale.textContent = messages.progressionScoreBreakdown(candidate.score.followsPreviousRoot, candidate.score.identicalOpeningChord,
-      candidate.score.tonicEnding, candidate.melodyEvaluated ? `${candidate.score.melody >= 0 ? '+' : ''}${candidate.score.melody}` : 'not evaluated');
-    button.append(chords, rationale);
-    button.addEventListener('click', () => { state.progressionCandidateId = candidate.id; renderInspector(); });
-    item.append(button); candidateList.append(item);
+    return;
   }
-  const selected = progression?.candidates.find(candidate => candidate.id === state.progressionCandidateId) ?? progression?.candidates[0];
-  error.hidden = !state.progressionError;
-  error.textContent = state.progressionError ?? (score && progression && !progression.candidates.length ? messages.progressionNoSafeCandidates : '');
-  if (!score) { error.hidden = false; error.textContent = messages.progressionSourceErrors; }
-  const play = inspectorContent.querySelector<HTMLButtonElement>('#progression-play')!;
-  const stop = inspectorContent.querySelector<HTMLButtonElement>('#progression-stop')!;
-  const apply = inspectorContent.querySelector<HTMLButtonElement>('#progression-apply')!;
-  const cancel = inspectorContent.querySelector<HTMLButtonElement>('#progression-cancel')!;
-  const mode = inspectorContent.querySelector<HTMLSelectElement>('#progression-audition-mode')!;
-  const speed = inspectorContent.querySelector<HTMLSelectElement>('#progression-speed')!;
-  const sideA = inspectorContent.querySelector<HTMLButtonElement>('#progression-side-a')!;
-  const sideB = inspectorContent.querySelector<HTMLButtonElement>('#progression-side-b')!;
-  const active = Boolean(progressionAudioLease.activeLeaseId);
-  play.disabled = !selected || (active && state.audioCandidateId !== selected?.id);
-  stop.disabled = !active;
-  apply.disabled = !selected || active;
-  play.addEventListener('click', () => {
-    if (!selected) return;
-    if (progressionAudioLease.activeLeaseId) void stopCandidateAudition();
-    else startCandidateAudition(tab, selected, 0);
-  });
-  stop.addEventListener('click', () => void stopCandidateAudition());
-  apply.addEventListener('click', () => { if (selected) applyProgressionCandidate(tab, selected); });
-  cancel.addEventListener('click', () => {
-    if (progressionAudioLease.activeLeaseId) void stopCandidateAudition();
-    state.lastProgression = undefined; state.progressionCandidateId = undefined;
-    state.inspectorTab = 'document'; renderInspector();
-  });
-  mode.value = state.progressionAuditionMode;
-  mode.addEventListener('change', () => { state.progressionAuditionMode = mode.value as AppState['progressionAuditionMode']; });
-  speed.value = String(state.progressionSpeed);
-  speed.addEventListener('change', () => { state.progressionSpeed = Number(speed.value) as AppState['progressionSpeed']; });
-  sideA.setAttribute('aria-pressed', String(state.progressionSide === 'A'));
-  sideB.setAttribute('aria-pressed', String(state.progressionSide === 'B'));
-  sideA.addEventListener('click', () => { state.progressionSide = 'A'; renderInspector(); });
-  sideB.addEventListener('click', () => { state.progressionSide = 'B'; renderInspector(); });
-  status.textContent = state.audioStatus;
+  if (!tab) return;
+  switch (action.command) {
+    case 'document.rename': {
+      if (tab.document.identity.storage !== 'local') return;
+      const name = window.prompt(state.locale === 'ja' ? 'ファイル名' : 'File name', tab.document.name);
+      if (name?.trim()) void renameLocal(tab, name.trim());
+      return;
+    }
+    case 'document.delete':
+      if (tab.document.identity.storage === 'local') void deleteLocal(tab);
+      return;
+    case 'variables.select':
+      if (typeof payload.name === 'string') { tab.variableSelectedName = payload.name; inspectorVariableError = undefined; renderInspector(); }
+      return;
+    case 'variables.apply':
+      if (payload.draftRevision !== tab.revision || !payload.operation || typeof payload.operation !== 'object') return;
+      {
+        const score = currentScore(tab.source, tab);
+        if (!score) return;
+        const result = planLetOperation(tab.source, score, payload.operation as LetOperation);
+        if (!result.ok) {
+          inspectorVariableError = `${getMessages(state.locale).inspectorVariableError}: ${result.code}`;
+          renderInspector();
+          return;
+        }
+        inspectorVariableError = undefined;
+        if (result.resultingSource !== tab.source) replaceEditorSourceWithUndo(result.resultingSource);
+      }
+      return;
+    case 'variables.cancel':
+      inspectorVariableError = undefined; renderInspector();
+      return;
+    case 'variables.jump': {
+      const line = Number(payload.line);
+      if (!Number.isInteger(line) || line < 0) return;
+      const lines = sourceEditor.getText().split('\n');
+      const offset = lines.slice(0, line).reduce((total, value) => total + value.length + 1, 0);
+      sourceEditor.setSelection(offset, offset + (lines[line]?.length ?? 0));
+      return;
+    }
+    case 'settings.pageSize':
+      if (['A4', 'A3', 'A5', 'B4', 'B5', 'Letter'].includes(String(payload.value))) {
+        tab.pageSize = payload.value as PageSize; state.pageSize = tab.pageSize; savePreferences(); requestPreviewRender(tab);
+      }
+      return;
+    case 'settings.orientation':
+      if (payload.value === 'portrait' || payload.value === 'landscape') {
+        tab.orientation = payload.value; state.orientation = tab.orientation; savePreferences(); requestPreviewRender(tab);
+      }
+      return;
+    case 'settings.expandPageBreakRepeats':
+      if (typeof payload.value === 'boolean') {
+        state.expandPageBreakRepeats = payload.value; savePreferences(); requestPreviewRender(tab);
+      }
+      return;
+    case 'settings.section':
+      handleWebSettingsMessage(tab, tab.source, tab.revision, 'settingsSelectSection', { nextSection: payload.value });
+      return;
+    case 'settings.capo':
+      handleWebSettingsMessage(tab, tab.source, tab.revision, 'settingsSelectCapo', { capo: Number(payload.value) });
+      return;
+    case 'settings.barrePolicy':
+      handleWebSettingsMessage(tab, tab.source, tab.revision, 'settingsSetBarrePolicy', { policy: payload.value });
+      return;
+    case 'settings.beginnerCapo':
+      handleWebSettingsMessage(tab, tab.source, tab.revision, 'settingsSelectBeginnerCapo', { capo: payload.value === 'auto' ? 'auto' : Number(payload.value) });
+      return;
+    case 'settings.semitones':
+      handleWebSettingsMessage(tab, tab.source, tab.revision, 'settingsSetSemitones', { semitones: Number(payload.value) });
+      return;
+    case 'settings.capoMode':
+      handleWebSettingsMessage(tab, tab.source, tab.revision, 'settingsSetTransposeCapoMode', {
+        mode: payload.value, capo: Number(payload.capo ?? 0)
+      });
+      return;
+    case 'settings.apply':
+      applyWebScoreSettings(tab, state.scoreSettingsSection);
+      return;
+    case 'settings.cancel':
+      resetWebScoreSettings(); renderInspector();
+      return;
+    case 'progression.bars':
+      if (payload.value === 4 || payload.value === 8 || payload.value === 16) {
+        state.progressionBars = payload.value; state.lastProgression = undefined; void suggestProgression(tab);
+      }
+      return;
+    case 'progression.operation':
+      if (payload.value === 'replace' || payload.value === 'append') {
+        state.progressionOperation = payload.value; state.progressionStartMeasure = undefined; state.lastProgression = undefined; void suggestProgression(tab);
+      }
+      return;
+    case 'progression.auditionMode':
+      if (payload.value === 'chord' || payload.value === 'bars' || payload.value === 'melody' || payload.value === 'song') {
+        state.progressionAuditionMode = payload.value; renderInspector();
+      }
+      return;
+    case 'progression.side':
+      if (payload.value === 'A' || payload.value === 'B') { state.progressionSide = payload.value; renderInspector(); }
+      return;
+    case 'progression.speed':
+      if ([50, 75, 100, 125, 150].includes(Number(payload.value)) && Number.isInteger(Number(payload.value))) {
+        state.progressionSpeed = Number(payload.value) as AppState['progressionSpeed']; renderInspector();
+      }
+      return;
+    case 'progression.select':
+      if (typeof payload.id === 'string') { state.progressionCandidateId = payload.id; renderInspector(); }
+      return;
+    case 'progression.play': {
+      if (progressionAudioLease.activeLeaseId) { void stopCandidateAudition(); return; }
+      const candidate = state.lastProgression?.candidates.find(item => item.id === state.progressionCandidateId);
+      if (candidate) startCandidateAudition(tab, candidate, 0);
+      return;
+    }
+    case 'progression.stop':
+      void stopCandidateAudition();
+      return;
+    case 'progression.apply': {
+      const candidate = state.lastProgression?.candidates.find(item => item.id === state.progressionCandidateId);
+      if (candidate) applyProgressionCandidate(tab, candidate);
+      return;
+    }
+    case 'progression.cancel':
+      if (progressionAudioLease.activeLeaseId) void stopCandidateAudition();
+      state.lastProgression = undefined; state.progressionCandidateId = undefined; state.inspectorTab = 'document'; renderInspector();
+      return;
+    default:
+      return;
+  }
+}
+
+function renderInspector(): void {
+  inspectorGeneration++;
+  publishWorkspaceSnapshot();
 }
 
 interface WorkspaceLayoutPreference {
@@ -2810,35 +3069,6 @@ async function loadLayoutPreferences(): Promise<void> {
   }
 }
 
-function addInspectorHeading(parent: HTMLElement, text: string): void { const heading = document.createElement('h2'); heading.textContent = text; parent.append(heading); }
-function addInspectorValue(parent: HTMLElement, label: string, value: string): void {
-  const row = document.createElement('div'); row.className = 'inspector-value';
-  const name = document.createElement('span'); name.textContent = label; const content = document.createElement('strong'); content.textContent = value;
-  row.append(name, content); parent.append(row);
-}
-function addInspectorParagraph(parent: HTMLElement, value: string): void { const p = document.createElement('p'); p.textContent = value; parent.append(p); }
-function addInspectorSelect(parent: HTMLElement, label: string, values: string[], selected: string, onChange: (value: string) => void): void {
-  const wrapper = document.createElement('label'); wrapper.className = 'inspector-field';
-  const name = document.createElement('span'); name.textContent = label;
-  const select = document.createElement('select');
-  for (const value of values) { const option = document.createElement('option'); option.value = value; option.textContent = value; option.selected = value === selected; select.append(option); }
-  select.addEventListener('change', () => onChange(select.value)); wrapper.append(name, select); parent.append(wrapper);
-}
-
-function addProgressionSelect(
-  parent: HTMLElement, label: string, values: Array<{ value: string; label: string }>, selected: string,
-  onChange: (value: string) => void, disabled = false
-): void {
-  const wrapper = document.createElement('label'); wrapper.className = 'inspector-field';
-  const name = document.createElement('span'); name.textContent = label;
-  const select = document.createElement('select'); select.disabled = disabled;
-  for (const item of values) {
-    const option = document.createElement('option'); option.value = item.value; option.textContent = item.label;
-    option.selected = item.value === selected; select.append(option);
-  }
-  select.addEventListener('change', () => onChange(select.value)); wrapper.append(name, select); parent.append(wrapper);
-}
-
 function webSettingsContext(tab: OpenTab): ScoreSettingsSectionContext {
   return {
     source: tab.source, messages: getMessages(state.locale), editorMessages: getScoreSettingsEditorMessages(state.locale),
@@ -2849,44 +3079,6 @@ function webSettingsContext(tab: OpenTab): ScoreSettingsSectionContext {
 function resetWebScoreSettings(): void {
   Object.values(webScoreSettingsSections).forEach(section => section.reset());
   state.scoreSettingsSection = 'capo';
-}
-
-function renderWebScoreSettings(tab: OpenTab, parent: HTMLElement): void {
-  const labels = getScoreSettingsEditorMessages(state.locale);
-  const section = webScoreSettingsSections[state.scoreSettingsSection];
-  const sections = [
-    { id: 'capo', title: labels.sectionCapo },
-    { id: 'beginner', title: labels.sectionBeginner },
-    { id: 'transpose', title: labels.sectionTranspose }
-  ];
-  const context = {
-    kind: 'settings', uri: activeIdentityLabel(tab), version: tab.revision,
-    sessionGeneration: tab.revision + 1, revision: tab.revision, section: state.scoreSettingsSection,
-    sections, model: section.buildModel(webSettingsContext(tab)),
-    status: labels.panelTitle, description: ''
-  };
-  const labelsNode = document.getElementById('settings-labels');
-  const heading = document.getElementById('settings-heading');
-  if (labelsNode) labelsNode.textContent = JSON.stringify(labels);
-  if (heading) heading.textContent = context.status;
-  if (sharedSettingsHost.parentElement !== parent) parent.append(sharedSettingsHost);
-  sharedSettingsHost.hidden = false;
-  const host = window as Window & {
-    guitarDslInspectorContext?: unknown;
-    guitarDslInspectorPostSettings?: (command: string, extra?: Record<string, unknown>) => void;
-    renderSettingsInspector?: (nextContext: typeof context, nextLabels?: typeof labels) => void;
-  };
-  host.guitarDslInspectorContext = context;
-  const source = tab.source;
-  const revision = tab.revision;
-  host.guitarDslInspectorPostSettings = (command, extra = {}) => {
-    if (reloadPreparationActive || pageCacheSuspended) {
-      showMessage(state.locale === 'ja' ? '更新またはブラウザー復帰の準備中は操作できません。' : 'Inspector settings are paused during update or browser restore.', 'info');
-      return;
-    }
-    return trackWorkspaceOperation(() => handleWebSettingsMessage(tab, source, revision, command, extra));
-  };
-  host.renderSettingsInspector?.(context, labels);
 }
 
 function handleWebSettingsMessage(
@@ -5610,6 +5802,130 @@ async function transitionPreviewUiMode(
 }
 
 function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostMessage): void {
+  if (message.type === 'surfaceReady') {
+    handlePreviewSurfaceReady(message);
+    return;
+  }
+  if (message.type === 'action' && message.surface === 'preview'
+    && typeof message.surfaceEpoch === 'string' && message.surfaceEpoch === previewSurfaceEpoch
+    && typeof message.attemptId === 'string' && typeof message.identity === 'object' && message.identity !== null
+    && typeof message.action === 'object' && message.action !== null) {
+    const rawIdentity = message.identity as Record<string, unknown>;
+    if (rawIdentity.surface !== 'preview' || typeof rawIdentity.documentUri !== 'string'
+      || typeof rawIdentity.documentVersion !== 'number' || !Number.isSafeInteger(rawIdentity.documentVersion)
+      || typeof rawIdentity.previewGeneration !== 'number' || !Number.isSafeInteger(rawIdentity.previewGeneration)) return;
+    const identity = { documentUri: rawIdentity.documentUri, documentVersion: rawIdentity.documentVersion,
+      previewGeneration: rawIdentity.previewGeneration };
+    const action = message.action as Record<string, unknown>;
+    const payload = typeof action.payload === 'object' && action.payload !== null
+      ? action.payload as Record<string, unknown> : {};
+    const layoutAction = action.command === 'score.pageSize' || action.command === 'score.orientation';
+    const inFlightLayoutAction = Boolean(layoutAction && previewDocumentUpdateInFlight
+      && message.attemptId === previewDocumentUpdateInFlight.attemptId
+      && samePreviewDocumentIdentity(identity, previewDocumentUpdateInFlight.identity));
+    const settledAction = Boolean(!previewDocumentUpdateInFlight && previewFrameReadyIdentity && previewFrameReadyAttemptId
+      && message.attemptId === previewFrameReadyAttemptId
+      && samePreviewDocumentIdentity(identity, previewFrameReadyIdentity)
+      && previewLeaseStateMatches(previewFrameReadyIdentity, previewFrameReadyAttemptId));
+    if (!inFlightLayoutAction && !settledAction) return;
+    const tab = activeTab();
+    if (!tab || !isCurrentPreviewIdentity(tab, identity)) return;
+    if (action.command === 'preview.mode' && ['normal', 'edit', 'practice'].includes(String(payload.mode))) {
+      void transitionPreviewUiMode(tab, payload.mode as PreviewMode, identity, postToFrame);
+      return;
+    }
+    if (action.command === 'score.pageSize') {
+      handlePreviewMessage({ command: 'layoutChanged', pageSize: payload.value, ...identity }, postToFrame);
+      return;
+    }
+    if (action.command === 'score.orientation') {
+      handlePreviewMessage({ command: 'layoutChanged', orientation: payload.value, ...identity }, postToFrame);
+      return;
+    }
+    if (action.command === 'preview.savePdf') {
+      handlePreviewMessage({ command: 'savePdf', pageSize: tab.pageSize, orientation: tab.orientation, ...identity }, postToFrame);
+      return;
+    }
+    if (action.command === 'preview.openHelp') { openHelp(); return; }
+    if (action.command === 'preview.editChord' && typeof payload.key === 'string') {
+      handlePreviewMessage({ command: 'editChord', key: payload.key, ...identity }, postToFrame);
+      return;
+    }
+    if (action.command === 'preview.editReference' && typeof payload.visualElementId === 'string') {
+      handlePreviewMessage({ command: 'previewEditReference', visualElementId: payload.visualElementId, ...identity }, postToFrame);
+      return;
+    }
+    if (action.command === 'preview.openSource' && typeof payload.visualElementId === 'string') {
+      handlePreviewMessage({ command: 'previewOpenVisualSource', visualElementId: payload.visualElementId, ...identity }, postToFrame);
+      return;
+    }
+    if (action.command === 'preview.visualEdit' && typeof payload.visualElementId === 'string'
+      && typeof payload.operation === 'string' && payload.data && typeof payload.data === 'object') {
+      handlePreviewMessage({ command: 'previewVisualEdit', visualElementId: payload.visualElementId,
+        operation: payload.operation, payload: payload.data, scoreScrollTop: payload.scoreScrollTop,
+        selectedVisualElementId: payload.visualElementId, focusedVisualEditControlId: payload.focusedControlId,
+        ...identity }, postToFrame);
+      return;
+    }
+    if (action.command === 'practice.toggle') {
+      const mode = tab.previewMode === 'practice' ? 'normal' : 'practice';
+      void transitionPreviewUiMode(tab, mode, identity, postToFrame);
+      return;
+    }
+    return;
+  }
+  if (message.type === 'snapshotApplied' && message.surface === 'preview'
+    && typeof message.surfaceEpoch === 'string' && message.surfaceEpoch === previewSurfaceEpoch
+    && typeof message.attemptId === 'string' && Number.isSafeInteger(message.revision)
+    && typeof message.identity === 'object' && message.identity !== null) {
+    const rawIdentity = message.identity as Record<string, unknown>;
+    if (rawIdentity.surface !== 'preview' || typeof rawIdentity.documentUri !== 'string'
+      || !Number.isSafeInteger(rawIdentity.documentVersion) || !Number.isSafeInteger(rawIdentity.previewGeneration)) return;
+    const identity = { documentUri: rawIdentity.documentUri, documentVersion: Number(rawIdentity.documentVersion),
+      previewGeneration: Number(rawIdentity.previewGeneration) };
+    const update = previewDocumentUpdateInFlight;
+    if (previewFrameRestorePending && !message.attemptId && isPreviewBootstrapIdentity(identity)) {
+      clearPreviewDeliveryWatchdog();
+      window.clearTimeout(previewFrameReadyCheckTimer);
+      previewFrameReadyCheckTimer = 0;
+      previewFrameRestorePending = false;
+      previewFrameRestoreExpected = undefined;
+      previewReadyChallenge = undefined;
+      previewSurfaceReady = false;
+      previewFrameReadyIdentity = identity;
+      previewFrameReadyAttemptId = undefined;
+      previewLeaseStateAcknowledged = undefined;
+      previewAudioLockAcknowledged = false;
+      previewDocumentUpdateInFlight = undefined;
+      pendingPreviewDocumentUpdate = undefined;
+      latestDesiredPreviewDocumentUpdate = undefined;
+      renderedPreview = undefined;
+      desiredPreviewRender = undefined;
+      previewRetryRequested = false;
+      savedPreviewViewportState = undefined;
+      pendingPreviewViewportRestore = undefined;
+      requestPreviewSurfaceChallenge();
+      publishWorkspaceSnapshot();
+      return;
+    }
+    if (!previewSurfaceReady || !update || update.attemptId !== message.attemptId
+      || update.snapshotRevision !== Number(message.revision)
+      || !samePreviewDocumentIdentity(identity, update.identity)) return;
+    if (import.meta.env.DEV) {
+      const target = window as Window & {
+        __guitarDslDropPreviewSnapshotApplied?: (identity: PreviewDocumentIdentity, attemptId: string) => boolean;
+        __guitarDslHoldPreviewSnapshotApplied?: (identity: PreviewDocumentIdentity, attemptId: string) => Promise<void> | undefined;
+      };
+      if (target.__guitarDslDropPreviewSnapshotApplied?.(identity, String(message.attemptId))) return;
+      const held = target.__guitarDslHoldPreviewSnapshotApplied?.(identity, String(message.attemptId));
+      if (held) {
+        void held.then(() => handlePreviewMessage(message, postToFrame), () => handlePreviewMessage(message, postToFrame));
+        return;
+      }
+    }
+    handlePreviewDocumentReady(identity, String(message.attemptId));
+    return;
+  }
   if (message.command === 'previewDocumentReady' && typeof message.documentUri === 'string'
     && typeof message.attemptId === 'string'
     && Number.isSafeInteger(message.documentVersion) && Number.isSafeInteger(message.previewGeneration)) {
@@ -5822,6 +6138,7 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
     try {
       showChordDiagramEditor({
         source: originalSource, key: message.key, locale: state.locale,
+        documentUri: `${tab.document.identity.storage}:${tab.document.identity.fileId}`, documentVersion: originalRevision,
         apply: (nextSource, expectedSource) => {
           if (moveToDriveInProgress || activeTab() !== tab || tab.revision !== originalRevision
             || tab.source !== expectedSource) return false;
@@ -6648,38 +6965,6 @@ app.addEventListener('keydown', event => {
     void trackWorkspaceOperation(() => saveActiveDocument());
   }
 }, runtimeListenerOptions);
-inspectorTabsHost.addEventListener('focusin', event => {
-  const focused = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-inspector-tab]');
-  if (!focused) return;
-  for (const tab of inspectorTabsHost.querySelectorAll<HTMLButtonElement>('[data-inspector-tab]')) {
-    tab.tabIndex = tab === focused ? 0 : -1;
-  }
-}, runtimeListenerOptions);
-inspectorTabsHost.addEventListener('keydown', event => {
-  const focused = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-inspector-tab]');
-  if (!focused) return;
-  const enabled = Array.from(inspectorTabsHost.querySelectorAll<HTMLButtonElement>('[data-inspector-tab]'))
-    .filter(tab => !tab.disabled);
-  const index = enabled.indexOf(focused);
-  if (index < 0) return;
-  const next = event.key === 'ArrowRight' ? enabled[(index + 1) % enabled.length]
-    : event.key === 'ArrowLeft' ? enabled[(index - 1 + enabled.length) % enabled.length]
-      : event.key === 'Home' ? enabled[0]
-        : event.key === 'End' ? enabled[enabled.length - 1] : undefined;
-  if (next) { event.preventDefault(); next.focus(); }
-}, runtimeListenerOptions);
-inspectorTabsHost.addEventListener('click', event => {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-inspector-tab]');
-  if (button && button.dataset.inspectorTab) {
-    const nextTab = button.dataset.inspectorTab as InspectorTab;
-    if (nextTab !== 'progression' && progressionAudioLease.activeLeaseId) void stopCandidateAudition();
-    state.inspectorTab = nextTab;
-    const tab = activeTab();
-    if (nextTab === 'progression' && tab && (!state.lastProgression || state.lastProgression.source !== tab.source || state.lastProgression.revision !== tab.revision)) {
-      void suggestProgression(tab);
-    } else renderInspector();
-  }
-}, runtimeListenerOptions);
 workspaceResizeObserver = new ResizeObserver(() => updateResponsiveCollapse());
 workspaceResizeObserver.observe(workspace);
 removePreviewMessageListener = listenForPreviewMessages(scoreFrame, handlePreviewMessage);
@@ -7285,11 +7570,8 @@ export const workspaceRuntimeController: Omit<WebWorkspaceController, 'start'> &
   mountScoreFrame(frame) {
     if (frame !== scoreFrame) throw new Error('Vue mounted a different score preview host than the workspace runtime.');
   },
-  mountInspectorHosts(hosts) {
-    if (hosts.content !== inspectorContent || hosts.tabs !== inspectorTabsHost || hosts.settings !== sharedSettingsHost
-      || hosts.settingsLabels !== app.querySelector<HTMLElement>('#settings-labels')) {
-      throw new Error('Vue mounted different Inspector hosts than the workspace runtime.');
-    }
+  dispatchInspectorAction(action, identity) {
+    dispatchInspectorAction(action, identity);
   },
   requestContextMenu(request) {
     requestWorkspaceContextMenu(request);

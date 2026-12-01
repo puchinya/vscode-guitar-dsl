@@ -29,8 +29,12 @@ export const effectiveDslProbe: { previewInput?: string; pdfInput?: string } = {
 export const previewLifecycleProbe = {
   generation: 0,
   currentDocumentUri: undefined as string | undefined,
+  isCurrentSnapshotApplied: undefined as (() => boolean) | undefined,
   disposedGeneration: undefined as number | undefined,
   lastPlaybackAction: undefined as string | undefined,
+  progressionPresentation: undefined as {
+    sessionGeneration: number; candidateId: string; side: 'A' | 'B'; mode: 'normal'; canEdit: false;
+  } | undefined,
   /** Test-only one-shot target for recreating the Preview in its captured editor group. */
   nextPanelViewColumnForTests: undefined as vscode.ViewColumn | undefined,
   /** Test-only one-shot interception after a valid Stop ACK arrives from the real Preview Webview. */

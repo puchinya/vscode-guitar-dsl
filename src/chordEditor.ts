@@ -9,7 +9,8 @@ import { parseGuitarDsl } from './compiler';
 import { parseCapoValue } from './capo';
 import { ChordEditorMessages, SupportedLocale, formatChordDefinitionError, getChordEditorMessages } from './i18n';
 import { DIAGRAM_FINGER_UNIT_HEIGHT, DIAGRAM_UNIT_HEIGHT, DIAGRAM_UNIT_WIDTH, renderChordDiagramSvg } from './render/chordDiagram';
-import { renderChordEditorHtml } from './render/chordEditorHtml';
+import { renderSurfaceShell, VSCodeSurfaceHost } from './adapters/vscodeSurface';
+import type { ChordIdentity, ChordSnapshot, SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
 import { createInstrumentModel, InstrumentModel } from './instrumentModel';
 
 export const EDIT_CHORD_COMMAND = 'guitardsl.editChordDiagram';
@@ -43,7 +44,13 @@ export class ChordEditorPanel {
   private line: number | undefined;
   private initialState!: ChordEditorState;
   private instrument: InstrumentModel = createInstrumentModel();
-  private ready = false;
+  private surfaceHost: VSCodeSurfaceHost;
+  private sessionGeneration = 0;
+  private documentVersion = -1;
+  private presetRoot: string | undefined;
+  private presetSuffix: string | undefined;
+  private status: { text: string; error: boolean } | undefined;
+  private saving = false;
 
   static show(extensionUri: vscode.Uri, doc: vscode.TextDocument, key: string, locale: SupportedLocale): void {
     if (!ChordEditorPanel.current) {
@@ -60,10 +67,16 @@ export class ChordEditorPanel {
       retainContextWhenHidden: true,
       localResourceRoots: [mediaRoot]
     });
-    const scriptUri = this.panel.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, 'chordEditor.js')).toString();
-    this.panel.webview.html = renderChordEditorHtml(this.m, scriptUri, locale);
-    this.panel.webview.onDidReceiveMessage(msg => this.onMessage(msg));
+    this.surfaceHost = new VSCodeSurfaceHost('chord', this.panel.webview, message => {
+      void this.handleSurfaceAction(message.identity as ChordIdentity, message.action);
+    });
+    this.panel.webview.html = renderSurfaceShell(this.panel.webview, extensionUri, 'chord');
+    this.panel.webview.onDidReceiveMessage(msg => {
+      if (isSurfaceMessage(msg)) this.surfaceHost.handle(msg);
+      else void this.onMessage(msg);
+    });
     this.panel.onDidDispose(() => {
+      this.surfaceHost.dispose();
       ChordEditorPanel.current = undefined;
     });
   }
@@ -72,13 +85,16 @@ export class ChordEditorPanel {
     const session = createEditorSession(doc.getText(), key);
     this.instrument = session.instrument;
     this.uri = doc.uri;
+    this.documentVersion = doc.version;
+    this.sessionGeneration++;
     this.line = session.line;
     this.initialState = session.state;
+    this.presetRoot = undefined;
+    this.presetSuffix = undefined;
+    this.status = undefined;
     this.panel.title = `${this.m.panelTitle}: ${key}`;
     this.panel.reveal();
-    if (this.ready) {
-      this.postLoad();
-    }
+    this.postLoad();
   }
 
   private editingText(): string {
@@ -87,22 +103,13 @@ export class ChordEditorPanel {
 
   private postLoad(): void {
     const parsed = parseChordName(this.initialState.name);
-    const root = parsed ? NOTE_NAMES[parsed.rootPc] : null;
-    const suffix = parsed && PRESET_QUALITIES.some(q => q.suffix === parsed.suffix) ? parsed.suffix : null;
-    this.panel.webview.postMessage({
-      type: 'load',
-      state: this.initialState,
-      presetRoots: PRESET_ROOTS,
-      presetQualities: PRESET_QUALITIES,
-      presetRoot: root,
-      presetSuffix: suffix,
-      editingText: this.editingText()
-    });
+    this.presetRoot ??= parsed ? NOTE_NAMES[parsed.rootPc] : PRESET_ROOTS[0];
+    this.presetSuffix ??= parsed && PRESET_QUALITIES.some(q => q.suffix === parsed.suffix) ? parsed.suffix : '';
+    this.publishSnapshot();
   }
 
   private async onMessage(msg: any): Promise<void> {
     if (msg.command === 'ready') {
-      this.ready = true;
       this.postLoad();
     } else if (msg.command === 'change') {
       const state = sanitizeState(msg.state);
@@ -111,41 +118,104 @@ export class ChordEditorPanel {
       this.postPresets(String(msg.root), String(msg.suffix));
     } else if (msg.command === 'save') {
       const state = sanitizeState(msg.state);
-      if (state) await this.save(state, msg.asNew === true);
+      if (state) await this.save(state, msg.asNew === true, this.sessionGeneration);
     } else if (msg.command === 'close') {
       this.panel.dispose();
     }
   }
 
   private postPreview(state: ChordEditorState): void {
-    const built = buildChordLine(state, this.instrument);
-    const voicing = { frets: state.frets, baseFret: state.windowBase, fingers: state.fingers, barres: state.barres };
-    this.panel.webview.postMessage({
-      type: 'preview',
-      svg: diagramSvg(voicing, 2),
-      line: built.ok ? built.line : '',
-      error: built.ok ? '' : formatChordDefinitionError(built.error, built.detail, this.locale),
-      candidates: detectChordNames(state.frets, 8, this.instrument).map(c => c.name)
-    });
+    this.initialState = state;
+    this.publishSnapshot();
   }
 
   private postPresets(root: string, suffix: string): void {
     const name = root + suffix;
-    const items = getPresetVoicings(root, suffix, this.instrument).map(v => ({
-      state: stateFromVoicing(name, '', v),
-      frets: formatFrets(v.frets),
-      svg: diagramSvg(v, 1)
-    }));
-    this.panel.webview.postMessage({ type: 'presets', root, suffix, name, items });
+    this.presetRoot = root;
+    this.presetSuffix = suffix;
+    this.initialState = { ...this.initialState, name };
+    this.publishSnapshot();
   }
 
-  private async save(state: ChordEditorState, asNew: boolean): Promise<void> {
-    const result = await applyChordSave(this.uri, state, this.line, asNew);
+  private async handleSurfaceAction(identity: ChordIdentity, action: SurfaceAction): Promise<void> {
+    if (identity.documentUri !== this.uri.toString() || identity.documentVersion !== this.documentVersion
+      || identity.sessionGeneration !== this.sessionGeneration || this.saving) return;
+    const payload = action.payload ?? {};
+    if (action.command === 'chord.change') {
+      const field = payload.field;
+      const value = payload.value;
+      const next = { ...this.initialState, frets: [...this.initialState.frets], fingers: [...this.initialState.fingers] };
+      if ((field === 'name' || field === 'label') && typeof value === 'string') next[field] = value;
+      else if (field === 'state' && value && typeof value === 'object') {
+        const state = sanitizeState(value);
+        if (!state) return;
+        this.postPreview(state);
+        return;
+      }
+      else if ((field === 'fret' || field === 'finger') && value && typeof value === 'object') {
+        const item = value as Record<string, unknown>;
+        if (!Number.isSafeInteger(item.string) || (item.string as number) < 0 || (item.string as number) >= STRING_COUNT) return;
+        const string = item.string as number;
+        if (field === 'fret') next.frets[string] = item.fret === 'x' ? 'x' : Number.isInteger(Number(item.fret)) && Number(item.fret) >= 0 ? Number(item.fret) : 0;
+        else next.fingers[string] = ['1', '2', '3', '4', 'T'].includes(String(item.finger))
+          ? String(item.finger) as ChordEditorState['fingers'][number] : null;
+      } else return;
+      this.postPreview(next);
+    } else if (action.command === 'chord.applyPreset') {
+      const state = sanitizeState(payload.state);
+      if (state) this.postPreview(state);
+    } else if (action.command === 'chord.presets' && typeof payload.root === 'string' && typeof payload.suffix === 'string') {
+      this.postPresets(payload.root, payload.suffix);
+    } else if (action.command === 'chord.save') await this.save(this.initialState, false, identity.sessionGeneration);
+    else if (action.command === 'chord.saveAsNew') await this.save(this.initialState, true, identity.sessionGeneration);
+    else if (action.command === 'chord.close') this.panel.dispose();
+  }
+
+  private publishSnapshot(): void {
+    const parsed = parseChordName(this.initialState.name);
+    const root = this.presetRoot ?? (parsed ? NOTE_NAMES[parsed.rootPc] : PRESET_ROOTS[0]);
+    const suffix = this.presetSuffix ?? (parsed && PRESET_QUALITIES.some(q => q.suffix === parsed.suffix) ? parsed.suffix : '');
+    const built = buildChordLine(this.initialState, this.instrument);
+    const voicing = { frets: this.initialState.frets, baseFret: this.initialState.windowBase, fingers: this.initialState.fingers, barres: this.initialState.barres };
+    const identity: ChordIdentity = { surface: 'chord', documentUri: this.uri.toString(),
+      documentVersion: this.documentVersion, sessionGeneration: this.sessionGeneration };
+    const snapshot = {
+      surface: 'chord', identity, locale: this.locale,
+      labels: { title: this.m.panelTitle, presets: this.m.presets, root: this.m.root, quality: this.m.quality,
+        name: this.m.name, label: this.m.label, labelPlaceholder: this.m.labelPlaceholder, baseFret: this.m.baseFret,
+        toolFret: this.m.toolFret, toolFinger: this.m.toolFinger, toolBarre: this.m.toolBarre,
+        help_fret: this.m.help_fret, help_finger: this.m.help_finger, help_barre: this.m.help_barre,
+        fingerNone: this.m.fingerNone, clear: this.m.clear, detected: this.m.detected, dslLine: this.m.dslLine,
+        preview: this.m.preview, noPresets: this.m.noPresets,
+        save: this.m.save, saveAsNew: this.m.saveAsNew, close: this.m.close },
+      state: this.initialState, presetRoots: PRESET_ROOTS,
+      presetQualities: PRESET_QUALITIES.map(item => ({ suffix: item.suffix, label: item.label })),
+      presetRoot: root, presetSuffix: suffix,
+      presetItems: getPresetVoicings(root, suffix, this.instrument).map(item => ({
+        state: stateFromVoicing(this.initialState.name, this.initialState.label, item),
+        frets: formatFrets(item.frets), svg: diagramSvg(item, 1)
+      })),
+      previewSvg: diagramSvg(voicing, 2), chordLine: built.ok ? built.line : '',
+      candidates: detectChordNames(this.initialState.frets, 8, this.instrument).map(item => item.name),
+      ...(this.status ? { status: this.status } : {}), editingText: this.editingText(),
+      surfaceEpoch: '', attemptId: '', revision: this.sessionGeneration
+    } satisfies ChordSnapshot;
+    this.surfaceHost.set({ surface: 'chord', identity, content: snapshot as unknown as Record<string, unknown> });
+  }
+
+  private async save(state: ChordEditorState, asNew: boolean, sessionGeneration: number): Promise<void> {
+    if (this.saving || sessionGeneration !== this.sessionGeneration) return;
+    this.saving = true;
+    const uri = this.uri;
+    const line = this.line;
+    const result = await applyChordSave(uri, state, line, asNew);
+    if (sessionGeneration !== this.sessionGeneration || uri !== this.uri) { this.saving = false; return; }
     if (!result.ok) {
       const text = result.error === 'duplicate'
         ? this.m.duplicate(result.detail)
         : formatChordDefinitionError(result.error, result.detail, this.locale);
       this.postStatus(text, true);
+      this.saving = false;
       return;
     }
     if (result.applied) {
@@ -153,11 +223,18 @@ export class ChordEditorPanel {
       this.panel.title = `${this.m.panelTitle}: ${result.key}`;
       this.postStatus(this.m.saved(result.key), false);
     }
+    this.saving = false;
   }
 
   private postStatus(text: string, error: boolean): void {
-    this.panel.webview.postMessage({ type: 'status', text, error, editingText: this.editingText() });
+    this.status = { text, error };
+    this.publishSnapshot();
   }
+}
+
+function isSurfaceMessage(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && (value as Record<string, unknown>).surface === 'chord'
+    && ['surfaceReady', 'snapshotApplied', 'action'].includes(String((value as Record<string, unknown>).type));
 }
 
 export type ChordSaveResult =

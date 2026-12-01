@@ -3,7 +3,7 @@
 本書は、Visual Studio Code 拡張機能 **GuitarDSL Previewer** (`vscode-guitar-dsl`) の現在の機能実装状況、検証状態、および今後の拡張予定を管理するドキュメントである。
 
 - **現在のバージョン**: `0.1.0`
-- **最終更新日**: 2026-11-30
+- **最終更新日**: 2026-12-02
 - **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。参考cropとv24 vector specimensの正確な対応は未確認として、現行の視覚検収対象から除外。
 
 ## Issue #202: Web Developer Log と Drive 通信ログ
@@ -13,6 +13,16 @@
 - **レビュー指摘対応・検証**: 既出5件と再レビュー4件に続く2件（同世代metadata/load回復時に未確定キューがwriterを停止する問題、durable Clear境界を読む前に世代hintだけでキューを破棄する問題）を修正。確定metadata再取得時に同世代の未確定行を再割当し、より新しい`changed`通知はstorage refreshのきっかけとしてのみ使い、metadata確定までappendを保留する。Clear境界を取得した後に境界前後の行を選別する。本HEADでWeb unit **119/119**、root unit **1,140/1,140**、Web typecheck、`compile`、`build:web`、Help/AI/legal同期、契約・文書検証、`vscode:prepublish`、`vsce ls` **1,661項目**、`git diff --check` がPASS。Viteの既存500 kB超chunk警告とwasm-packのversion警告は非阻害。ローカルE2Eは指示により未実行。push後のRequired ChecksはPR #206で確認する。実Google OAuth/Drive資格情報、iOS/iPadOS Safari、物理audio outputは未検証。Web runtimeにAudioMIR operation pathはない。
 - **画面証拠**: Chromiumで取得した1280×720の英語・Light [画像](evidence/issue-202/developer-log-en-light.png)と日本語・Dark [画像](evidence/issue-202/developer-log-ja-dark.png)。撮影条件は[evidence README](evidence/issue-202/README.md)を参照。
 - **文書オーナー**: `docs/specs/web-app.md`、`docs/specs/gui_design.md`、`docs/design/web-app.md`、英日Help、`docs/help/help-manifest.json`、本項。
+
+## Issue #203: Web／VS Code共通UIのVue 3移行と差分レンダリング
+
+- **状態**: 承認済み日本語Implementation Contract comment `7319850658`（SHA-256 `ad3364c44fedd091c31e41b41be70cc05069f98b5104514e70ccea0caf9afc65`、18,096 bytes）に基づき、branch `feature/203-shared-vue-ui` で実装。ローカル必須ゲートを実行し、PR作成前。Issueはopen。
+- **実装**: `packages/ui` にPreview、Inspector、Chord Editor、Playback Controls、Practice Guideの共有Vue 3 UIと型付きsnapshot/command境界を追加。Webのsandboxed Preview iframeとVS Code Webviewは一度mountしたVue rootを維持し、通常更新はsnapshotで反映する。楽譜ページは安定keyとSVG内容を比較して変更ページだけ更新し、Inspectorはローカルdraft・入力値・scroll/focusを保つ。VSIXには事前コンパイル済みJS/CSSとVS Code adapterを同梱し、workspace symlinkには依存しない。
+- **表示の維持**: UIの見た目・文言・操作を再設計せず、既存のPreview/Inspector表示、コントロール配置、配色、操作手順を維持。特にCapo欄は既存P145の画面証拠と同じ421pxで64px、600pxで92pxとなるよう、操作状態に依存しないCSS breakpointで旧表示幅を保つ。P145 Preview設定・フォーカス回帰テストは2/2 PASS。
+- **描画証拠**: [Chromium画面](evidence/issue-203/preview-web-chromium.png) と [フレーム記録](evidence/issue-203/preview-frame-trace.json)。1280×720のPlaywright Chromiumで同一文書を編集中に更新し、同じVue root、`document.open()` 0回、76フレームすべてに楽譜SVGがあることを記録。[証拠README](evidence/issue-203/README.md) に手順と制限を記載。
+- **PASSした検証（2026-12-02）**: `npm test`（Help/AI/legal同期、各パッケージbuild、root unit、VS Code E2E 131 passed / 6 pending、Web unit 119/119、Chromium/WebKit E2E 354/354）、`npm run compile`、`npm run build:web`、`npm run vscode:prepublish`、Firefox E2E 176 passed / 1 flaky（再試行でPASS、終了コード0）、production PWA E2E 3/3、Safari smoke最終2回は各7/7 PASS（Safari 26.6.2）、契約検証、文書ゲート8オーナー、`git diff --check`。VSIXは`vsce ls` 1,664ファイル、package 1,666 entriesを検査。隔離プロファイルへインストールし、`sample.guitardsl`を開いてextension host起動、`guitardsl.sidebar`登録、拡張由来の実行エラーなしを確認。Vue Previewのfocused Chromium/WebKit E2E（1/1ずつ）でLight palette、Play/Pause/Stop各30px高、同じPreview幅での12pxアイコンと各glyph、400px幅での30px固定幅・11pxアイコンを確認。1600×900の比較用Chromium画面を旧Issue #174画像と直接比較し、splitter位置を3px補正したボタン領域2,988/2,988pxが完全一致。比較値と実測値を[証跡README](evidence/issue-203/README.md)に記録。VSIXに共有UI JS/CSS、adapter、Help/AI資産を含み、`docs/`・`src/`・`out/tests/`・`packages/`を除外。
+- **未検証・再試行記録**: FirefoxのBFCache音声ロックケースは初回実行でPreview同期が失敗したが、Playwright再試行で通過。Safari smokeも最初の2実行ではDrive行クリック後にファイルを開けず終了したため、失敗時にクリック対象属性・クリックイベント・Workspace tabsを記録する診断を追加し、その後の2実行は各7/7 PASS。iOS/iPadOS Safari、実Google OAuth/Drive資格情報、物理audio outputは今回対象外。GitHub Required ChecksはPR作成後に確認する。
+- **文書オーナー**: `docs/specs/web-app.md`、`docs/specs/extension.md`、`docs/design/web-app.md`、`docs/design/architecture.md`、`docs/design/preview-rendering-and-export.md`、`docs/design/score-editing.md`、`docs/design/vscode-editor-experience.md`、本項。
 
 ## Issue #196: Welcome/楽譜タブ切替・Preview復帰と汎用TabView
 
