@@ -125,6 +125,7 @@ export interface ChordSnapshot extends SurfaceSnapshotBase {
   readonly locale: 'ja' | 'en';
   readonly labels?: Readonly<Record<string, string>>;
   readonly state: ChordEditorStateModel;
+  readonly draftRevision: number;
   readonly presetRoots: readonly string[];
   readonly presetQualities: readonly { suffix: string; label: string }[];
   readonly presetRoot?: string;
@@ -172,6 +173,8 @@ export interface InvalidateSnapshotMessage {
   readonly surface: SurfaceKind;
   readonly surfaceEpoch: string;
   readonly identity: SurfaceIdentity;
+  /** Highest snapshot revision invalidated by this host message. */
+  readonly revision: number;
 }
 
 export interface SnapshotAppliedMessage {
@@ -201,6 +204,7 @@ export interface SurfacePort {
   subscribe(listener: (message: SurfaceHostMessage) => void): () => void;
   getState(): SurfaceSnapshot | undefined;
   setState(snapshot: SurfaceSnapshot): void;
+  invalidateState?(identity: SurfaceIdentity, revision: number): void;
 }
 
 export function isSurfaceHostMessage(value: unknown, surface: SurfaceKind, epoch: string): value is SurfaceHostMessage {
@@ -208,7 +212,8 @@ export function isSurfaceHostMessage(value: unknown, surface: SurfaceKind, epoch
   const message = value as Record<string, unknown>;
   if (message.surface !== surface || message.surfaceEpoch !== epoch || typeof message.type !== 'string') return false;
   if (message.type === 'requestReady') return typeof message.challenge === 'string' && message.challenge.length > 0;
-  if (message.type === 'invalidateSnapshot') return isSurfaceIdentity(message.identity, surface);
+  if (message.type === 'invalidateSnapshot') return isSurfaceIdentity(message.identity, surface)
+    && Number.isSafeInteger(message.revision) && Number(message.revision) >= 0;
   if (message.type !== 'setSnapshot' || typeof message.attemptId !== 'string' || !message.attemptId) return false;
   return isSurfaceIdentity(message.identity, surface)
     && isSurfaceSnapshot(message.snapshot, surface, epoch)
@@ -255,7 +260,9 @@ export function isSurfaceSnapshot(value: unknown, surface?: SurfaceKind, epoch?:
     && (!epoch || snapshot.surfaceEpoch === epoch)
     && typeof snapshot.attemptId === 'string'
     && Number.isSafeInteger(snapshot.revision)
+    && Number(snapshot.revision) >= 0
     && isSurfaceIdentity(snapshot.identity, snapshot.surface as SurfaceKind)
     && snapshot.surface === snapshot.identity.surface
+    && (snapshot.surface !== 'chord' || (Number.isSafeInteger(snapshot.draftRevision) && Number(snapshot.draftRevision) >= 0))
     && (snapshot.surface !== 'preview' || hasValidProgressionPresentation);
 }

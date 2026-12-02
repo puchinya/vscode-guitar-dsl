@@ -27,7 +27,7 @@ export function renderSurfaceShell(webview: vscode.Webview, extensionUri: vscode
   const port = {
     owner: 'vscode',
     send: message => {
-      if (message && message.type === 'snapshotApplied' && message.surface === '${surface}'
+    if (message && message.type === 'snapshotApplied' && message.surface === '${surface}'
         && message.surfaceEpoch === window.guitarDslSurfaceEpoch && message.attemptId === state?.attemptId) {
         document.body.dataset.previewInteractionsReady = 'true';
       }
@@ -35,34 +35,31 @@ export function renderSurfaceShell(webview: vscode.Webview, extensionUri: vscode
     },
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     getState: () => state,
-    setState: value => { state = value; }
+    setState: value => {
+      state = value;
+      if ('${surface}' !== 'preview') return;
+      const identity = value.identity;
+      document.body.dataset.previewAttemptId = value.attemptId;
+      document.body.dataset.previewSurfaceEpoch = value.surfaceEpoch;
+      document.body.dataset.previewRevision = String(value.revision);
+      document.body.dataset.previewDocumentUri = identity.documentUri;
+      document.body.dataset.previewDocumentVersion = String(identity.documentVersion);
+      document.body.dataset.previewGeneration = String(identity.previewGeneration);
+      document.body.dataset.previewUiMode = value.mode;
+      document.body.dataset.previewInteractionsReady = 'false';
+      document.body.classList.toggle('preview-edit-mode', value.mode === 'edit');
+      document.body.classList.toggle('has-practice-row', value.mode === 'practice');
+      document.body.classList.toggle('has-practice-guide', value.mode === 'practice' && Boolean(value.practiceGuide));
+    },
+    invalidateState: () => {
+      if ('${surface}' === 'preview') document.body.dataset.previewInteractionsReady = 'false';
+    }
   };
   window.addEventListener('message', event => {
     const message = event.data;
     if (message && typeof message.command === 'string') window.dispatchEvent(new CustomEvent('guitardsl-vscode-host-message', { detail: message }));
     if (message && typeof message.command === 'string' && '${surface}' === 'preview') window.dispatchEvent(new CustomEvent('guitardsl-surface-host-message', { detail: message }));
     if (message && (message.type === 'requestReady' || message.type === 'setSnapshot' || message.type === 'invalidateSnapshot')) {
-      if (message.type === 'invalidateSnapshot' && '${surface}' === 'preview') {
-        document.body.dataset.previewInteractionsReady = 'false';
-      }
-      if (message.type === 'setSnapshot') {
-        state = message.snapshot;
-        if ('${surface}' === 'preview') {
-          const snapshot = message.snapshot;
-          const identity = snapshot.identity;
-          document.body.dataset.previewAttemptId = snapshot.attemptId;
-          document.body.dataset.previewSurfaceEpoch = message.surfaceEpoch;
-          document.body.dataset.previewRevision = String(snapshot.revision);
-          document.body.dataset.previewDocumentUri = identity.documentUri;
-          document.body.dataset.previewDocumentVersion = String(identity.documentVersion);
-          document.body.dataset.previewGeneration = String(identity.previewGeneration);
-          document.body.dataset.previewUiMode = snapshot.mode;
-          document.body.dataset.previewInteractionsReady = 'false';
-          document.body.classList.toggle('preview-edit-mode', snapshot.mode === 'edit');
-          document.body.classList.toggle('has-practice-row', snapshot.mode === 'practice');
-          document.body.classList.toggle('has-practice-guide', snapshot.mode === 'practice' && Boolean(snapshot.practiceGuide));
-        }
-      }
       for (const listener of listeners) listener(message);
     }
   });
@@ -77,11 +74,16 @@ export function renderSurfaceShell(webview: vscode.Webview, extensionUri: vscode
 /** Host side epoch/challenge and latest-only snapshot delivery for a single live surface. */
 export class VSCodeSurfaceHost {
   private epoch: string | undefined;
+  private pendingEpoch: string | undefined;
+  private pendingEpochChallenge: string | undefined;
+  private readonly retiredEpochs = new Set<string>();
   private outstandingChallenge: string | undefined;
   private acknowledged = false;
   private desired: SurfaceContent | undefined;
   private inFlight: SurfaceSnapshot | undefined;
   private applied: SurfaceSnapshot | undefined;
+  private actionSource: SurfaceSnapshot | undefined;
+  private readonly pendingActionSources = new Map<string, SurfaceSnapshot>();
   private revision = 0;
   private ackTimer: ReturnType<typeof setTimeout> | undefined;
   private retryCount = 0;
@@ -94,8 +96,14 @@ export class VSCodeSurfaceHost {
   ) {}
 
   set(content: SurfaceContent): void {
+    const sameSession = Boolean(this.desired && sameSurfaceIdentity(this.desired.identity, content.identity));
+    if (sameSession && this.inFlight) this.pendingActionSources.set(this.inFlight.attemptId, this.inFlight);
     this.desired = content;
     this.failed = false;
+    if (!sameSession) {
+      this.actionSource = undefined;
+      this.pendingActionSources.clear();
+    }
     this.invalidate(content.identity);
     this.deliver();
   }
@@ -104,7 +112,8 @@ export class VSCodeSurfaceHost {
     this.inFlight = undefined;
     this.applied = undefined;
     this.clearAckTimer();
-    if (this.epoch) this.post({ type: 'invalidateSnapshot', surface: this.surface, surfaceEpoch: this.epoch, identity });
+    if (this.epoch) this.post({ type: 'invalidateSnapshot', surface: this.surface, surfaceEpoch: this.epoch,
+      identity, revision: this.revision });
   }
 
   retry(): void {
@@ -116,6 +125,8 @@ export class VSCodeSurfaceHost {
     this.inFlight = undefined;
     this.applied = undefined;
     this.outstandingChallenge = randomBytes(16).toString('hex');
+    this.pendingEpoch = undefined;
+    this.pendingEpochChallenge = undefined;
     this.post({ type: 'requestReady', surface: this.surface, surfaceEpoch: this.epoch, challenge: this.outstandingChallenge });
     this.armAckTimer(() => {
       this.post({ type: 'requestReady', surface: this.surface, surfaceEpoch: this.epoch!, challenge: this.outstandingChallenge! });
@@ -128,17 +139,32 @@ export class VSCodeSurfaceHost {
     if (message.surface !== this.surface || typeof message.type !== 'string') return false;
     if (message.type === 'surfaceReady') {
       if (typeof message.surfaceEpoch !== 'string' || message.surfaceEpoch.length < 16) return true;
-      if (this.epoch !== message.surfaceEpoch) {
-        this.epoch = message.surfaceEpoch;
-        this.acknowledged = false;
+      const readyEpoch = message.surfaceEpoch;
+      if (readyEpoch === this.pendingEpoch && message.challenge === this.pendingEpochChallenge
+        && this.pendingEpochChallenge) {
+        if (this.epoch) this.retiredEpochs.add(this.epoch);
+        this.epoch = readyEpoch;
+        this.pendingEpoch = undefined;
+        this.pendingEpochChallenge = undefined;
+        this.acknowledged = true;
         this.failed = false;
         this.clearAckTimer();
         this.retryCount = 0;
-        this.outstandingChallenge = randomBytes(16).toString('hex');
+        this.outstandingChallenge = undefined;
         this.inFlight = undefined;
         this.applied = undefined;
-        this.post({ type: 'requestReady', surface: this.surface, surfaceEpoch: this.epoch, challenge: this.outstandingChallenge });
-        this.armAckTimer(() => this.post({ type: 'requestReady', surface: this.surface, surfaceEpoch: this.epoch!, challenge: this.outstandingChallenge! }));
+        this.actionSource = undefined;
+        this.pendingActionSources.clear();
+        this.deliver();
+        return true;
+      }
+      if (readyEpoch !== this.epoch) {
+        if (this.retiredEpochs.has(readyEpoch)) return true;
+        if (readyEpoch !== this.pendingEpoch) {
+          this.pendingEpoch = readyEpoch;
+          this.pendingEpochChallenge = randomBytes(16).toString('hex');
+        }
+        this.post({ type: 'requestReady', surface: this.surface, surfaceEpoch: readyEpoch, challenge: this.pendingEpochChallenge! });
         return true;
       }
       if (message.challenge === this.outstandingChallenge && this.outstandingChallenge) {
@@ -155,13 +181,18 @@ export class VSCodeSurfaceHost {
       if (!current || message.surfaceEpoch !== this.epoch || message.attemptId !== current.attemptId
         || message.revision !== current.revision || !sameIdentityValue(message.identity, current.identity)) return true;
       this.applied = current;
+      this.actionSource = current;
+      this.pendingActionSources.clear();
       this.inFlight = undefined;
       this.clearAckTimer();
       this.retryCount = 0;
       return true;
     }
     if (message.type === 'action') {
-      const current = this.applied;
+      const current = this.surface === 'chord'
+        ? [this.applied, this.inFlight, this.actionSource, this.pendingActionSources.get(String(message.attemptId))]
+          .find(candidate => candidate?.attemptId === message.attemptId)
+        : this.applied;
       if (!current || message.surfaceEpoch !== this.epoch || message.attemptId !== current.attemptId
         || !sameIdentityValue(message.identity, current.identity) || !isActionMessage(message, this.surface)) return true;
       this.onAction(message);
@@ -178,9 +209,14 @@ export class VSCodeSurfaceHost {
     this.desired = undefined;
     this.inFlight = undefined;
     this.applied = undefined;
+    this.actionSource = undefined;
+    this.pendingActionSources.clear();
     this.outstandingChallenge = undefined;
     this.acknowledged = false;
     this.epoch = undefined;
+    this.pendingEpoch = undefined;
+    this.pendingEpochChallenge = undefined;
+    this.retiredEpochs.clear();
     this.failed = false;
     this.clearAckTimer();
   }

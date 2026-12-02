@@ -47,10 +47,14 @@ export class ChordEditorPanel {
   private surfaceHost: VSCodeSurfaceHost;
   private sessionGeneration = 0;
   private documentVersion = -1;
+  private originalSource = '';
+  private originalDefinitionLine: string | undefined;
   private presetRoot: string | undefined;
   private presetSuffix: string | undefined;
   private status: { text: string; error: boolean } | undefined;
   private saving = false;
+  private draftRevision = 0;
+  private disposed = false;
 
   static show(extensionUri: vscode.Uri, doc: vscode.TextDocument, key: string, locale: SupportedLocale): void {
     if (!ChordEditorPanel.current) {
@@ -76,6 +80,7 @@ export class ChordEditorPanel {
       else void this.onMessage(msg);
     });
     this.panel.onDidDispose(() => {
+      this.disposed = true;
       this.surfaceHost.dispose();
       ChordEditorPanel.current = undefined;
     });
@@ -86,9 +91,12 @@ export class ChordEditorPanel {
     this.instrument = session.instrument;
     this.uri = doc.uri;
     this.documentVersion = doc.version;
+    this.originalSource = doc.getText();
     this.sessionGeneration++;
     this.line = session.line;
+    this.originalDefinitionLine = this.line === undefined ? undefined : doc.lineAt(this.line).text;
     this.initialState = session.state;
+    this.draftRevision = 0;
     this.presetRoot = undefined;
     this.presetSuffix = undefined;
     this.status = undefined;
@@ -141,6 +149,12 @@ export class ChordEditorPanel {
     if (identity.documentUri !== this.uri.toString() || identity.documentVersion !== this.documentVersion
       || identity.sessionGeneration !== this.sessionGeneration || this.saving) return;
     const payload = action.payload ?? {};
+    const draftRevision = payload.draftRevision;
+    const mutatesDraft = action.command === 'chord.change' || action.command === 'chord.applyPreset' || action.command === 'chord.presets';
+    if (!Number.isSafeInteger(draftRevision)
+      || (mutatesDraft && (draftRevision as number) <= this.draftRevision)
+      || (!mutatesDraft && (draftRevision as number) !== this.draftRevision)) return;
+    if (mutatesDraft) this.draftRevision = draftRevision as number;
     if (action.command === 'chord.change') {
       const field = payload.field;
       const value = payload.value;
@@ -189,6 +203,7 @@ export class ChordEditorPanel {
         preview: this.m.preview, noPresets: this.m.noPresets,
         save: this.m.save, saveAsNew: this.m.saveAsNew, close: this.m.close },
       state: this.initialState, presetRoots: PRESET_ROOTS,
+      draftRevision: this.draftRevision,
       presetQualities: PRESET_QUALITIES.map(item => ({ suffix: item.suffix, label: item.label })),
       presetRoot: root, presetSuffix: suffix,
       presetItems: getPresetVoicings(root, suffix, this.instrument).map(item => ({
@@ -208,18 +223,29 @@ export class ChordEditorPanel {
     this.saving = true;
     const uri = this.uri;
     const line = this.line;
-    const result = await applyChordSave(uri, state, line, asNew);
-    if (sessionGeneration !== this.sessionGeneration || uri !== this.uri) { this.saving = false; return; }
+    const expectedSessionGeneration = this.sessionGeneration;
+    const result = await applyChordSave(uri, state, line, asNew, {
+      documentVersion: this.documentVersion,
+      source: this.originalSource,
+      line,
+      definitionLine: this.originalDefinitionLine,
+      isSessionCurrent: () => !this.disposed && this.sessionGeneration === expectedSessionGeneration && this.uri === uri
+    });
+    if (sessionGeneration !== this.sessionGeneration || uri !== this.uri || this.disposed) { this.saving = false; return; }
     if (!result.ok) {
-      const text = result.error === 'duplicate'
-        ? this.m.duplicate(result.detail)
-        : formatChordDefinitionError(result.error, result.detail, this.locale);
+      const text = result.error === 'duplicate' ? this.m.duplicate(result.detail)
+        : result.error === 'stale' ? (this.locale === 'ja' ? '編集対象の文書またはコードが変更されています。コード図エディターを開き直してください。'
+          : 'The target document or chord definition changed. Reopen the chord editor before saving.')
+          : formatChordDefinitionError(result.error, result.detail, this.locale);
       this.postStatus(text, true);
       this.saving = false;
       return;
     }
     if (result.applied) {
       this.line = result.line;
+      this.documentVersion = result.documentVersion ?? this.documentVersion;
+      this.originalSource = result.source ?? this.originalSource;
+      this.originalDefinitionLine = result.line === undefined ? undefined : this.originalSource.split(/\r?\n/u)[result.line];
       this.panel.title = `${this.m.panelTitle}: ${result.key}`;
       this.postStatus(this.m.saved(result.key), false);
     }
@@ -238,15 +264,38 @@ function isSurfaceMessage(value: unknown): value is Record<string, unknown> {
 }
 
 export type ChordSaveResult =
-  | { ok: true; applied: boolean; key: string; line?: number }
-  | { ok: false; error: ChordDefinitionError | 'duplicate'; detail: string };
+  | { ok: true; applied: boolean; key: string; line?: number; documentVersion?: number; source?: string }
+  | { ok: false; error: ChordDefinitionError | 'duplicate' | 'stale'; detail: string };
+
+export interface ChordSaveExpectation {
+  readonly documentVersion: number;
+  readonly source: string;
+  readonly line: number | undefined;
+  readonly definitionLine: string | undefined;
+  readonly isSessionCurrent: () => boolean;
+}
 
 /**
  * Writes the editor state into the document as a `chord` line (spec extension.md §4A.4) with an
  * undoable WorkspaceEdit. `editingLine` is the definition being edited, if any.
  */
-export async function applyChordSave(uri: vscode.Uri, state: ChordEditorState, editingLine: number | undefined, asNew: boolean): Promise<ChordSaveResult> {
+export async function applyChordSave(
+  uri: vscode.Uri,
+  state: ChordEditorState,
+  editingLine: number | undefined,
+  asNew: boolean,
+  expected?: ChordSaveExpectation
+): Promise<ChordSaveResult> {
+  const expectationMatches = (doc?: vscode.TextDocument): boolean => !expected
+    || (expected.isSessionCurrent() && doc !== undefined && !doc.isClosed
+      && doc.uri.toString() === uri.toString() && doc.version === expected.documentVersion
+      && doc.getText() === expected.source
+      && (expected.line === undefined
+        ? expected.definitionLine === undefined
+        : expected.line < doc.lineCount && doc.lineAt(expected.line).text === expected.definitionLine));
+  if (expected && !expected.isSessionCurrent()) return { ok: false, error: 'stale', detail: 'session changed' };
   const doc = await vscode.workspace.openTextDocument(uri);
+  if (expected && !expectationMatches(doc)) return { ok: false, error: 'stale', detail: 'source changed' };
   const score = parseGuitarDsl(doc.getText());
   const instrument = createInstrumentModel(score.tuning, parseCapoValue(score.capo) ?? 0);
   const built = buildChordLine(state, instrument);
@@ -274,11 +323,16 @@ export async function applyChordSave(uri: vscode.Uri, state: ChordEditorState, e
     edit.insert(doc.uri, last.range.end, (last.text === '' ? '' : '\n') + plan.text + '\n');
   }
   const key = chordKey(built.definition.name, built.definition.label);
+  if (expected && !expectationMatches(doc)) return { ok: false, error: 'stale', detail: 'source changed before apply' };
   if (!(await vscode.workspace.applyEdit(edit))) {
     return { ok: true, applied: false, key };
   }
-  const updated = parseGuitarDsl((await vscode.workspace.openTextDocument(uri)).getText());
-  return { ok: true, applied: true, key, line: updated.chordDefinitions.find(d => chordKey(d.name, d.label) === key)?.line };
+  const updatedDoc = await vscode.workspace.openTextDocument(uri);
+  const source = updatedDoc.getText();
+  const updated = parseGuitarDsl(source);
+  return { ok: true, applied: true, key,
+    line: updated.chordDefinitions.find(d => chordKey(d.name, d.label) === key)?.line,
+    ...(expected ? { documentVersion: updatedDoc.version, source } : {}) };
 }
 
 /** CodeLens "Edit Diagram" above every valid `chord` definition line. */

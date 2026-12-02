@@ -2,7 +2,7 @@ import { createApp, defineComponent, h, nextTick, shallowRef, type Component } f
 import ChordEditor from './ChordEditor.vue';
 import Inspector from './Inspector.vue';
 import Preview from './Preview.vue';
-import { isSurfaceHostMessage, isSurfaceSnapshot, sameSurfaceIdentity, type SurfaceAction, type SurfaceClientMessage, type SurfaceKind, type SurfacePort, type SurfaceSnapshot } from './model/protocol';
+import { isSurfaceHostMessage, isSurfaceSnapshot, type SurfaceAction, type SurfaceClientMessage, type SurfaceKind, type SurfacePort, type SurfaceSnapshot } from './model/protocol';
 
 const componentBySurface: Record<SurfaceKind, Component> = { preview: Preview, inspector: Inspector, chord: ChordEditor };
 
@@ -26,6 +26,7 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
   const applied = new Map<string, string>();
   const applying = new Map<string, { fingerprint: string; promise: Promise<boolean> }>();
   const invalidatedIdentity = shallowRef<SurfaceSnapshot['identity']>();
+  let invalidationWatermark = -1;
   let disposed = false;
   const component = componentBySurface[kind];
 
@@ -36,8 +37,8 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
   });
   const applySnapshot = async (value: SurfaceSnapshot): Promise<boolean> => {
     if (disposed || !isSurfaceSnapshot(value, kind, surfaceEpoch)) return false;
-    if (invalidatedIdentity.value && !sameSurfaceIdentity(invalidatedIdentity.value, value.identity)) return false;
-    const fingerprint = JSON.stringify({ identity: value.identity, revision: value.revision });
+    if (value.revision <= invalidationWatermark) return false;
+    const fingerprint = JSON.stringify(value);
     const previous = applied.get(value.attemptId);
     if (previous !== undefined) {
       if (previous !== fingerprint) return false;
@@ -51,11 +52,16 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
     }
     if (snapshot.value && value.revision < snapshot.value.revision) return false;
     snapshot.value = value;
-    invalidatedIdentity.value = undefined;
     const promise = (async () => {
       await nextTick();
       if (kind === 'preview') await componentRef.value?.whenSnapshotApplied?.(value.revision);
-      if (disposed || snapshot.value?.attemptId !== value.attemptId) return false;
+      const testWindow = window as Window & {
+        __guitarDslHoldSharedSnapshotApply?: (snapshot: SurfaceSnapshot) => Promise<void> | undefined;
+      };
+      const hold = testWindow.__guitarDslHoldSharedSnapshotApply?.(value);
+      if (hold) await hold;
+      if (disposed || snapshot.value?.attemptId !== value.attemptId || value.revision <= invalidationWatermark) return false;
+      port.setState(value);
       applied.set(value.attemptId, fingerprint);
       ack(value);
       return true;
@@ -70,8 +76,7 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
 
   const onAction = (action: SurfaceAction): void => {
     const current = snapshot.value;
-    if (!current || disposed || (invalidatedIdentity.value
-      && !sameSurfaceIdentity(invalidatedIdentity.value, current.identity))) return;
+    if (!current || disposed || current.revision <= invalidationWatermark) return;
     send({ type: 'action', surface: kind, surfaceEpoch, attemptId: current.attemptId, identity: current.identity, action });
   };
 
@@ -97,7 +102,10 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
       readyHeartbeat = undefined;
       send({ type: 'surfaceReady', surface: kind, surfaceEpoch, challenge: message.challenge });
     } else if (message.type === 'invalidateSnapshot') {
+      if (message.revision <= invalidationWatermark) return;
+      invalidationWatermark = message.revision;
       invalidatedIdentity.value = message.identity;
+      port.invalidateState?.(message.identity, message.revision);
       window.dispatchEvent(new CustomEvent('guitardsl-surface-invalidated', { detail: message }));
     } else {
       void applySnapshot(message.snapshot);
@@ -123,6 +131,7 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
       app.unmount();
       applied.clear();
       applying.clear();
+      invalidationWatermark = -1;
       snapshot.value = undefined;
     }
   };

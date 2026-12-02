@@ -1,0 +1,48 @@
+{
+  "viewport": {
+    "width": 1600,
+    "height": 900
+  },
+  "previewFrameWidth": 589.203125,
+  "buttons": [
+    {
+      "id": "btn-play",
+      "background": "rgb(242, 243, 246)",
+      "width": 24.5625,
+      "height": 30,
+      "fontSize": "12px",
+      "paddingLeft": "6px",
+      "paddingRight": "6px",
+      "iconWidth": 10.5625,
+      "iconHeight": 14,
+      "disabled": false,
+      "iconText": "▶"
+    },
+    {
+      "id": "btn-pause",
+      "background": "rgb(242, 243, 246)",
+      "width": 20.671875,
+      "height": 30,
+      "fontSize": "12px",
+      "paddingLeft": "6px",
+      "paddingRight": "6px",
+      "iconWidth": 6.671875,
+      "iconHeight": 14,
+      "disabled": true,
+      "iconText": "Ⅱ"
+    },
+    {
+      "id": "btn-stop",
+      "background": "rgb(242, 243, 246)",
+      "width": 20.515625,
+      "height": 30,
+      "fontSize": "12px",
+      "paddingLeft": "6px",
+      "paddingRight": "6px",
+      "iconWidth": 6.515625,
+      "iconHeight": 14,
+      "disabled": true,
+      "iconText": "■"
+    }
+  ]
+}

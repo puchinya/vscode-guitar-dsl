@@ -1,0 +1,22 @@
+{
+  "viewport": {
+    "width": 1600,
+    "height": 900
+  },
+  "comparison": "Vue keyed page wrappers vs prior direct SVG children",
+  "pixelIdentical": true,
+  "svgGeometry": [
+    {
+      "x": 16,
+      "y": 110,
+      "width": 266.5,
+      "height": 376.890625
+    },
+    {
+      "x": 306.5,
+      "y": 110,
+      "width": 266.5,
+      "height": 376.890625
+    }
+  ]
+}

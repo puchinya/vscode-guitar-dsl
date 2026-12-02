@@ -6687,6 +6687,112 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     assert.strictEqual(chordLenses[0].command!.arguments![1], 'C@barre');
   });
 
+  test('Preview keeps the unchanged sibling page SVG node across a document update', async () => {
+    const source = `title: Stable sibling page\n\n[Verse]\n${Array.from({ length: 12 }, () => 'C | G | Am | F |').join('\n')}\n`;
+    const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+    await showAndFocus(doc);
+    await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+    await waitForPreviewDocument();
+    const probe = require('../../previewCapo').previewLifecycleProbe as { generation: number };
+    const waitForGeneration = async (previous: number): Promise<void> => {
+      for (let attempt = 0; attempt < 100 && probe.generation <= previous; attempt++) await settle(20);
+      assert.ok(probe.generation > previous, 'Preview rerenders the changed score');
+    };
+    const svgCount = await evaluatePreviewWebview<number>('document.querySelectorAll(".spread-sheet svg.sheet-svg").length', doc.uri.toString());
+    assert.ok(svgCount > 1, `the fixture renders multiple pages (${svgCount})`);
+    await evaluatePreviewWebview<void>(`window.__issue203StableSiblingPage = document.querySelectorAll('.spread-sheet svg.sheet-svg')[1]`, doc.uri.toString());
+    await evaluatePreviewWebview<void>(`(() => {
+      const doc = document;
+      const root = document.querySelector('#surface-root');
+      const trace = { root, sampling: true, documentOpenCount: 0, frames: [] };
+      const originalOpen = doc.open.bind(doc);
+      Object.defineProperty(doc, 'open', { configurable: true, value: (...args) => {
+        trace.documentOpenCount += 1;
+        return originalOpen(...args);
+      } });
+      const sample = () => {
+        if (!trace.sampling) return;
+        trace.frames.push({ hasSvg: Boolean(root && root.querySelector('.sheet-pages-wrapper svg.sheet-svg')),
+          svgCount: document.querySelectorAll('.spread-sheet svg.sheet-svg').length,
+          attemptId: document.body.dataset.previewAttemptId ?? null,
+          revision: document.body.dataset.previewRevision ?? null });
+        if (trace.frames.length < 240) requestAnimationFrame(sample);
+        else trace.sampling = false;
+      };
+      window.__issue203VscodeFrameTrace = { trace, originalOpen, sample };
+      requestAnimationFrame(sample);
+    })()`, doc.uri.toString());
+    const previousGeneration = probe.generation;
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(doc.uri, new vscode.Range(3, 0, 3, 1), 'D');
+    assert.ok(await vscode.workspace.applyEdit(edit), 'the first page chord is edited');
+    await waitForGeneration(previousGeneration);
+    await waitForPreviewIdentity({ documentUri: doc.uri.toString(), documentVersion: doc.version,
+      previewGeneration: probe.generation });
+    const sameNode = await evaluatePreviewWebview<boolean>(
+      `window.__issue203StableSiblingPage === document.querySelectorAll('.spread-sheet svg.sheet-svg')[1]`, doc.uri.toString());
+    assert.strictEqual(sameNode, true, 'the unchanged second-page SVG retains its exact DOM identity in the VS Code host');
+    const frameTrace = JSON.parse(await evaluatePreviewWebview<string>(`(() => {
+      const state = window.__issue203VscodeFrameTrace;
+      state.trace.sampling = false;
+      Object.defineProperty(document, 'open', { configurable: true, value: state.originalOpen });
+      return JSON.stringify({ sameRoot: state.trace.root === document.querySelector('#surface-root'),
+        documentOpenCount: state.trace.documentOpenCount, frames: state.trace.frames });
+    })()`, doc.uri.toString())) as { sameRoot: boolean; documentOpenCount: number;
+      frames: { hasSvg: boolean; svgCount: number; attemptId: string | null; revision: string | null }[] };
+    assert.strictEqual(frameTrace.sameRoot, true);
+    assert.strictEqual(frameTrace.documentOpenCount, 0);
+    assert.ok(frameTrace.frames.length > 2, `the VS Code trace samples consecutive frames (${frameTrace.frames.length})`);
+    await fs.writeFile(path.resolve(__dirname, '../../../docs/status/evidence/issue-203/preview-vscode-frame-trace.json'),
+      JSON.stringify(frameTrace, null, 2) + '\n');
+    assert.ok(frameTrace.frames.every(frame => frame.hasSvg),
+      `the Preview SVG remains present in every sampled VS Code frame: ${JSON.stringify(frameTrace.frames.filter(frame => !frame.hasSvg))}`);
+  });
+
+  test('VS Code surface host challenges new epochs and never reaccepts a retired epoch', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { VSCodeSurfaceHost } = require('../../adapters/vscodeSurface');
+    const posted: Record<string, unknown>[] = [];
+    const webview = { postMessage: async (message: Record<string, unknown>) => { posted.push(message); return true; } } as unknown as vscode.Webview;
+    const host = new VSCodeSurfaceHost('preview', webview, () => {});
+    const identity = { surface: 'preview' as const, documentUri: 'file:///score.guitardsl', documentVersion: 1, previewGeneration: 1 };
+    const content = { surface: 'preview' as const, identity, content: {
+      locale: 'en', title: 'Test', pages: [], pageSize: 'A4', orientation: 'portrait', mode: 'normal', canEdit: false, labels: {}
+    } };
+    const sendReady = (surfaceEpoch: string, challenge?: string) => host.handle({
+      type: 'surfaceReady', surface: 'preview', surfaceEpoch, ...(challenge ? { challenge } : {})
+    });
+    const lastMessage = (type: string): Record<string, unknown> => {
+      const message = [...posted].reverse().find(candidate => candidate.type === type);
+      assert.ok(message, `host posts ${type}`);
+      return message;
+    };
+    const challengeFor = (epoch: string): string => {
+      const request = [...posted].reverse().find(message => message.type === 'requestReady' && message.surfaceEpoch === epoch);
+      assert.ok(request, `host requests a challenge for epoch ${epoch}`);
+      return request.challenge as string;
+    };
+
+    const epochA = 'a'.repeat(32);
+    sendReady(epochA);
+    sendReady(epochA, challengeFor(epochA));
+    host.set(content);
+    const first = lastMessage('setSnapshot');
+    host.handle({ type: 'snapshotApplied', surface: 'preview', surfaceEpoch: epochA, attemptId: first.attemptId,
+      revision: (first.snapshot as { revision: number }).revision, identity });
+
+    const epochB = 'b'.repeat(32);
+    sendReady(epochB);
+    sendReady(epochB, challengeFor(epochB));
+    sendReady(epochA);
+    host.set({ ...content, content: { ...content.content, title: 'Updated' } });
+    const latest = lastMessage('setSnapshot');
+    assert.strictEqual(latest.surfaceEpoch, epochB, 'a delayed Ready from retired epoch A cannot replace accepted epoch B');
+    host.handle({ type: 'snapshotApplied', surface: 'preview', surfaceEpoch: epochB, attemptId: latest.attemptId,
+      revision: (latest.snapshot as { revision: number }).revision, identity });
+    host.dispose();
+  });
+
   test('Saving from the chord editor inserts, replaces and rejects duplicates', async () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { applyChordSave } = require('../../chordEditor');
@@ -6711,6 +6817,54 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
 
     const invalid = await applyChordSave(doc.uri, { ...state, name: 'Hm' }, 1, false);
     assert.deepStrictEqual(invalid, { ok: false, error: 'name', detail: 'Hm' });
+  });
+
+  test('Chord Save rejects changed documents and sessions before writing, then refreshes its baseline', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { applyChordSave } = require('../../chordEditor');
+    const state = { name: 'C', label: '', frets: ['x', 3, 5, 5, 5, 3], windowBase: 3,
+      fingers: [null, '1', '3', '3', '3', '1'], barres: [{ fret: 3, from: 1, to: 5 }] };
+    const changedDoc = await vscode.workspace.openTextDocument({
+      language: 'guitardsl', content: 'chord C = x35553 base:3 fingers:-13331 barre:3\n| C |\n'
+    });
+    const oldVersion = changedDoc.version;
+    const oldSource = changedDoc.getText();
+    const change = new vscode.WorkspaceEdit();
+    change.insert(changedDoc.uri, new vscode.Position(0, 0), '# shifted definition\n');
+    assert.ok(await vscode.workspace.applyEdit(change));
+    const changedSource = changedDoc.getText();
+    const staleRevision = await applyChordSave(changedDoc.uri, state, 0, false, {
+      documentVersion: oldVersion, source: oldSource, line: 0,
+      definitionLine: 'chord C = x35553 base:3 fingers:-13331 barre:3', isSessionCurrent: () => true
+    });
+    assert.deepStrictEqual(staleRevision, { ok: false, error: 'stale', detail: 'source changed' });
+    assert.strictEqual(changedDoc.getText(), changedSource, 'a changed document and shifted chord definition stay untouched');
+
+    const switchedDoc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: '| C |\n' });
+    const switchedSource = switchedDoc.getText();
+    let sessionChecks = 0;
+    const switchedDuringOpen = await applyChordSave(switchedDoc.uri, state, undefined, false, {
+      documentVersion: switchedDoc.version, source: switchedSource, line: undefined,
+      definitionLine: undefined, isSessionCurrent: () => ++sessionChecks < 2
+    });
+    assert.deepStrictEqual(switchedDuringOpen, { ok: false, error: 'stale', detail: 'source changed' });
+    assert.strictEqual(switchedDoc.getText(), switchedSource, 'a session switch during the asynchronous open does not mutate the document');
+
+    const repeatDoc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: '| C |\n' });
+    const firstSave = await applyChordSave(repeatDoc.uri, state, undefined, false, {
+      documentVersion: repeatDoc.version, source: repeatDoc.getText(), line: undefined,
+      definitionLine: undefined, isSessionCurrent: () => true
+    });
+    assert.ok(firstSave.ok && firstSave.applied && firstSave.documentVersion !== undefined && firstSave.source !== undefined);
+    const savedLine = firstSave.line!;
+    const lineText = repeatDoc.lineAt(savedLine).text;
+    const secondSave = await applyChordSave(repeatDoc.uri, state, savedLine, false, {
+      documentVersion: firstSave.documentVersion!, source: firstSave.source!, line: savedLine,
+      definitionLine: lineText, isSessionCurrent: () => true
+    });
+    assert.ok(secondSave.ok && secondSave.applied, 'a repeat save uses the refreshed post-save baseline');
+    assert.strictEqual(repeatDoc.getText().split(/\r?\n/u).filter(line => line.startsWith('chord C =')).length, 1,
+      'repeat Save keeps one definition');
   });
 
   test('Edit chord diagram command should open the editor panel', async () => {

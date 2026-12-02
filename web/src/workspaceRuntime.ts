@@ -334,6 +334,9 @@ let previewFrameReadyIdentity: PreviewDocumentIdentity | undefined;
 let previewFrameReadyAttemptId: string | undefined;
 let previewSurfaceEpoch: string | undefined;
 let previewReadyChallenge: string | undefined;
+let previewPendingSurfaceEpoch: string | undefined;
+let previewPendingSurfaceChallenge: string | undefined;
+const retiredPreviewSurfaceEpochs = new Set<string>();
 let previewSurfaceReady = false;
 let previewSnapshotRevision = 0;
 let previewFrameRestorePending = false;
@@ -701,7 +704,7 @@ if (import.meta.env.DEV) {
     __guitarDslHoldPreviewAudioStopAcknowledgement?: (leaseId: string) => Promise<void> | undefined;
     __guitarDslHoldPreviewDocumentReady?: (identity: PreviewDocumentIdentity) => Promise<void> | undefined;
     __guitarDslDropPreviewDocumentReady?: (identity: PreviewDocumentIdentity, attemptId: string) => boolean;
-    __guitarDslHoldPreviewSnapshotApplied?: (identity: PreviewDocumentIdentity, attemptId: string) => Promise<void> | undefined;
+    __guitarDslHoldPreviewSnapshotApplied?: (identity: PreviewDocumentIdentity, attemptId: string, revision: number) => Promise<void> | undefined;
     __guitarDslDropPreviewSnapshotApplied?: (identity: PreviewDocumentIdentity, attemptId: string) => boolean;
     __guitarDslDropPreviewLeaseStateAcknowledgement?: (message: Record<string, unknown>) => boolean;
     __guitarDslReadPreviewDeliveryState?: () => {
@@ -2033,6 +2036,10 @@ function previewLeaseStateMatches(identity: PreviewDocumentIdentity, attemptId =
     && previewLeaseStateAcknowledged.workspaceLockIds.every((id, index) => id === lockIds[index]));
 }
 
+function previewCanAdvanceFromLeaseState(): boolean {
+  return !previewAudioLockId;
+}
+
 function clearPreviewDeliveryWatchdog(): void {
   window.clearTimeout(previewDocumentReadyTimer);
   previewDocumentReadyTimer = 0;
@@ -2120,7 +2127,7 @@ function flushPendingPreviewDocumentUpdate(): void {
   if (previewRenderFailed && !previewRetryRequested) return;
   if (!previewSurfaceReady || !previewSurfaceEpoch || !previewFrameReadyIdentity
     || previewDocumentUpdateInFlight || !pendingPreviewDocumentUpdate) return;
-  if (previewRequiresAudioStateSync(previewFrameReadyIdentity)
+  if (!previewCanAdvanceFromLeaseState() && previewRequiresAudioStateSync(previewFrameReadyIdentity)
     && !previewLeaseStateMatches(previewFrameReadyIdentity, previewFrameReadyAttemptId)) {
     const update = pendingPreviewDocumentUpdate;
     const sync = previewLeaseStateSyncWatchdog;
@@ -2159,9 +2166,15 @@ function queuePreviewDocumentUpdate(
   const retryingFailure = previewRenderFailed && !previewDocumentUpdateInFlight;
   latestDesiredPreviewDocumentUpdate = update;
   pendingPreviewDocumentUpdate = update;
+  if (previewDocumentUpdateInFlight) {
+    clearPreviewDeliveryWatchdog();
+    previewDocumentUpdateInFlight = undefined;
+    previewAudioLockAcknowledged = false;
+  }
   if (previewSurfaceEpoch) {
+    const revision = ++previewSnapshotRevision;
     postPreviewHostMessage({ type: 'invalidateSnapshot', surface: 'preview', surfaceEpoch: previewSurfaceEpoch,
-      identity: { surface: 'preview', ...identity } });
+      identity: { surface: 'preview', ...identity }, revision });
   }
   if (retryingFailure) {
     previewRetryRequested = true;
@@ -2177,6 +2190,14 @@ function queuePreviewDocumentUpdate(
 function completePreviewDocumentUpdate(update: PreviewDocumentUpdate): void {
   if (!update.attemptId || !update.appliedReceived || !previewLeaseStateMatches(update.identity, update.attemptId)) return;
   if (previewDocumentUpdateInFlight !== update) return;
+  if (pendingPreviewDocumentUpdate && latestDesiredPreviewDocumentUpdate !== update) {
+    clearPreviewDeliveryWatchdog();
+    previewDocumentUpdateInFlight = undefined;
+    previewFrameReadyIdentity = update.identity;
+    previewFrameReadyAttemptId = update.attemptId;
+    flushPendingPreviewDocumentUpdate();
+    return;
+  }
   clearPreviewDeliveryWatchdog();
   previewDocumentUpdateInFlight = undefined;
   previewFrameReadyIdentity = update.identity;
@@ -2207,44 +2228,64 @@ function handlePreviewSurfaceReady(message: PreviewMessage): void {
   if (message.surface !== 'preview' || typeof message.surfaceEpoch !== 'string' || !message.surfaceEpoch) return;
   const epoch = message.surfaceEpoch;
   if (previewSurfaceEpoch !== epoch) {
-    if (previewDocumentUpdateInFlight) {
-      pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate ?? previewDocumentUpdateInFlight;
-      previewDocumentUpdateInFlight = undefined;
-    }
-    clearPreviewDeliveryWatchdog();
-    previewSurfaceEpoch = epoch;
-    previewReadyChallenge = undefined;
-    previewSurfaceReady = false;
-    previewFrameReadyIdentity = undefined;
-    previewFrameReadyAttemptId = undefined;
-    previewLeaseStateAcknowledged = undefined;
-    previewAudioLockAcknowledged = false;
-  }
-  if (typeof message.challenge === 'string' && message.challenge.length > 0
-    && message.challenge === previewReadyChallenge) {
-    previewSurfaceReady = true;
-    previewReadyChallenge = undefined;
-    window.clearTimeout(previewFrameReadyCheckTimer);
-    previewFrameReadyCheckTimer = 0;
-    if (previewFrameRestorePending) {
-      previewFrameRestorePending = false;
-      previewFrameRestoreExpected = undefined;
+    if (retiredPreviewSurfaceEpochs.has(epoch)) return;
+    if (previewPendingSurfaceEpoch === epoch && message.challenge === previewPendingSurfaceChallenge
+      && previewPendingSurfaceChallenge) {
+      if (previewSurfaceEpoch) retiredPreviewSurfaceEpochs.add(previewSurfaceEpoch);
       if (previewDocumentUpdateInFlight) {
         pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate ?? previewDocumentUpdateInFlight;
         previewDocumentUpdateInFlight = undefined;
       }
-    }
-    if (!previewFrameReadyIdentity) {
-      previewFrameReadyIdentity = { documentUri: '', documentVersion: -1, previewGeneration: -1 };
+      clearPreviewDeliveryWatchdog();
+      previewSurfaceEpoch = epoch;
+      previewPendingSurfaceEpoch = undefined;
+      previewPendingSurfaceChallenge = undefined;
+      previewReadyChallenge = undefined;
+      previewSurfaceReady = false;
+      previewFrameReadyIdentity = undefined;
       previewFrameReadyAttemptId = undefined;
+      previewLeaseStateAcknowledged = undefined;
+      previewAudioLockAcknowledged = false;
+      completePreviewSurfaceHandshake();
+      return;
     }
-    if (previewLeaseStateSyncWatchdog || previewAudioLockId || progressionAudioLease.activeLeaseId) {
-      sendPreviewProgressionAudioLeaseState();
+    if (previewPendingSurfaceEpoch !== epoch) {
+      previewPendingSurfaceEpoch = epoch;
+      previewPendingSurfaceChallenge = crypto.randomUUID();
     }
-    flushPendingPreviewDocumentUpdate();
+    postPreviewHostMessage({ type: 'requestReady', surface: 'preview', surfaceEpoch: epoch,
+      challenge: previewPendingSurfaceChallenge });
     return;
   }
-  requestPreviewSurfaceChallenge();
+  if (typeof message.challenge === 'string' && message.challenge.length > 0
+    && message.challenge === previewReadyChallenge) {
+    completePreviewSurfaceHandshake();
+  } else if (!previewSurfaceReady) {
+    requestPreviewSurfaceChallenge();
+  }
+}
+
+function completePreviewSurfaceHandshake(): void {
+  previewSurfaceReady = true;
+  previewReadyChallenge = undefined;
+  window.clearTimeout(previewFrameReadyCheckTimer);
+  previewFrameReadyCheckTimer = 0;
+  if (previewFrameRestorePending) {
+    previewFrameRestorePending = false;
+    previewFrameRestoreExpected = undefined;
+    if (previewDocumentUpdateInFlight) {
+      pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate ?? previewDocumentUpdateInFlight;
+      previewDocumentUpdateInFlight = undefined;
+    }
+  }
+  if (!previewFrameReadyIdentity) {
+    previewFrameReadyIdentity = { documentUri: '', documentVersion: -1, previewGeneration: -1 };
+    previewFrameReadyAttemptId = undefined;
+  }
+  if (previewLeaseStateSyncWatchdog || previewAudioLockId || progressionAudioLease.activeLeaseId) {
+    sendPreviewProgressionAudioLeaseState();
+  }
+  flushPendingPreviewDocumentUpdate();
 }
 
 function handlePreviewDocumentReady(identity: PreviewDocumentIdentity, attemptId: string): void {
@@ -5914,10 +5955,10 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
     if (import.meta.env.DEV) {
       const target = window as Window & {
         __guitarDslDropPreviewSnapshotApplied?: (identity: PreviewDocumentIdentity, attemptId: string) => boolean;
-        __guitarDslHoldPreviewSnapshotApplied?: (identity: PreviewDocumentIdentity, attemptId: string) => Promise<void> | undefined;
+        __guitarDslHoldPreviewSnapshotApplied?: (identity: PreviewDocumentIdentity, attemptId: string, revision: number) => Promise<void> | undefined;
       };
       if (target.__guitarDslDropPreviewSnapshotApplied?.(identity, String(message.attemptId))) return;
-      const held = target.__guitarDslHoldPreviewSnapshotApplied?.(identity, String(message.attemptId));
+      const held = target.__guitarDslHoldPreviewSnapshotApplied?.(identity, String(message.attemptId), Number(message.revision));
       if (held) {
         void held.then(() => handlePreviewMessage(message, postToFrame), () => handlePreviewMessage(message, postToFrame));
         return;

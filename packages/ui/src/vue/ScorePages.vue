@@ -6,7 +6,7 @@ const emit = defineEmits<{ action: [value: { command: string; payload?: Record<s
 const props = defineProps<{ pages: readonly PreviewPageModel[]; continuousSvg?: string }>();
 const pageGroups = computed(() => Array.from({ length: Math.ceil(props.pages.length / 2) }, (_, index) => ({
   key: `spread:${index}`,
-  svg: props.pages.slice(index * 2, index * 2 + 2).map(page => page.svg).join('\n')
+  pages: props.pages.slice(index * 2, index * 2 + 2)
 })));
 function onScoreClick(event: MouseEvent): void {
   const target = event.target instanceof Element ? event.target : undefined;
@@ -30,7 +30,9 @@ function onScoreClick(event: MouseEvent): void {
 
 <template>
   <div class="sheet-pages-wrapper" @click="onScoreClick">
-    <div v-for="group in pageGroups" :key="group.key" class="spread-sheet" v-html="group.svg"></div>
+    <div v-for="group in pageGroups" :key="group.key" class="spread-sheet">
+      <div v-for="page in group.pages" :key="page.key" class="spread-page" v-html="page.svg"></div>
+    </div>
   </div>
   <div class="web-score-container" v-html="continuousSvg ?? ''" @click="onScoreClick"></div>
 </template>

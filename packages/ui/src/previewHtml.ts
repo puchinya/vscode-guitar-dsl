@@ -1153,6 +1153,9 @@ ${cspMeta}
   body[data-display-mode="single"] .spread-sheet {
     display: contents;
   }
+  body[data-display-mode="single"] .spread-page {
+    display: contents;
+  }
   body[data-display-mode="single"] .sheet-svg {
     margin: 0 auto 28px auto;
   }
@@ -1165,6 +1168,11 @@ ${cspMeta}
     align-items: flex-start;
     gap: 24px;
     margin: 0 auto 28px auto;
+  }
+  body[data-display-mode="spread"] .spread-page {
+    display: flex;
+    flex: 0 1 ${sheetMaxWidthPx}px;
+    min-width: 0;
   }
   body[data-display-mode="spread"] .sheet-svg {
     flex: 0 1 ${sheetMaxWidthPx}px;

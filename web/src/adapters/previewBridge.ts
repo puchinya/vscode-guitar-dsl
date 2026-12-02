@@ -38,6 +38,10 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
   const mount = `(() => {
     const listeners = new Set();
     let currentSnapshot;
+    let invalidationWatermark = -1;
+    let leaseStateSequence = 0;
+    let leaseStateRevision = -1;
+    let leaseStateFingerprint = '';
     const send = message => {
       if (message && message.type === 'snapshotApplied' && message.surface === 'preview'
         && message.surfaceEpoch === currentSurfaceEpoch && message.attemptId === currentSnapshot?.attemptId) {
@@ -51,7 +55,34 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
       send,
       subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       getState() { return currentSnapshot; },
-      setState(snapshot) { currentSnapshot = snapshot; }
+      setState(snapshot) {
+        currentSnapshot = snapshot;
+        currentSurfaceEpoch = snapshot.surfaceEpoch;
+        leaseStateSequence += 1;
+        leaseStateRevision = -1;
+        leaseStateFingerprint = '';
+        const identity = snapshot.identity;
+        document.body.dataset.previewAttemptId = snapshot.attemptId;
+        document.body.dataset.previewSurfaceEpoch = snapshot.surfaceEpoch;
+        document.body.dataset.previewRevision = String(snapshot.revision);
+        document.body.dataset.previewDocumentUri = identity.documentUri;
+        document.body.dataset.previewDocumentVersion = String(identity.documentVersion);
+        document.body.dataset.previewGeneration = String(identity.previewGeneration);
+        document.body.dataset.previewUiMode = snapshot.mode;
+        document.body.dataset.previewInteractionsReady = 'false';
+        document.body.dataset.progressionAudioSynchronized = 'false';
+        document.body.dataset.progressionAudioLocked = 'true';
+        document.body.classList.toggle('preview-edit-mode', snapshot.mode === 'edit');
+        document.body.classList.toggle('has-practice-row', snapshot.mode === 'practice');
+        document.documentElement.lang = snapshot.locale;
+      },
+      invalidateState(_identity, revision) {
+        invalidationWatermark = Math.max(invalidationWatermark, revision);
+        leaseStateSequence += 1;
+        document.body.dataset.previewInteractionsReady = 'false';
+        document.body.dataset.progressionAudioSynchronized = 'false';
+        document.body.dataset.progressionAudioLocked = 'true';
+      }
     };
     let mountedRoot;
     let surfaceHandle;
@@ -90,41 +121,29 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
       const message = envelope.message ?? (typeof envelope.command === 'string' ? envelope : undefined);
       if (!message || typeof message !== 'object') return;
       if (typeof message.command === 'string') window.dispatchEvent(new CustomEvent('guitardsl-surface-host-message', { detail: message }));
-      if (message.type === 'setSnapshot' && message.surface === 'preview') {
-        currentSnapshot = message.snapshot;
-        currentSurfaceEpoch = message.surfaceEpoch;
-        const identity = currentSnapshot.identity;
-        document.body.dataset.previewAttemptId = currentSnapshot.attemptId;
-        document.body.dataset.previewSurfaceEpoch = message.surfaceEpoch;
-        document.body.dataset.previewRevision = String(currentSnapshot.revision);
-        document.body.dataset.previewDocumentUri = identity.documentUri;
-        document.body.dataset.previewDocumentVersion = String(identity.documentVersion);
-        document.body.dataset.previewGeneration = String(identity.previewGeneration);
-        document.body.dataset.previewUiMode = currentSnapshot.mode;
-        document.body.dataset.previewInteractionsReady = 'false';
-        document.body.dataset.progressionAudioSynchronized = 'false';
-        document.body.dataset.progressionAudioLocked = 'true';
-        document.body.classList.toggle('preview-edit-mode', currentSnapshot.mode === 'edit');
-        document.body.classList.toggle('has-practice-row', currentSnapshot.mode === 'practice');
-        document.documentElement.lang = currentSnapshot.locale;
-      }
       if (message.command === 'progressionAudioLeaseState') {
         const lockIds = Array.isArray(message.workspaceLockIds) ? message.workspaceLockIds.filter(id => typeof id === 'string') : [];
         const identity = currentSnapshot?.identity;
         if (!currentSnapshot || message.attemptId !== currentSnapshot.attemptId
           || message.documentUri !== identity?.documentUri || message.documentVersion !== identity?.documentVersion
-          || message.previewGeneration !== identity?.previewGeneration || !Number.isSafeInteger(message.leaseRevision)) return;
+          || message.previewGeneration !== identity?.previewGeneration || currentSnapshot.revision <= invalidationWatermark
+          || !Number.isSafeInteger(message.leaseRevision) || message.leaseRevision < leaseStateRevision) return;
         const leaseId = typeof message.leaseId === 'string' ? message.leaseId : null;
+        const fingerprint = JSON.stringify({ attemptId: message.attemptId, leaseId, lockIds });
+        if (message.leaseRevision === leaseStateRevision && fingerprint !== leaseStateFingerprint) return;
+        leaseStateRevision = message.leaseRevision;
+        leaseStateFingerprint = fingerprint;
+        const sequence = ++leaseStateSequence;
         document.body.dataset.progressionAudioLocked = String(Boolean(leaseId) || lockIds.length > 0);
         document.body.dataset.progressionAudioSynchronized = 'false';
         let acknowledged = false;
         const timeout = window.setTimeout(() => {
-          if (acknowledged) return;
+          if (acknowledged || sequence !== leaseStateSequence) return;
           document.body.dataset.progressionAudioLocked = 'true';
           document.body.dataset.progressionAudioSynchronized = 'false';
         }, 1800);
         const acknowledge = stopped => {
-          if (acknowledged) return;
+          if (acknowledged || sequence !== leaseStateSequence) return;
           if (!stopped) {
             document.body.dataset.progressionAudioLocked = 'true';
             document.body.dataset.progressionAudioSynchronized = 'false';

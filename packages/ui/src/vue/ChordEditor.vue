@@ -34,12 +34,26 @@ const windowIndexes = Array.from({ length: WINDOW }, (_, index) => index);
 const fingerOptions = ['1', '2', '3', '4', 'T', '-'];
 const baseFret = computed(() => state.value.windowBase);
 const labels = computed(() => props.snapshot.labels ?? {});
+let draftRevision = props.snapshot.draftRevision;
+let draftDocumentUri = props.snapshot.identity.documentUri;
+let draftSessionGeneration = props.snapshot.identity.sessionGeneration;
 
 watch(() => props.snapshot.revision, () => {
-  state.value = copyState(props.snapshot.state);
-  selectedRoot.value = props.snapshot.presetRoot ?? selectedRoot.value;
-  selectedSuffix.value = props.snapshot.presetSuffix ?? selectedSuffix.value;
-  barreStart.value = undefined;
+  const identity = props.snapshot.identity;
+  const newSession = identity.documentUri !== draftDocumentUri
+    || identity.sessionGeneration !== draftSessionGeneration;
+  const acceptsDraft = newSession || props.snapshot.draftRevision >= draftRevision;
+  if (newSession) {
+    draftDocumentUri = identity.documentUri;
+    draftSessionGeneration = identity.sessionGeneration;
+  }
+  if (acceptsDraft) {
+    state.value = copyState(props.snapshot.state);
+    draftRevision = props.snapshot.draftRevision;
+    selectedRoot.value = props.snapshot.presetRoot ?? selectedRoot.value;
+    selectedSuffix.value = props.snapshot.presetSuffix ?? selectedSuffix.value;
+    barreStart.value = undefined;
+  }
 });
 
 function copyState(source: ChordEditorStateModel): MutableState {
@@ -54,7 +68,8 @@ function copyState(source: ChordEditorStateModel): MutableState {
 }
 
 function send(command: string, payload?: Record<string, unknown>): void {
-  emit('action', { command, payload });
+  if (command !== 'chord.save' && command !== 'chord.saveAsNew' && command !== 'chord.close') draftRevision++;
+  emit('action', { command, payload: { ...payload, draftRevision } });
 }
 
 function commit(): void {

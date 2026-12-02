@@ -98,11 +98,17 @@ export function showChordDiagramEditor(options: ChordEditorOptions): void {
   let saving = false;
   let disposed = false;
   let surfaceEpoch: string | undefined;
+  let pendingSurfaceEpoch: string | undefined;
+  let pendingSurfaceChallenge: string | undefined;
+  const retiredSurfaceEpochs = new Set<string>();
   let challenge: string | undefined;
   let ready = false;
   let attemptId: string | undefined;
   let revision = 0;
   let applied: { attemptId: string; identity: { surface: 'chord'; documentUri: string; documentVersion: number; sessionGeneration: number } } | undefined;
+  let actionSource: typeof applied;
+  const pendingActionAttempts = new Set<string>();
+  let draftRevision = 0;
   let selectedRoot: string | undefined;
   let selectedSuffix: string | undefined;
   let status: { text: string; error: boolean } | undefined;
@@ -124,7 +130,7 @@ export function showChordDiagramEditor(options: ChordEditorOptions): void {
         fingerNone: labels.fingerNone, clear: labels.clear, detected: labels.detected, dslLine: labels.dslLine,
         preview: labels.preview, noPresets: labels.noPresets,
         save: labels.save, saveAsNew: labels.saveAsNew, close: labels.close },
-      state: session.state, presetRoots: PRESET_ROOTS,
+      state: session.state, draftRevision, presetRoots: PRESET_ROOTS,
       presetQualities: PRESET_QUALITIES.map(item => ({ suffix: item.suffix, label: item.label })),
       presetRoot: selectedRoot, presetSuffix: selectedSuffix,
       presetItems: getPresetVoicings(selectedRoot, selectedSuffix, session.instrument).map(item => ({
@@ -140,7 +146,9 @@ export function showChordDiagramEditor(options: ChordEditorOptions): void {
   const postToFrame = (message: Record<string, unknown>): void => frame.contentWindow?.postMessage({ channel: CHANNEL, message }, '*');
   const publish = (): void => {
     if (!surfaceEpoch) return;
-    postToFrame({ type: 'invalidateSnapshot', surface: 'chord', surfaceEpoch, identity });
+    if (attemptId) pendingActionAttempts.add(attemptId);
+    const invalidationRevision = ++revision;
+    postToFrame({ type: 'invalidateSnapshot', surface: 'chord', surfaceEpoch, identity, revision: invalidationRevision });
     if (!ready) return;
     attemptId = crypto.randomUUID();
     const snapshot = { ...makeSnapshot(), surfaceEpoch, attemptId, revision: ++revision };
@@ -152,10 +160,27 @@ export function showChordDiagramEditor(options: ChordEditorOptions): void {
     const message = event.data.message as Record<string, unknown> | undefined;
     if (!message || disposed) return;
     if (message.type === 'surfaceReady' && message.surface === 'chord' && typeof message.surfaceEpoch === 'string') {
-      if (surfaceEpoch !== message.surfaceEpoch) {
-        surfaceEpoch = message.surfaceEpoch; ready = false; applied = undefined;
-        challenge = crypto.randomUUID();
-        postToFrame({ type: 'requestReady', surface: 'chord', surfaceEpoch, challenge });
+      const readyEpoch = message.surfaceEpoch;
+      if (readyEpoch !== surfaceEpoch && readyEpoch === pendingSurfaceEpoch
+        && message.challenge === pendingSurfaceChallenge && pendingSurfaceChallenge) {
+        if (surfaceEpoch) retiredSurfaceEpochs.add(surfaceEpoch);
+        surfaceEpoch = readyEpoch;
+        pendingSurfaceEpoch = undefined;
+        pendingSurfaceChallenge = undefined;
+        ready = false;
+        applied = undefined;
+        actionSource = undefined;
+        pendingActionAttempts.clear();
+        challenge = undefined;
+        ready = true;
+        publish();
+      } else if (readyEpoch !== surfaceEpoch) {
+        if (retiredSurfaceEpochs.has(readyEpoch)) return;
+        if (pendingSurfaceEpoch !== readyEpoch) {
+          pendingSurfaceEpoch = readyEpoch;
+          pendingSurfaceChallenge = crypto.randomUUID();
+        }
+        postToFrame({ type: 'requestReady', surface: 'chord', surfaceEpoch: readyEpoch, challenge: pendingSurfaceChallenge });
       } else if (message.challenge === challenge && challenge) {
         ready = true; challenge = undefined; publish();
       }
@@ -164,13 +189,22 @@ export function showChordDiagramEditor(options: ChordEditorOptions): void {
     if (message.type === 'snapshotApplied' && message.surfaceEpoch === surfaceEpoch
       && message.attemptId === attemptId && message.revision === revision && sameChordIdentity(message.identity, identity)) {
       applied = { attemptId: message.attemptId as string, identity };
+      actionSource = applied;
+      pendingActionAttempts.clear();
       return;
     }
-    if (message.type !== 'action' || message.surfaceEpoch !== surfaceEpoch || !applied
-      || message.attemptId !== applied.attemptId || !sameChordIdentity(message.identity, identity)
+    const allowedActionAttempt = [applied?.attemptId, attemptId, actionSource?.attemptId].includes(String(message.attemptId))
+      || pendingActionAttempts.has(String(message.attemptId));
+    if (message.type !== 'action' || message.surfaceEpoch !== surfaceEpoch || !allowedActionAttempt
+      || !sameChordIdentity(message.identity, identity)
       || !message.action || typeof message.action !== 'object') return;
     const action = message.action as Record<string, unknown>;
     const payload = action.payload && typeof action.payload === 'object' ? action.payload as Record<string, unknown> : {};
+    const mutatesDraft = action.command === 'chord.change' || action.command === 'chord.applyPreset' || action.command === 'chord.presets';
+    if (!Number.isSafeInteger(payload.draftRevision)
+      || (mutatesDraft && (payload.draftRevision as number) <= draftRevision)
+      || (!mutatesDraft && (payload.draftRevision as number) !== draftRevision)) return;
+    if (mutatesDraft) draftRevision = payload.draftRevision as number;
     if (action.command === 'chord.change') {
       const field = payload.field;
       const value = payload.value;

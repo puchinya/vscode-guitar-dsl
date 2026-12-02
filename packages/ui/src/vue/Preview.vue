@@ -23,6 +23,7 @@ const editValueDirty = ref(false);
 const previewEditStatus = ref('');
 const surfaceSuspended = ref(false);
 let snapshotInvalidated = false;
+let invalidationStopPromise: Promise<boolean> = Promise.resolve(true);
 const editRejectedAsReadOnly = ref(false);
 const selectedMeasureIndex = ref<number | undefined>();
 const practiceLoopStart = ref<number | undefined>();
@@ -270,7 +271,7 @@ function onInvalidated(event: Event): void {
   if (detail?.surface === 'preview') {
     snapshotInvalidated = true;
     surfaceSuspended.value = true;
-    void playback.stopAndLock();
+    invalidationStopPromise = playback.stopAndLock();
   }
 }
 
@@ -533,8 +534,9 @@ async function restoreSnapshotState(): Promise<void> {
     surfaceSuspended.value = false;
   }
 }
-function whenSnapshotApplied(revision: number): Promise<void> {
-  return snapshotRestoreRevision === revision ? snapshotRestoreTask : Promise.resolve();
+async function whenSnapshotApplied(revision: number): Promise<void> {
+  if (snapshotRestoreRevision === revision) await snapshotRestoreTask;
+  if (!await invalidationStopPromise) throw new Error('Preview playback did not stop after snapshot invalidation.');
 }
 defineExpose({ whenSnapshotApplied });
 watch(() => props.snapshot.revision, () => {

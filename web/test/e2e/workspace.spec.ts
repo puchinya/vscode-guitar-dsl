@@ -552,6 +552,7 @@ test('closing the document represented by the Preview stops playback and clears 
 
 test('sandboxed Preview keeps one Vue root and stops old playback before the next snapshot can play', async ({ page }, testInfo) => {
   const consoleErrors = collectConsoleErrors(page);
+  await page.setViewportSize({ width: 1600, height: 900 });
   await page.emulateMedia({ colorScheme: 'light' });
   await installFakeAudio(page);
   await page.goto('/?welcome=1');
@@ -601,14 +602,27 @@ test('sandboxed Preview keeps one Vue root and stops old playback before the nex
   const firstSource = `title: Preview playback before redraw\n\n[Verse]\n${Array.from({ length: 8 }, () => 'C | G | Am | F |').join('\n')}\n`;
   await editor.fill(firstSource);
   await waitForCurrentPreviewToSettle();
+  const pageCount = await preview.locator('.spread-sheet svg.sheet-svg').count();
+  expect(pageCount).toBeGreaterThan(1);
+  await preview.locator('.spread-sheet svg.sheet-svg').nth(1).evaluate(svg => {
+    (window as Window & { __issue203UnchangedPage?: SVGSVGElement }).__issue203UnchangedPage = svg;
+  });
+  const firstPageOnlyEdit = firstSource.replace('C | G | Am | F |', 'D | G | Am | F |');
+  await editor.fill(firstPageOnlyEdit);
+  await waitForCurrentPreviewToSettle();
+  expect(await preview.locator('.spread-sheet svg.sheet-svg').nth(1).evaluate(svg =>
+    (window as Window & { __issue203UnchangedPage?: SVGSVGElement }).__issue203UnchangedPage === svg))
+    .toBe(true);
   const playbackPresentation = await preview.locator('.playback-control-btn').evaluateAll(buttons => ({
     viewportWidth: buttons[0]?.ownerDocument.documentElement.clientWidth ?? 0,
     toolbarBackground: getComputedStyle(buttons[0]!.closest('.toolbar-container')!).backgroundColor,
     buttons: buttons.map(button => {
       const style = getComputedStyle(button);
       const rect = button.getBoundingClientRect();
+      const glyphRect = button.firstElementChild?.getBoundingClientRect();
       return { id: button.id, background: style.backgroundColor, width: rect.width, height: rect.height,
         fontSize: style.fontSize, paddingLeft: style.paddingLeft, paddingRight: style.paddingRight,
+        iconWidth: glyphRect?.width, iconHeight: glyphRect?.height, disabled: (button as HTMLButtonElement).disabled,
         iconText: button.firstElementChild?.textContent?.trim() };
     })
   }));
@@ -622,6 +636,11 @@ test('sandboxed Preview keeps one Vue root and stops old playback before the nex
     if (playbackPresentation.viewportWidth <= 360) expect(button.width).toBe(28);
     else if (playbackPresentation.viewportWidth <= 440) expect(button.width).toBe(30);
     else expect(button.paddingLeft).toBe(button.paddingRight);
+  }
+  if (testInfo.project.name === 'chromium' && playbackPresentation.viewportWidth > 440) {
+    expect(playbackPresentation.buttons.map(button => button.width)).toEqual([24.5625, 20.671875, 20.515625]);
+    expect(playbackPresentation.buttons.map(button => [button.iconWidth, button.iconHeight]))
+      .toEqual([[10.5625, 14], [6.671875, 14], [6.515625, 14]]);
   }
   const playbackMarkup = await preview.locator('body').evaluate(body => body.innerHTML.slice(0, 2200));
   expect(await preview.locator('#btn-play').count(), playbackMarkup).toBe(1);
@@ -669,10 +688,16 @@ test('sandboxed Preview keeps one Vue root and stops old playback before the nex
   if (testInfo.project.name === 'chromium') {
     const evidenceDir = resolve(process.cwd(), '../docs/status/evidence/issue-203');
     await mkdir(evidenceDir, { recursive: true });
+    await page.mouse.move(1595, 895);
     const screenshot = await page.screenshot();
-    await writeFile(resolve(evidenceDir, 'preview-web-chromium.png'), screenshot);
+    await writeFile(resolve(evidenceDir, 'preview-web-chromium-current-1600x900.png'), screenshot);
     await writeFile(resolve(evidenceDir, 'preview-frame-trace.json'), JSON.stringify(frameStability, null, 2) + '\n');
-    await testInfo.attach('issue-203-preview-web-chromium.png', { body: screenshot, contentType: 'image/png' });
+    await writeFile(resolve(evidenceDir, 'preview-control-geometry.json'), JSON.stringify({
+      viewport: { width: 1600, height: 900 },
+      previewFrameWidth: await page.locator('#score-frame').evaluate(frame => frame.getBoundingClientRect().width),
+      buttons: playbackPresentation.buttons
+    }, null, 2) + '\n');
+    await testInfo.attach('issue-203-preview-web-chromium-current-1600x900.png', { body: screenshot, contentType: 'image/png' });
   }
   await testInfo.attach('issue-203-frame-trace.json', { body: Buffer.from(JSON.stringify(frameStability, null, 2)), contentType: 'application/json' });
   await expect(preview.locator('#btn-play')).toBeEnabled();
@@ -688,6 +713,152 @@ test('sandboxed Preview keeps one Vue root and stops old playback before the nex
   const stoppedIds = new Set(events.filter(event => event.kind === 'oscillator-stopped').map(event => event.id));
   expect(firstVoices.every(id => stoppedIds.has(id))).toBe(true);
   expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
+});
+
+test('sandboxed Preview keeps unchanged page nodes and rejects delayed invalidated snapshots', async ({ page }) => {
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  await waitForInitialPreviewToSettle(page);
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const previewBody = page.frameLocator('#score-frame').locator('body');
+  const source = `title: Stable page nodes\n\n[Verse]\n${Array.from({ length: 12 }, () => 'C | G | Am | F |').join('\n')}\n`;
+  await editor.fill(source);
+  await expect.poll(async () => {
+    const tab = await readFirstWorkspaceTab(page);
+    const identity = await previewBody.evaluate(body => ({ version: body.dataset.previewDocumentVersion, ready: body.dataset.previewInteractionsReady }));
+    return Boolean(tab && identity.version === String(tab.revision) && identity.ready === 'true');
+  }).toBe(true);
+  const originalMode = await previewBody.getAttribute('data-preview-ui-mode');
+  const duplicateSnapshotData = await previewBody.evaluate(body => ({
+    identity: {
+      surface: 'preview' as const, documentUri: body.dataset.previewDocumentUri!,
+      documentVersion: Number(body.dataset.previewDocumentVersion),
+      previewGeneration: Number(body.dataset.previewGeneration)
+    }, surfaceEpoch: body.dataset.previewSurfaceEpoch!, attemptId: body.dataset.previewAttemptId!,
+    revision: Number(body.dataset.previewRevision)
+  }));
+  await page.locator('#score-frame').evaluate((frame, data) => {
+    const snapshot = { surface: 'preview', ...data, mode: 'edit',
+      pages: [{ key: 'page-0', svg: '<svg class="sheet-svg" data-conflict="true"></svg>' }] };
+    frame.contentWindow!.postMessage({ channel: 'guitardsl-preview-host', message: {
+      type: 'setSnapshot', surface: 'preview', surfaceEpoch: snapshot.surfaceEpoch,
+      attemptId: snapshot.attemptId, identity: snapshot.identity, snapshot
+    } }, '*');
+  }, duplicateSnapshotData);
+  await expect(previewBody).toHaveAttribute('data-preview-ui-mode', originalMode ?? 'normal');
+  const svgCount = await page.frameLocator('#score-frame').locator('.spread-sheet svg.sheet-svg').count();
+  expect(svgCount).toBeGreaterThan(1);
+  await page.frameLocator('#score-frame').locator('.spread-sheet svg.sheet-svg').nth(1).evaluate(svg => {
+    (window as Window & { __issue203StablePage?: SVGSVGElement }).__issue203StablePage = svg;
+  });
+  await previewBody.evaluate(body => {
+    const child = body.ownerDocument.defaultView as Window & {
+      __issue203SharedSnapshotGate?: { armed: boolean; attemptId?: string; release: () => void; promise: Promise<void> };
+      __guitarDslHoldSharedSnapshotApply?: (snapshot: { attemptId: string }) => Promise<void> | undefined;
+    };
+    let release!: () => void;
+    const promise = new Promise<void>(resolve => { release = resolve; });
+    const gate = { armed: true, release, promise };
+    child.__issue203SharedSnapshotGate = gate;
+    child.__guitarDslHoldSharedSnapshotApply = snapshot => {
+      if (!gate.armed) return undefined;
+      gate.armed = false;
+      gate.attemptId = snapshot.attemptId;
+      return gate.promise;
+    };
+  });
+  await editor.fill(source.replace('C | G | Am | F |', 'D | G | Am | F |'));
+  await expect.poll(() => previewBody.evaluate(body => Boolean((body.ownerDocument.defaultView as Window & {
+    __issue203SharedSnapshotGate?: { attemptId?: string }
+  }).__issue203SharedSnapshotGate?.attemptId))).toBe(true);
+  const heldAttempt = await previewBody.evaluate(body => (body.ownerDocument.defaultView as Window & {
+    __issue203SharedSnapshotGate?: { attemptId?: string }
+  }).__issue203SharedSnapshotGate?.attemptId);
+  await editor.fill(source.replace('C | G | Am | F |', 'E | G | Am | F |'));
+  await expect.poll(async () => {
+    const tab = await readFirstWorkspaceTab(page);
+    const identity = await previewBody.evaluate(body => ({ version: body.dataset.previewDocumentVersion, ready: body.dataset.previewInteractionsReady }));
+    return Boolean(tab && identity.version === String(tab.revision) && identity.ready === 'true');
+  }).toBe(true);
+  const currentAttempt = await previewBody.getAttribute('data-preview-attempt-id');
+  expect(currentAttempt).not.toBe(heldAttempt);
+  const siblingPageState = await page.frameLocator('#score-frame').locator('.spread-sheet svg.sheet-svg').nth(1).evaluate(svg => {
+    const previous = (window as Window & { __issue203StablePage?: SVGSVGElement }).__issue203StablePage;
+    return { sameNode: previous === svg, wasConnected: previous?.isConnected,
+      sameMarkup: previous?.outerHTML === svg.outerHTML, oldLength: previous?.outerHTML.length, newLength: svg.outerHTML.length,
+      oldStart: previous?.outerHTML.slice(0, 260), newStart: svg.outerHTML.slice(0, 260) };
+  });
+  expect(siblingPageState.sameNode, JSON.stringify(siblingPageState)).toBe(true);
+  await previewBody.evaluate(body => {
+    const gate = (body.ownerDocument.defaultView as Window & { __issue203SharedSnapshotGate?: { release: () => void } }).__issue203SharedSnapshotGate;
+    gate?.release();
+  });
+  await page.waitForTimeout(50);
+  expect(await previewBody.getAttribute('data-preview-attempt-id')).toBe(currentAttempt);
+  const currentRevision = Number(await previewBody.getAttribute('data-preview-revision'));
+  await page.locator('#score-frame').evaluate((frame, data) => {
+    frame.contentWindow!.postMessage({ channel: 'guitardsl-preview-host', message: {
+      type: 'invalidateSnapshot', surface: 'preview', surfaceEpoch: data.surfaceEpoch,
+      identity: data.identity, revision: data.revision
+    } }, '*');
+  }, { surfaceEpoch: duplicateSnapshotData.surfaceEpoch, identity: duplicateSnapshotData.identity,
+    revision: duplicateSnapshotData.revision });
+  await page.waitForTimeout(50);
+  expect(Number(await previewBody.getAttribute('data-preview-revision'))).toBe(currentRevision);
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'true');
+});
+
+test('shared Preview spread wrappers preserve the legacy SVG layout pixel-for-pixel', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  await waitForInitialPreviewToSettle(page);
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  const source = `title: Stable page layout\n\n[Verse]\n${Array.from({ length: 12 }, () => 'C | G | Am | F |').join('\n')}\n`;
+  await editor.fill(source);
+  await expect.poll(async () => {
+    const tab = await readFirstWorkspaceTab(page);
+    const identity = await previewBody.evaluate(body => ({ version: body.dataset.previewDocumentVersion,
+      ready: body.dataset.previewInteractionsReady }));
+    return Boolean(tab && identity.version === String(tab.revision) && identity.ready === 'true');
+  }).toBe(true);
+  await previewBody.evaluate(body => { body.dataset.displayMode = 'spread'; });
+  const pages = preview.locator('.spread-sheet svg.sheet-svg');
+  expect(await pages.count()).toBeGreaterThan(1);
+  const spread = preview.locator('.spread-sheet').first();
+  const wrappedGeometry = await spread.locator('svg.sheet-svg').evaluateAll(svgs => svgs.map(svg => {
+    const rect = svg.getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }));
+  const frameBounds = await page.locator('#score-frame').boundingBox();
+  expect(frameBounds).not.toBeNull();
+  const screenshotClip = { x: frameBounds!.x, y: frameBounds!.y, width: frameBounds!.width, height: frameBounds!.height };
+  const wrappedImage = await page.screenshot({ clip: screenshotClip, animations: 'disabled' });
+  await spread.evaluate(sheet => {
+    for (const wrapper of [...sheet.querySelectorAll('.spread-page')]) wrapper.replaceWith(...wrapper.childNodes);
+  });
+  const legacyGeometry = await spread.locator('svg.sheet-svg').evaluateAll(svgs => svgs.map(svg => {
+    const rect = svg.getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }));
+  const legacyImage = await page.screenshot({ clip: screenshotClip, animations: 'disabled' });
+  const pixelIdentical = wrappedImage.equals(legacyImage);
+  expect(legacyGeometry).toEqual(wrappedGeometry);
+  expect(pixelIdentical).toBe(true);
+  const evidence = { viewport: { width: 1600, height: 900 },
+    comparison: 'Vue keyed page wrappers vs prior direct SVG children', pixelIdentical,
+    svgGeometry: wrappedGeometry };
+  await testInfo.attach('issue-203-spread-layout-comparison.json', {
+    body: Buffer.from(JSON.stringify(evidence, null, 2)), contentType: 'application/json'
+  });
+  if (testInfo.project.name === 'chromium') {
+    const evidenceDir = resolve(process.cwd(), '../docs/status/evidence/issue-203');
+    await mkdir(evidenceDir, { recursive: true });
+    await writeFile(resolve(evidenceDir, 'preview-spread-wrapper-comparison-1600x900.png'), wrappedImage);
+    await writeFile(resolve(evidenceDir, 'preview-layout-comparison.json'), JSON.stringify(evidence, null, 2) + '\n');
+  }
 });
 
 test('synchronizes queued Preview generations with both Inspector audio lease orderings', async ({ page }) => {
@@ -740,7 +911,8 @@ test('synchronizes queued Preview generations with both Inspector audio lease or
   await releasePreviewReadyGate(page, firstReadyGate);
   const secondHeldIdentity = await waitForPreviewReadyGate(page, secondReadyGate);
   await expect(previewBody).toHaveAttribute('data-preview-document-version', String(secondHeldIdentity.documentVersion));
-  await expect(previewBody).toHaveAttribute('data-progression-audio-synchronized', 'false');
+  await expect(previewBody).toHaveAttribute('data-progression-audio-synchronized', 'true');
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'true');
   await expect(preview.locator('#btn-play')).toBeDisabled();
   const previewStartsBeforeSync = (await readAudioTimeline(page)).filter(event =>
     event.kind === 'oscillator-started' && event.scope === 'preview').length;
@@ -767,33 +939,37 @@ test('synchronizes queued Preview generations with both Inspector audio lease or
   const secondLease = await readPreviewDeliveryTestState(page);
   expect(secondLease?.activeLeaseId).toBeTruthy();
   currentTab = await readFirstWorkspaceTab(page);
-  const thirdReadyGate = await installPreviewReadyGate(page, currentTab!.revision);
+  const thirdReadyGate = await installPreviewReadyGate(page, currentTab!.revision, true);
   await preview.locator('#view-export-toggle').focus();
   await preview.locator('#view-export-toggle').press('Enter');
   await preview.locator('#select-page-size').selectOption('A3');
   const thirdHeldIdentity = await waitForPreviewReadyGate(page, thirdReadyGate);
   const thirdPlaybackData = await preview.locator('#playback-data').textContent();
   expect(JSON.parse(thirdPlaybackData ?? '{}').progressionAudioLeaseId).toBe(secondLease?.activeLeaseId);
+  await releasePreviewReadyGate(page, thirdReadyGate);
+  await expect(previewBody).toHaveAttribute('data-preview-generation', String(thirdHeldIdentity.previewGeneration));
+  await expect(previewBody).toHaveAttribute('data-progression-audio-synchronized', 'true');
 
   // The shared Preview keeps the open toolbar disclosure through a same-document layout snapshot.
   await expect(preview.locator('#view-export-panel')).toBeVisible();
   await preview.locator('#orientation-landscape').focus();
   await preview.locator('#orientation-landscape').press('Enter');
   let latestQueuedRender: PreviewDeliveryTestState | undefined;
+  let latestQueuedGeneration = thirdHeldIdentity.previewGeneration;
   await expect.poll(async () => {
     latestQueuedRender = await readPreviewDeliveryTestState(page);
-    return Boolean(latestQueuedRender?.pending
-      && latestQueuedRender.pending.previewGeneration > thirdHeldIdentity.previewGeneration);
+    const latest = latestQueuedRender?.pending ?? latestQueuedRender?.inFlight ?? latestQueuedRender?.acknowledged;
+    latestQueuedGeneration = latest?.previewGeneration ?? thirdHeldIdentity.previewGeneration;
+    return latestQueuedGeneration > thirdHeldIdentity.previewGeneration;
   }, { timeout: 5_000 }).toBe(true);
-  expect(latestQueuedRender?.pending?.documentVersion).toBe(currentTab!.revision);
-  expect(latestQueuedRender?.pending?.previewGeneration).toBeGreaterThan(thirdHeldIdentity.previewGeneration);
+  expect(latestQueuedGeneration).toBeGreaterThan(thirdHeldIdentity.previewGeneration);
 
   await page.locator('#progression-stop').click();
   await expect(audioStatus).toHaveText('Audition stopped.');
-  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'false');
-  await releasePreviewReadyGate(page, thirdReadyGate);
   await expect(previewBody).toHaveAttribute('data-preview-document-version', String(currentTab!.revision));
-  await expect(previewBody).toHaveAttribute('data-preview-generation', String(latestQueuedRender?.pending?.previewGeneration));
+  expect(await previewBody.getAttribute('data-preview-generation'),
+    `Queued Preview delivery after Stop: ${JSON.stringify(await readPreviewDeliveryTestState(page))}`)
+    .toBe(String(latestQueuedGeneration));
   await expect(previewBody).toHaveAttribute('data-progression-audio-synchronized', 'true');
   await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'false');
   const latestPlaybackData = await preview.locator('#playback-data').textContent();
@@ -824,26 +1000,30 @@ test('recovers a delayed Preview Ready without accepting stale generations or we
   const firstGate = await installPreviewReadyGate(page, tab!.revision + 1);
   await editor.fill(heldSource);
   const firstIdentity = await waitForPreviewReadyGate(page, firstGate);
+  const firstAttempt = await page.evaluate(id => {
+    const gate = (window as Window & { __issue189ReadyGates?: Array<PreviewReadyGate> }).__issue189ReadyGates?.find(item => item.id === id);
+    return { attemptId: gate?.attemptId ?? '', revision: gate?.revision ?? -1 };
+  }, firstGate);
   tab = await readFirstWorkspaceTab(page);
   const latestSource = 'title: Latest desired Ready B\n\n[Verse]\nE | B | C#m | A |\n';
   const secondGate = await installPreviewReadyGate(page, tab!.revision + 1);
   await editor.fill(latestSource);
   const latestTab = await readFirstWorkspaceTab(page);
-  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.pending?.documentVersion)
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.inFlight?.documentVersion)
     .toBe(latestTab!.revision);
 
   await postPreviewReadyFromFrame(page, oldIdentity);
-  expect((await readPreviewDeliveryTestState(page))?.inFlight?.previewGeneration).toBe(firstIdentity.previewGeneration);
+  expect((await readPreviewDeliveryTestState(page))?.inFlight?.documentVersion).toBe(latestTab!.revision);
   await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.readyRecoveryRequestCount ?? 0, { timeout: 5_000 })
     .toBeGreaterThan(0);
   expect((await readPreviewDeliveryTestState(page))?.failed).toBe(false);
 
   await releasePreviewReadyGate(page, firstGate);
   const latestIdentity = await waitForPreviewReadyGate(page, secondGate);
-  await postPreviewReadyFromFrame(page, firstIdentity);
+  await postPreviewReadyFromFrame(page, firstIdentity, firstAttempt.attemptId, firstAttempt.revision);
   const stateWhileLatestReadyHeld = await readPreviewDeliveryTestState(page);
   expect(stateWhileLatestReadyHeld?.inFlight).toEqual(latestIdentity);
-  expect(stateWhileLatestReadyHeld?.acknowledged).toEqual(firstIdentity);
+  expect(stateWhileLatestReadyHeld?.acknowledged).toEqual(oldIdentity);
 
   await releasePreviewReadyGate(page, secondGate);
   await expect(previewBody).toHaveAttribute('data-preview-document-version', String(latestTab!.revision));
@@ -3249,7 +3429,7 @@ async function attemptReloadAndAcceptBeforeUnload(page: Page): Promise<string> {
 type PreviewReadyIdentity = { documentUri: string; documentVersion: number; previewGeneration: number };
 type PreviewReadyGate = {
   id: number; expectedVersion: number; firstAttemptOnly?: boolean; attemptId?: string;
-  identity?: PreviewReadyIdentity; released?: boolean
+  identity?: PreviewReadyIdentity; revision?: number; released?: boolean
 };
 type PreviewDeliveryTestState = {
   acknowledged?: PreviewReadyIdentity;
@@ -3279,7 +3459,7 @@ async function installPreviewReadyGate(page: Page, expectedVersion: number, firs
     const target = window as Window & {
       __issue189ReadyGateSequence?: number;
       __issue189ReadyGates?: Array<PreviewReadyGate & { release: () => void; promise: Promise<void> }>;
-      __guitarDslHoldPreviewSnapshotApplied?: (identity: PreviewReadyIdentity, attemptId: string) => Promise<void> | undefined;
+      __guitarDslHoldPreviewSnapshotApplied?: (identity: PreviewReadyIdentity, attemptId: string, revision: number) => Promise<void> | undefined;
     };
     const gateId = (target.__issue189ReadyGateSequence ?? 0) + 1;
     target.__issue189ReadyGateSequence = gateId;
@@ -3287,12 +3467,13 @@ async function installPreviewReadyGate(page: Page, expectedVersion: number, firs
     const promise = new Promise<void>(resolve => { release = resolve; });
     target.__issue189ReadyGates ??= [];
     target.__issue189ReadyGates.push({ id: gateId, expectedVersion: version, firstAttemptOnly: holdFirstAttempt, release, promise });
-    target.__guitarDslHoldPreviewSnapshotApplied = (identity, attemptId) => {
+    target.__guitarDslHoldPreviewSnapshotApplied = (identity, attemptId, revision) => {
       const gate = target.__issue189ReadyGates?.find(item => !item.released && item.expectedVersion === identity.documentVersion);
       if (!gate) return undefined;
       gate.attemptId ??= attemptId;
       if (gate.firstAttemptOnly && gate.attemptId !== attemptId) return undefined;
       gate.identity ??= identity;
+      gate.revision ??= revision;
       return gate.promise;
     };
     return gateId;
@@ -3345,14 +3526,14 @@ async function readPreviewDeliveryTestState(page: Page): Promise<PreviewDelivery
   }).__guitarDslReadPreviewDeliveryState?.());
 }
 
-async function postPreviewReadyFromFrame(page: Page, identity: PreviewReadyIdentity, attemptId = ''): Promise<void> {
+async function postPreviewReadyFromFrame(page: Page, identity: PreviewReadyIdentity, attemptId = '', revision?: number): Promise<void> {
   await page.frameLocator('#score-frame').locator('body').evaluate((body, payload) => {
     const typedIdentity = { surface: 'preview', ...payload.identity };
     window.parent.postMessage({ channel: 'guitardsl-preview', message: {
       type: 'snapshotApplied', surface: 'preview', surfaceEpoch: body.dataset.previewSurfaceEpoch,
-      attemptId: payload.attemptId, identity: typedIdentity, revision: Number(body.dataset.previewRevision)
+      attemptId: payload.attemptId, identity: typedIdentity, revision: payload.revision ?? Number(body.dataset.previewRevision)
     } }, '*');
-  }, { identity, attemptId });
+  }, { identity, attemptId, revision });
 }
 
 async function postPreviewLeaseStateAcknowledgementFromFrame(
@@ -8878,6 +9059,106 @@ test('opens the shared chord diagram editor from a Preview diagram', async ({ pa
   await chordFrame.locator('#btn-save').click();
   await expectEditorSource(page, /chord C\s*=/);
   await expect(dialog).toHaveCount(0);
+});
+
+test('Chord Editor keeps rapid draft inputs and saves the latest value once', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const source = 'title: Rapid chord draft\n\n[Verse]\n| C | G |\n';
+  const priorRevision = Number(await preview.locator('body').getAttribute('data-preview-document-version'));
+  await editor.fill(source);
+  await expect.poll(async () => Number(await preview.locator('body').getAttribute('data-preview-document-version')))
+    .toBeGreaterThan(priorRevision);
+  await expect(preview.locator('body')).toHaveAttribute('data-preview-interactions-ready', 'true');
+  await preview.locator('.chord-diagram').first().click();
+  const dialog = page.locator('dialog.web-chord-editor');
+  const chordFrame = page.frameLocator('dialog.web-chord-editor iframe');
+  await expect(chordFrame.locator('#btn-save')).toBeVisible();
+  await chordFrame.locator('body').evaluate(body => {
+    const child = body.ownerDocument.defaultView as Window & {
+      __issue203ChordDraftGate?: { armed: boolean; attemptId?: string; promise: Promise<void>; release: () => void };
+      __guitarDslHoldSharedSnapshotApply?: (snapshot: { attemptId: string }) => Promise<void> | undefined;
+    };
+    let release!: () => void;
+    const promise = new Promise<void>(resolve => { release = resolve; });
+    const gate = { armed: true, promise, release };
+    child.__issue203ChordDraftGate = gate;
+    child.__guitarDslHoldSharedSnapshotApply = snapshot => {
+      if (!gate.armed) return undefined;
+      gate.armed = false;
+      gate.attemptId = snapshot.attemptId;
+      child.setTimeout(gate.release, 1500);
+      return gate.promise;
+    };
+  });
+  const name = chordFrame.locator('#chord-name');
+  await name.fill('D');
+  await expect.poll(() => chordFrame.locator('body').evaluate(body => Boolean((body.ownerDocument.defaultView as Window & {
+    __issue203ChordDraftGate?: { attemptId?: string }
+  }).__issue203ChordDraftGate?.attemptId))).toBe(true);
+  await name.fill('E');
+  const revisionBeforeSave = (await readFirstWorkspaceTab(page))!.revision;
+  await chordFrame.locator('#btn-save').click();
+  await expectEditorSource(page, /chord E\s*=/);
+  await expect(dialog).toHaveCount(0);
+  const savedSource = await readEditorSource(page);
+  expect(savedSource.match(/^chord E\s*=/gmu)).toHaveLength(1);
+  expect(savedSource).not.toMatch(/^chord D\s*=/mu);
+  expect((await readFirstWorkspaceTab(page))!.revision).toBe(revisionBeforeSave + 1);
+});
+
+test('Chord Editor replaces a prior draft when its session changes', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const priorRevision = Number(await preview.locator('body').getAttribute('data-preview-document-version'));
+  await editor.fill('title: Chord session change\n\n[Verse]\n| C | G |\n');
+  await expect.poll(async () => Number(await preview.locator('body').getAttribute('data-preview-document-version')))
+    .toBeGreaterThan(priorRevision);
+  await expect(preview.locator('body')).toHaveAttribute('data-preview-interactions-ready', 'true');
+  await preview.locator('.chord-diagram').first().click();
+
+  const dialog = page.locator('dialog.web-chord-editor');
+  const chordFrame = page.frameLocator('dialog.web-chord-editor iframe');
+  await expect(chordFrame.locator('#chord-name')).toHaveValue('C');
+  await chordFrame.locator('body').evaluate(body => {
+    const child = body.ownerDocument.defaultView as Window & {
+      __issue203ChordSnapshot?: Record<string, any>;
+      __guitarDslHoldSharedSnapshotApply?: (snapshot: Record<string, any>) => Promise<void> | undefined;
+    };
+    child.__guitarDslHoldSharedSnapshotApply = snapshot => {
+      child.__issue203ChordSnapshot = snapshot;
+      return undefined;
+    };
+  });
+  await chordFrame.locator('#chord-name').fill('D');
+  await expect.poll(() => chordFrame.locator('body').evaluate(body => {
+    const child = body.ownerDocument.defaultView as Window & { __issue203ChordSnapshot?: Record<string, any> };
+    return child.__issue203ChordSnapshot?.draftRevision;
+  })).toBe(1);
+
+  const nextSession = await chordFrame.locator('body').evaluate(body => {
+    const child = body.ownerDocument.defaultView as Window & { __issue203ChordSnapshot?: Record<string, any> };
+    const previous = child.__issue203ChordSnapshot;
+    if (!previous) throw new Error('Chord snapshot was not captured');
+    const oldIdentity = previous.identity as Record<string, any>;
+    const identity = { ...oldIdentity, sessionGeneration: oldIdentity.sessionGeneration + 1 };
+    const previousState = previous.state as Record<string, any>;
+    const attemptId = crypto.randomUUID();
+    const snapshot = { ...previous, identity, draftRevision: 0, state: { ...previousState, name: 'G' },
+      presetRoot: 'G', attemptId, revision: Number(previous.revision) + 1 };
+    return { surfaceEpoch: snapshot.surfaceEpoch, attemptId, identity, snapshot };
+  });
+  await page.locator('dialog.web-chord-editor iframe').evaluate((frame, message) => {
+    frame.contentWindow!.postMessage({ channel: 'guitardsl-chord-web', message: {
+      type: 'setSnapshot', surface: 'chord', ...message
+    } }, '*');
+  }, nextSession);
+  await expect(chordFrame.locator('#chord-name')).toHaveValue('G');
+  await expect(dialog).toBeVisible();
 });
 
 test('serializes Inspector audition with Preview playback', async ({ page }) => {
