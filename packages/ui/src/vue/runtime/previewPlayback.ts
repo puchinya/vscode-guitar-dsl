@@ -28,6 +28,7 @@ export class PreviewPlaybackController {
   private cursorAudioTime = 0;
   private cursorScoreTime = 0;
   private startPending = false;
+  private playIntentGeneration = 0;
   private disposed = false;
   private pageCacheSuspended = false;
   private stopLockPromise: Promise<boolean> | undefined;
@@ -61,11 +62,13 @@ export class PreviewPlaybackController {
   async play(): Promise<void> {
     if (this.disposed || this.pageCacheSuspended || this.stopLockPromise || this.locked || !this.synchronized || !this.data.available || this.startPending
       || this.transport === 'playing') return;
+    const playIntent = ++this.playIntentGeneration;
+    const timeline = this.data;
     this.startPending = true;
     this.publish();
     try {
-      const context = await this.ensureContext();
-      if (!context || this.disposed || this.locked || !this.synchronized) return;
+      const context = await this.ensureContext(playIntent, timeline);
+      if (!context || !this.isCurrentPlayIntent(playIntent, timeline, context)) return;
       this.cancelScheduledNodes();
       const duration = Math.max(0, Number(this.data.durationSeconds) || 0);
       this.position = Math.max(0, Math.min(duration, this.transport === 'ended' ? 0 : this.position));
@@ -87,10 +90,12 @@ export class PreviewPlaybackController {
       this.transport = 'playing';
       this.startScheduler();
     } catch {
-      this.transport = 'stopped';
+      if (this.isCurrentPlayIntent(playIntent, timeline)) this.transport = 'stopped';
     } finally {
-      this.startPending = false;
-      this.publish();
+      if (this.playIntentGeneration === playIntent) {
+        this.startPending = false;
+        this.publish();
+      }
     }
   }
 
@@ -104,6 +109,8 @@ export class PreviewPlaybackController {
   }
 
   stop(): void {
+    this.playIntentGeneration += 1;
+    this.startPending = false;
     this.clearScheduler();
     this.cancelScheduledNodes();
     this.position = 0;
@@ -310,7 +317,7 @@ export class PreviewPlaybackController {
     });
   }
 
-  private async ensureContext(): Promise<AudioContext | undefined> {
+  private async ensureContext(playIntent: number, timeline: PlaybackHtmlData): Promise<AudioContext | undefined> {
     if (this.context?.state === 'closed') this.context = undefined;
     if (!this.context) {
       const Constructor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -320,12 +327,23 @@ export class PreviewPlaybackController {
       this.masterGain.gain.value = 0.5;
       this.masterGain.connect(this.context.destination);
     }
-    if (this.context.state === 'suspended') await this.context.resume();
-    if (this.context.state === 'running' && this.masterGain) {
-      this.masterGain.gain.cancelScheduledValues(this.context.currentTime);
-      this.masterGain.gain.setValueAtTime(0.5, this.context.currentTime);
+    const context = this.context;
+    if (context.state === 'suspended') {
+      await context.resume();
+      if (!this.isCurrentPlayIntent(playIntent, timeline, context)) return undefined;
     }
-    return this.context;
+    if (!this.isCurrentPlayIntent(playIntent, timeline, context)) return undefined;
+    if (context.state === 'running' && this.masterGain) {
+      this.masterGain.gain.cancelScheduledValues(context.currentTime);
+      this.masterGain.gain.setValueAtTime(0.5, context.currentTime);
+    }
+    return context;
+  }
+
+  private isCurrentPlayIntent(playIntent: number, timeline: PlaybackHtmlData, context?: AudioContext): boolean {
+    return !this.disposed && !this.pageCacheSuspended && this.playIntentGeneration === playIntent
+      && this.data === timeline && (!context || this.context === context)
+      && !this.locked && this.synchronized && timeline.available === true;
   }
 
   private scoreTimeFromAudioClock(): number {

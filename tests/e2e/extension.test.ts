@@ -4,7 +4,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { activateInspectorControlWithKeyboard, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateInspectorWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
+import { activateInspectorControlWithKeyboard, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateChordWebview, evaluateInspectorWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
 import { ensureWorkbenchTestHostWindowFocused, getWorkbenchFocusTrace, isDocumentActiveInColumn, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
 import { captureWorkbenchSnapshot, matchesWorkbenchSnapshot, restoreWorkbenchSnapshot, withWorkbenchSnapshotRestored } from './workbenchState';
 
@@ -6865,6 +6865,77 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     assert.ok(secondSave.ok && secondSave.applied, 'a repeat save uses the refreshed post-save baseline');
     assert.strictEqual(repeatDoc.getText().split(/\r?\n/u).filter(line => line.startsWith('chord C =')).length, 1,
       'repeat Save keeps one definition');
+  });
+
+  test('Chord Editor saves both latest fields while a same-session snapshot is held before application', async function () {
+    this.timeout(30000);
+    const doc = await vscode.workspace.openTextDocument({
+      language: 'guitardsl', content: 'title: Chord pending snapshot\n\n[Verse]\n| C | G |\n'
+    });
+    await showAndFocus(doc);
+    await vscode.commands.executeCommand('guitardsl.editChordDiagram', doc.uri, 'C');
+    const sourceVersion = doc.version;
+
+    await evaluateChordWebview<void>(`(() => {
+      let release;
+      const promise = new Promise(resolve => { release = resolve; });
+      const gate = { promise, release, attemptIds: [], timeout: undefined };
+      window.__issue203ChordDraftGate = gate;
+      gate.timeout = setTimeout(gate.release, 10000);
+      window.__guitarDslHoldSharedSnapshotBeforeApply = snapshot => {
+        gate.attemptIds.push(snapshot.attemptId);
+        return gate.promise;
+      };
+    })()`);
+    await evaluateChordWebview<void>(`(() => {
+      const input = document.getElementById('chord-name');
+      input.value = 'D';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+
+    let heldAttempt = false;
+    for (let attempt = 0; attempt < 50 && !heldAttempt; attempt++) {
+      heldAttempt = await evaluateChordWebview<boolean>('Boolean(window.__issue203ChordDraftGate?.attemptIds.length)');
+      if (!heldAttempt) await settle(50);
+    }
+    assert.ok(heldAttempt, 'the host invalidated the prior snapshot and its replacement is held before Vue applies it');
+    assert.strictEqual(doc.version, sourceVersion, 'draft inputs have not edited the document before Save');
+
+    await evaluateChordWebview<void>(`(() => {
+      const input = document.getElementById('chord-label');
+      input.value = 'latest';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const gate = window.__issue203ChordDraftGate;
+      gate.beforeSave = {
+        name: document.getElementById('chord-name').value,
+        label: input.value,
+        disabled: document.getElementById('btn-save').disabled
+      };
+      document.getElementById('btn-save').addEventListener('click', () => {
+        const gate = window.__issue203ChordDraftGate;
+        clearTimeout(gate.timeout);
+        gate.release();
+      }, { once: true });
+      document.getElementById('btn-save').click();
+    })()`);
+
+    for (let attempt = 0; attempt < 100 && !/^chord D@latest\s*=/mu.test(doc.getText()); attempt++) await settle(50);
+    const savedLines = doc.getText().split(/\r?\n/u).filter(line => /^chord D@latest\s*=/u.test(line));
+    const saveFeedback = await evaluateChordWebview<{ status: string; error: string; name: string; label: string; disabled: boolean; beforeSave: unknown }>(`({
+      status: document.getElementById('status')?.textContent,
+      error: document.getElementById('error')?.textContent,
+      name: document.getElementById('chord-name')?.value,
+      label: document.getElementById('chord-label')?.value,
+      disabled: document.getElementById('btn-save')?.disabled,
+      beforeSave: window.__issue203ChordDraftGate?.beforeSave
+    })`);
+    assert.deepStrictEqual(saveFeedback.beforeSave, { name: 'D', label: 'latest', disabled: false }, 'the held draft inputs are ready for Save');
+    assert.strictEqual(savedLines.length, 1, `one edit contains both latest fields (version=${doc.version}, source=${doc.getText()}, feedback=${JSON.stringify(saveFeedback)})`);
+    assert.strictEqual(doc.version, sourceVersion + 1, 'the completed Save creates exactly one source edit');
+    await evaluateChordWebview<void>(`(() => {
+      delete window.__guitarDslHoldSharedSnapshotBeforeApply;
+      delete window.__issue203ChordDraftGate;
+    })()`);
   });
 
   test('Edit chord diagram command should open the editor panel', async () => {

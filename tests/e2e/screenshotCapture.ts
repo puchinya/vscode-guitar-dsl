@@ -14,6 +14,8 @@ interface DevToolsResponse {
   readonly id?: number;
   readonly result?: Record<string, unknown>;
   readonly error?: { readonly message?: string };
+  readonly method?: string;
+  readonly params?: Record<string, unknown>;
 }
 
 const DEVTOOLS_TIMEOUT_MS = 10000;
@@ -119,6 +121,64 @@ async function waitForPreviewTarget(port: number, expectedDocumentUri?: string):
   }
   const available = lastTargets.map(item => `${item.type}:${item.url.slice(0, 180)}`).join(' | ');
   throw new Error(`Expected one GuitarDSL Preview webview target; available targets: ${available || '(none)'}`);
+}
+
+async function waitForChordTarget(port: number): Promise<DevToolsTarget> {
+  let lastTargets: DevToolsTarget[] = [];
+  for (let attempt = 0; attempt < 50; attempt++) {
+    lastTargets = await getTargets(port);
+    const candidates = lastTargets.filter(item => item.type === 'iframe'
+      && item.url.startsWith('vscode-webview://')
+      && item.url.includes('extensionId=puchinya.vscode-guitar-dsl'));
+    for (const candidate of candidates) {
+      try {
+        if (await evaluateChordTarget<boolean>(candidate,
+          "!!document.querySelector('#surface-root[data-surface=chord]') && !!document.getElementById('chord-name')")) {
+          return candidate;
+        }
+      } catch (error) {
+        if (error instanceof DevToolsTimeoutError) throw error;
+        // The target may close while another Chord Editor webview is opening.
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  const available = lastTargets.map(item => `${item.type}:${item.url.slice(0, 180)}`).join(' | ');
+  throw new Error(`Expected a GuitarDSL Chord Editor webview target; available targets: ${available || '(none)'}`);
+}
+
+async function evaluateChordTarget<T>(target: DevToolsTarget, expression: string): Promise<T> {
+  const contexts: Array<{ id: number; frameId?: string; isDefault?: boolean }> = [];
+  return withDevToolsTarget(target, async send => {
+    await send('Runtime.enable');
+    const tree = await send('Page.getFrameTree');
+    let frameId: string | undefined;
+    const visit = (node: Record<string, unknown>): void => {
+      const frame = node.frame as { id?: string; name?: string } | undefined;
+      if (frame?.name === 'active-frame') frameId = frame.id;
+      if (Array.isArray(node.childFrames)) node.childFrames.forEach(child => visit(child as Record<string, unknown>));
+    };
+    if (tree.frameTree) {
+      const root = tree.frameTree as Record<string, unknown>;
+      visit(root);
+      if (!frameId) frameId = (root.frame as { id?: string } | undefined)?.id;
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const context = contexts.find(item => item.frameId === frameId && item.isDefault);
+    if (!context) throw new Error('Could not find the main Chord Editor webview execution context');
+    const response = await send('Runtime.evaluate', { contextId: context.id, expression, returnByValue: true, awaitPromise: true });
+    if (response.exceptionDetails) {
+      const details = response.exceptionDetails as { text?: string; exception?: { description?: string; value?: string } };
+      throw new Error(`Chord Editor Webview evaluation raised an exception (${details.exception?.description ?? details.exception?.value ?? details.text ?? 'unknown'})`);
+    }
+    return (response.result as { value?: unknown } | undefined)?.value as T;
+  }, message => {
+    if (message.method !== 'Runtime.executionContextCreated') return;
+    const context = message.params?.context as { id?: number; auxData?: { frameId?: string; isDefault?: boolean } } | undefined;
+    if (typeof context?.id === 'number') contexts.push({
+      id: context.id, frameId: context.auxData?.frameId, isDefault: context.auxData?.isDefault
+    });
+  });
 }
 
 /** Captures the selected VS Code workbench page through its local DevTools target. */
@@ -583,6 +643,21 @@ export async function evaluatePreviewWebview<T>(expression: string, expectedDocu
     }
   }
   throw new Error('Preview Webview evaluation context remained unavailable');
+}
+
+/** Evaluates an expression in the open shared Chord Editor WebviewPanel renderer. */
+export async function evaluateChordWebview<T>(expression: string): Promise<T> {
+  const port = Number(process.env.GUITARDSL_E2E_CDP_PORT);
+  for (let evaluationAttempt = 0; evaluationAttempt < 3; evaluationAttempt++) {
+    const target = await waitForChordTarget(port);
+    try {
+      return await evaluateChordTarget<T>(target, expression);
+    } catch (error) {
+      if (!(error instanceof Error) || !/Cannot find context with specified id/.test(error.message) || evaluationAttempt === 2) throw error;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+  }
+  throw new Error('Chord Editor Webview evaluation context remained unavailable');
 }
 
 /** Holds real Preview and workbench CDP sessions while reduced motion is emulated. */
@@ -1121,7 +1196,11 @@ export async function resizeActiveEditorGroupToWidth(targetWidth: number): Promi
   });
 }
 
-async function withDevToolsTarget<T>(target: DevToolsTarget, run: (send: SendDevToolsCommand) => Promise<T>): Promise<T> {
+async function withDevToolsTarget<T>(
+  target: DevToolsTarget,
+  run: (send: SendDevToolsCommand) => Promise<T>,
+  onEvent?: (message: DevToolsResponse) => void
+): Promise<T> {
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise<void>((resolve, reject) => {
     let settled = false;
@@ -1164,6 +1243,7 @@ async function withDevToolsTarget<T>(target: DevToolsTarget, run: (send: SendDev
     } catch {
       return;
     }
+    if (message.method) onEvent?.(message);
     if (message.id === undefined) return;
     const handler = pending.get(message.id);
     if (!handler) return;

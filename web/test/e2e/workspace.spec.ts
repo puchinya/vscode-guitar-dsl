@@ -1375,6 +1375,57 @@ test('retries after permanent Ready loss without adding history and preserves on
   );
 });
 
+test('replays the same Preview attempt after exactly one snapshotApplied acknowledgement is lost', async ({ page }) => {
+  test.setTimeout(15_000);
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await waitForInitialPreviewToSettle(page);
+  const initialSrcdoc = await page.locator('#score-frame').getAttribute('srcdoc');
+  const initialHistoryLength = await page.evaluate(() => history.length);
+  const initialState = await readPreviewDeliveryTestState(page);
+  await page.evaluate(() => {
+    const target = window as Window & {
+      __guitarDslDropPreviewSnapshotApplied?: (identity: PreviewReadyIdentity, attemptId: string) => boolean;
+      __issue203DroppedSnapshotApplied?: { identity: PreviewReadyIdentity; attemptId: string };
+    };
+    let dropped = false;
+    target.__guitarDslDropPreviewSnapshotApplied = (identity, attemptId) => {
+      if (dropped) return false;
+      dropped = true;
+      target.__issue203DroppedSnapshotApplied = { identity, attemptId };
+      return true;
+    };
+  });
+
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const tab = await readFirstWorkspaceTab(page);
+  await editor.fill('title: Lost one Preview ACK\n\n[Verse]\nD | A | Bm | G |\n');
+  await expect.poll(() => page.evaluate(() => Boolean((window as Window & {
+    __issue203DroppedSnapshotApplied?: { attemptId: string }
+  }).__issue203DroppedSnapshotApplied?.attemptId))).toBe(true);
+  const dropped = await page.evaluate(() => (window as Window & {
+    __issue203DroppedSnapshotApplied?: { identity: PreviewReadyIdentity; attemptId: string }
+  }).__issue203DroppedSnapshotApplied);
+  const duringRecovery = await readPreviewDeliveryTestState(page);
+  expect(dropped?.attemptId).toBe(duringRecovery?.inFlightAttemptId);
+  expect(duringRecovery?.inFlight).toEqual(dropped?.identity);
+
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.acknowledgedAttemptId,
+    { timeout: 6_000 }).toBe(dropped!.attemptId);
+  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(tab!.revision + 1));
+  const recovered = await readPreviewDeliveryTestState(page);
+  expect(recovered?.inFlight).toBeUndefined();
+  expect(recovered?.attemptSequence).toBe(duringRecovery?.attemptSequence);
+  expect(recovered?.readyRecoveryRequestCount).toBeGreaterThan(initialState?.readyRecoveryRequestCount ?? 0);
+  expect(recovered?.surfaceEpoch).toBe(initialState?.surfaceEpoch);
+  expect(recovered?.failed).toBe(false);
+  expect(await page.locator('#score-frame').getAttribute('srcdoc')).toBe(initialSrcdoc);
+  expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength);
+  await expectEditorSource(page, 'title: Lost one Preview ACK\n\n[Verse]\nD | A | Bm | G |\n');
+});
+
 test('bounds a missing committed-frame lease ACK and safely reloads the retained draft', async ({ page }) => {
   test.setTimeout(30_000);
   await page.goto('/?welcome=1');
@@ -9068,7 +9119,7 @@ test('opens the shared chord diagram editor from a Preview diagram', async ({ pa
   await expect(dialog).toHaveCount(0);
 });
 
-test('Chord Editor keeps rapid draft inputs and saves the latest value once', async ({ page }) => {
+test('Chord Editor keeps the complete draft while same-session snapshot application is pending', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
   const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
@@ -9085,33 +9136,31 @@ test('Chord Editor keeps rapid draft inputs and saves the latest value once', as
   await expect(chordFrame.locator('#btn-save')).toBeVisible();
   await chordFrame.locator('body').evaluate(body => {
     const child = body.ownerDocument.defaultView as Window & {
-      __issue203ChordDraftGate?: { armed: boolean; attemptId?: string; promise: Promise<void>; release: () => void };
-      __guitarDslHoldSharedSnapshotApply?: (snapshot: { attemptId: string }) => Promise<void> | undefined;
+      __issue203ChordDraftGate?: { attemptIds: string[]; promise: Promise<void>; release: () => void };
+      __guitarDslHoldSharedSnapshotBeforeApply?: (snapshot: { attemptId: string }) => Promise<void> | undefined;
     };
     let release!: () => void;
     const promise = new Promise<void>(resolve => { release = resolve; });
-    const gate = { armed: true, promise, release };
+    const gate = { attemptIds: [] as string[], promise, release };
     child.__issue203ChordDraftGate = gate;
-    child.__guitarDslHoldSharedSnapshotApply = snapshot => {
-      if (!gate.armed) return undefined;
-      gate.armed = false;
-      gate.attemptId = snapshot.attemptId;
-      child.setTimeout(gate.release, 1500);
+    child.__guitarDslHoldSharedSnapshotBeforeApply = snapshot => {
+      gate.attemptIds.push(snapshot.attemptId);
       return gate.promise;
     };
+    child.document.getElementById('btn-save')?.addEventListener('click', () => gate.release(), { once: true });
   });
   const name = chordFrame.locator('#chord-name');
   await name.fill('D');
   await expect.poll(() => chordFrame.locator('body').evaluate(body => Boolean((body.ownerDocument.defaultView as Window & {
-    __issue203ChordDraftGate?: { attemptId?: string }
-  }).__issue203ChordDraftGate?.attemptId))).toBe(true);
-  await name.fill('E');
+    __issue203ChordDraftGate?: { attemptIds: string[] }
+  }).__issue203ChordDraftGate?.attemptIds.length))).toBe(true);
+  await chordFrame.locator('#chord-label').fill('latest');
   const revisionBeforeSave = (await readFirstWorkspaceTab(page))!.revision;
   await chordFrame.locator('#btn-save').click();
-  await expectEditorSource(page, /chord E\s*=/);
+  await expectEditorSource(page, /^chord D@latest\s*=/mu);
   await expect(dialog).toHaveCount(0);
   const savedSource = await readEditorSource(page);
-  expect(savedSource.match(/^chord E\s*=/gmu)).toHaveLength(1);
+  expect(savedSource.match(/^chord D@latest\s*=/gmu)).toHaveLength(1);
   expect(savedSource).not.toMatch(/^chord D\s*=/mu);
   expect((await readFirstWorkspaceTab(page))!.revision).toBe(revisionBeforeSave + 1);
 });

@@ -2,7 +2,7 @@ import { createApp, defineComponent, h, nextTick, shallowRef, type Component } f
 import ChordEditor from './ChordEditor.vue';
 import Inspector from './Inspector.vue';
 import Preview from './Preview.vue';
-import { isSurfaceHostMessage, isSurfaceSnapshot, type SurfaceAction, type SurfaceClientMessage, type SurfaceKind, type SurfacePort, type SurfaceSnapshot } from './model/protocol';
+import { isSurfaceHostMessage, isSurfaceSnapshot, sameSurfaceIdentity, type SurfaceAction, type SurfaceClientMessage, type SurfaceKind, type SurfacePort, type SurfaceSnapshot } from './model/protocol';
 
 const componentBySurface: Record<SurfaceKind, Component> = { preview: Preview, inspector: Inspector, chord: ChordEditor };
 
@@ -50,14 +50,18 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
       if (pending.fingerprint !== fingerprint) return false;
       return pending.promise;
     }
-    if (snapshot.value && value.revision < snapshot.value.revision) return false;
-    snapshot.value = value;
     const promise = (async () => {
-      await nextTick();
-      if (kind === 'preview') await componentRef.value?.whenSnapshotApplied?.(value.revision);
       const testWindow = window as Window & {
+        __guitarDslHoldSharedSnapshotBeforeApply?: (snapshot: SurfaceSnapshot) => Promise<void> | undefined;
         __guitarDslHoldSharedSnapshotApply?: (snapshot: SurfaceSnapshot) => Promise<void> | undefined;
       };
+      const beforeApplyHold = testWindow.__guitarDslHoldSharedSnapshotBeforeApply?.(value);
+      if (beforeApplyHold) await beforeApplyHold;
+      if (disposed || value.revision <= invalidationWatermark
+        || snapshot.value && value.revision < snapshot.value.revision) return false;
+      snapshot.value = value;
+      await nextTick();
+      if (kind === 'preview') await componentRef.value?.whenSnapshotApplied?.(value.revision);
       const hold = testWindow.__guitarDslHoldSharedSnapshotApply?.(value);
       if (hold) await hold;
       if (disposed || snapshot.value?.attemptId !== value.attemptId || value.revision <= invalidationWatermark) return false;
@@ -76,7 +80,10 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
 
   const onAction = (action: SurfaceAction): void => {
     const current = snapshot.value;
-    if (!current || disposed || current.revision <= invalidationWatermark) return;
+    if (!current || disposed) return;
+    const validChordDraftDuringRefresh = kind === 'chord' && invalidatedIdentity.value !== undefined
+      && sameSurfaceIdentity(current.identity, invalidatedIdentity.value);
+    if (current.revision <= invalidationWatermark && !validChordDraftDuringRefresh) return;
     send({ type: 'action', surface: kind, surfaceEpoch, attemptId: current.attemptId, identity: current.identity, action });
   };
 

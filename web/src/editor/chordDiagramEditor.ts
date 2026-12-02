@@ -201,10 +201,18 @@ export function showChordDiagramEditor(options: ChordEditorOptions): void {
     const action = message.action as Record<string, unknown>;
     const payload = action.payload && typeof action.payload === 'object' ? action.payload as Record<string, unknown> : {};
     const mutatesDraft = action.command === 'chord.change' || action.command === 'chord.applyPreset' || action.command === 'chord.presets';
-    if (!Number.isSafeInteger(payload.draftRevision)
-      || (mutatesDraft && (payload.draftRevision as number) <= draftRevision)
-      || (!mutatesDraft && (payload.draftRevision as number) !== draftRevision)) return;
-    if (mutatesDraft) draftRevision = payload.draftRevision as number;
+    const savesDraft = action.command === 'chord.save' || action.command === 'chord.saveAsNew';
+    if (!Number.isSafeInteger(payload.draftRevision)) return;
+    const actionDraftRevision = payload.draftRevision as number;
+    if ((mutatesDraft && actionDraftRevision <= draftRevision)
+      || (!mutatesDraft && !savesDraft && actionDraftRevision !== draftRevision)) return;
+    if (savesDraft) {
+      const latestState = sanitizeState(payload.state);
+      if (!latestState || actionDraftRevision < draftRevision
+        || actionDraftRevision === draftRevision && !sameChordState(latestState, session.state)) return;
+      session.state = latestState;
+      draftRevision = actionDraftRevision;
+    } else if (mutatesDraft) draftRevision = actionDraftRevision;
     if (action.command === 'chord.change') {
       const field = payload.field;
       const value = payload.value;
@@ -266,4 +274,14 @@ function sameChordIdentity(value: unknown, identity: { surface: 'chord'; documen
   const candidate = value as Record<string, unknown>;
   return candidate.surface === identity.surface && candidate.documentUri === identity.documentUri
     && candidate.documentVersion === identity.documentVersion && candidate.sessionGeneration === identity.sessionGeneration;
+}
+
+function sameChordState(left: ChordEditorState, right: ChordEditorState): boolean {
+  return left.name === right.name && left.label === right.label && left.windowBase === right.windowBase
+    && left.frets.length === right.frets.length && left.frets.every((fret, index) => fret === right.frets[index])
+    && left.fingers.length === right.fingers.length && left.fingers.every((finger, index) => finger === right.fingers[index])
+    && left.barres.length === right.barres.length && left.barres.every((barre, index) => {
+      const other = right.barres[index];
+      return barre.fret === other.fret && barre.from === other.from && barre.to === other.to;
+    });
 }

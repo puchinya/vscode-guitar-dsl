@@ -162,6 +162,7 @@ interface PreviewDocumentUpdate {
   rendered?: { key: string; inputs: PreviewRenderInputs; generation: number };
   attemptId?: string;
   snapshotRevision?: number;
+  snapshotPayload?: PreviewSnapshot;
   readyRequested?: boolean;
   appliedReceived?: boolean;
 }
@@ -2159,9 +2160,17 @@ function flushPendingPreviewDocumentUpdate(): void {
   update.snapshotRevision = ++previewSnapshotRevision;
   const snapshot: PreviewSnapshot = { ...update.snapshot, surfaceEpoch: previewSurfaceEpoch,
     attemptId: update.attemptId, revision: update.snapshotRevision };
+  update.snapshotPayload = snapshot;
   postPreviewHostMessage({ type: 'setSnapshot', surface: 'preview', surfaceEpoch: previewSurfaceEpoch,
     attemptId: update.attemptId, identity: snapshot.identity, snapshot });
   schedulePreviewDocumentReadyTimeout(update);
+}
+
+function resendInFlightPreviewDocumentUpdate(update: PreviewDocumentUpdate): void {
+  const snapshot = update.snapshotPayload;
+  if (!snapshot || !previewSurfaceEpoch || snapshot.surfaceEpoch !== previewSurfaceEpoch) return;
+  postPreviewHostMessage({ type: 'setSnapshot', surface: 'preview', surfaceEpoch: previewSurfaceEpoch,
+    attemptId: snapshot.attemptId, identity: snapshot.identity, snapshot });
 }
 
 function queuePreviewDocumentUpdate(
@@ -2289,7 +2298,11 @@ function completePreviewSurfaceHandshake(): void {
     previewFrameReadyIdentity = { documentUri: '', documentVersion: -1, previewGeneration: -1 };
     previewFrameReadyAttemptId = undefined;
   }
-  if (previewLeaseStateSyncWatchdog || previewAudioLockId || progressionAudioLease.activeLeaseId) {
+  const inFlight = previewDocumentUpdateInFlight;
+  if (inFlight?.snapshotPayload) {
+    if (inFlight.appliedReceived) sendPreviewProgressionAudioLeaseState();
+    else resendInFlightPreviewDocumentUpdate(inFlight);
+  } else if (previewLeaseStateSyncWatchdog || previewAudioLockId || progressionAudioLease.activeLeaseId) {
     sendPreviewProgressionAudioLeaseState();
   }
   flushPendingPreviewDocumentUpdate();

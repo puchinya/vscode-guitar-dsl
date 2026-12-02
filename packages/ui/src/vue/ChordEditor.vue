@@ -69,7 +69,9 @@ function copyState(source: ChordEditorStateModel): MutableState {
 
 function send(command: string, payload?: Record<string, unknown>): void {
   if (command !== 'chord.save' && command !== 'chord.saveAsNew' && command !== 'chord.close') draftRevision++;
-  emit('action', { command, payload: { ...payload, draftRevision } });
+  const saveDraft = command === 'chord.save' || command === 'chord.saveAsNew'
+    ? { state: copyState(state.value) } : {};
+  emit('action', { command, payload: { ...payload, ...saveDraft, draftRevision } });
 }
 
 function commit(): void {

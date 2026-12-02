@@ -35,6 +35,16 @@ function sanitizeState(raw: any): ChordEditorState | null {
   return { name: String(raw.name ?? ''), label: String(raw.label ?? ''), frets, fingers, barres, windowBase };
 }
 
+function sameChordState(left: ChordEditorState, right: ChordEditorState): boolean {
+  return left.name === right.name && left.label === right.label && left.windowBase === right.windowBase
+    && left.frets.length === right.frets.length && left.frets.every((fret, index) => fret === right.frets[index])
+    && left.fingers.length === right.fingers.length && left.fingers.every((finger, index) => finger === right.fingers[index])
+    && left.barres.length === right.barres.length && left.barres.every((barre, index) => {
+      const other = right.barres[index];
+      return barre.fret === other.fret && barre.from === other.from && barre.to === other.to;
+    });
+}
+
 export class ChordEditorPanel {
   private static current: ChordEditorPanel | undefined;
 
@@ -151,10 +161,18 @@ export class ChordEditorPanel {
     const payload = action.payload ?? {};
     const draftRevision = payload.draftRevision;
     const mutatesDraft = action.command === 'chord.change' || action.command === 'chord.applyPreset' || action.command === 'chord.presets';
-    if (!Number.isSafeInteger(draftRevision)
-      || (mutatesDraft && (draftRevision as number) <= this.draftRevision)
-      || (!mutatesDraft && (draftRevision as number) !== this.draftRevision)) return;
-    if (mutatesDraft) this.draftRevision = draftRevision as number;
+    const savesDraft = action.command === 'chord.save' || action.command === 'chord.saveAsNew';
+    if (!Number.isSafeInteger(draftRevision)) return;
+    const actionDraftRevision = draftRevision as number;
+    if ((mutatesDraft && actionDraftRevision <= this.draftRevision)
+      || (!mutatesDraft && !savesDraft && actionDraftRevision !== this.draftRevision)) return;
+    if (savesDraft) {
+      const latestState = sanitizeState(payload.state);
+      if (!latestState || actionDraftRevision < this.draftRevision
+        || actionDraftRevision === this.draftRevision && !sameChordState(latestState, this.initialState)) return;
+      this.initialState = latestState;
+      this.draftRevision = actionDraftRevision;
+    } else if (mutatesDraft) this.draftRevision = actionDraftRevision;
     if (action.command === 'chord.change') {
       const field = payload.field;
       const value = payload.value;

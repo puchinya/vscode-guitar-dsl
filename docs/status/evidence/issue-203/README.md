@@ -12,6 +12,12 @@ The older `preview-web-chromium.png` is a 1280 × 720 capture. The screenshot is
 
 The test uses fake audio and a local workspace; it does not contact Google Drive or test physical audio output. On 2026-12-03, the final focused Chromium regression run passed 5/5 for measured controls, pixel comparison, page identity/invalidation, and chord draft/session changes. Firefox passed 3/3 for page identity, queued audio leases, and delayed Ready; production PWA E2E passed 3/3. The full Firefox suite was not rerun after those focused fixes. The latest full `npm test` run passed all 1,138 unit tests and 131 VS Code E2E tests, with 6 pending and 3 failures during Workbench restoration: the PB04 insert/delete/inline-note test's P136 restore found a changed active editor, PB05's P136 restore found a changed tab order, and the unsafe inherited TAB test could not restore Preview to editor group 2. Issue #162 crossfade and both P145 toolbar/capo cases passed in that run. A follow-up focused VS Code E2E for the three restoration cases did not reach Mocha: VS Code 1.149 archive extraction made no progress for 1 hour 53 minutes and was interrupted. The full script stopped before `npm run test:web`; Safari smoke was not run locally on this revision.
 
+## PR #207 review follow-up verification (2026-12-03)
+
+- On Darwin 25.6.0 arm64, `npm run compile:all`, `npm run test:unit` (1,140 passing), `npm run check:help`, `npm run check:ai`, `npm run check:legal`, `npm run vscode:prepublish`, and `npx @vscode/vsce ls` passed.
+- With the installed VS Code 1.148.0 and an isolated test profile, the new VS Code E2E for saving both latest Chord fields while snapshot application is held passed 1/1. The targeted Chromium regressions for one permanently lost `snapshotApplied` ACK and the same-session Chord draft race passed 2/2.
+- The full `npm test` gate was not rerun for this follow-up; the aggregate result above remains the latest full-suite result. This follow-up changes behavior only; no CSS or template layout was changed.
+
 ## Matched-size layout comparison
 
 - `preview-web-chromium-matched-1600x900.png` is the earlier Chromium capture at 1600 × 900 px, matching the viewport and score content of the existing Issue #174 workspace reference. Its Preview iframe was 510 px wide. The Play/Pause/Stop buttons measured 24.5625/20.671875/20.515625 × 30 px, respectively. Their icons used the same 12 px font and had 14 px glyph height; glyph widths were 10.5625/6.671875/6.515625 px.
