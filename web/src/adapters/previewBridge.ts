@@ -134,6 +134,7 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
         leaseStateRevision = message.leaseRevision;
         leaseStateFingerprint = fingerprint;
         const sequence = ++leaseStateSequence;
+        if (message.previewDeliveryFailed === true) document.body.dataset.previewInteractionsReady = 'false';
         document.body.dataset.progressionAudioLocked = String(Boolean(leaseId) || lockIds.length > 0);
         document.body.dataset.progressionAudioSynchronized = 'false';
         let acknowledged = false;

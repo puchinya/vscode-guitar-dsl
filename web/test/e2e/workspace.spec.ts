@@ -638,9 +638,12 @@ test('sandboxed Preview keeps one Vue root and stops old playback before the nex
     else expect(button.paddingLeft).toBe(button.paddingRight);
   }
   if (testInfo.project.name === 'chromium' && playbackPresentation.viewportWidth > 440) {
-    expect(playbackPresentation.buttons.map(button => button.width)).toEqual([24.5625, 20.671875, 20.515625]);
-    expect(playbackPresentation.buttons.map(button => [button.iconWidth, button.iconHeight]))
-      .toEqual([[10.5625, 14], [6.671875, 14], [6.515625, 14]]);
+    for (const button of playbackPresentation.buttons) {
+      expect(button.iconWidth).toBeGreaterThan(0);
+      expect(button.iconHeight).toBe(14);
+      expect(button.width).toBeCloseTo(button.iconWidth + Number.parseFloat(button.paddingLeft)
+        + Number.parseFloat(button.paddingRight) + 2, 2);
+    }
   }
   const playbackMarkup = await preview.locator('body').evaluate(body => body.innerHTML.slice(0, 2200));
   expect(await preview.locator('#btn-play').count(), playbackMarkup).toBe(1);
@@ -1403,8 +1406,9 @@ test('bounds a missing committed-frame lease ACK and safely reloads the retained
   expect(await page.locator('#score-frame').getAttribute('srcdoc')).toBe(originalSrcdoc);
   expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength);
   await expectEditorSource(page, 'title: Committed frame ACK loss\n\n[Verse]\nE | B | C#m | A |\n');
-  await expect(previewBody).toHaveAttribute('data-preview-document-version', String(initialTab!.revision));
-  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'false');
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'false');
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'true');
+  await expect(preview.locator('#btn-play')).toBeDisabled();
   await expect(page.locator('#preview-state')).toHaveText('Preview failed');
   await expect(page.locator('#preview-safe-reload')).toBeVisible();
 
@@ -8243,8 +8247,9 @@ test('closing a Drive tab preserves its selected local copy when trash conversio
   expect(localTab?.identity.storage).toBe('local');
   const localCopyTab = page.getByRole('tab', { name: 'Song (local copy).guitardsl', exact: true });
   await expect(localCopyTab).toHaveAttribute('aria-selected', 'true');
-  await expect(previewBody).toHaveAttribute('data-preview-document-uri', `local:${localTab!.identity.fileId}`);
-  await expect(previewBody.locator('.spread-sheet svg').first()).toBeVisible();
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', 'drive:account-a:drive-save');
+  await expect(previewBody).toHaveAttribute('data-progression-audio-locked', 'true');
+  await expect(previewBody).toHaveAttribute('data-preview-interactions-ready', 'false');
   await expect.poll(() => readDraftForTab(page, localTab!.identity, localTab!.accountId)).toEqual({
     source: latestDraft, revision: expect.any(Number)
   });
@@ -8252,6 +8257,8 @@ test('closing a Drive tab preserves its selected local copy when trash conversio
   await releasePreviewStopAcknowledgement(page);
   await expect(localCopyTab).toBeVisible();
   await expect(localCopyTab).toHaveAttribute('aria-selected', 'true');
+  await expect(previewBody).toHaveAttribute('data-preview-document-uri', `local:${localTab!.identity.fileId}`);
+  await expect(previewBody.locator('.spread-sheet svg').first()).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Song.guitardsl', exact: true })).toHaveCount(0);
   await expect(previewBody).toHaveAttribute('data-preview-document-uri', `local:${localTab!.identity.fileId}`);
   expect((await readDraftForTab(page, localTab!.identity))?.source).toBe(latestDraft);

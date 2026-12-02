@@ -2071,6 +2071,12 @@ function reportPreviewDocumentFailure(
   previewAudioLockAcknowledged = false;
   clearPreviewDeliveryWatchdog();
   previewRenderFailed = true;
+  if (frame && previewSurfaceEpoch && previewSurfaceReady) {
+    postPreviewHostMessage({ command: 'progressionAudioLeaseState', leaseId: progressionAudioLease.activeLeaseId ?? null,
+      workspaceLockIds: [...currentWorkspaceAudioLockIds(), 'preview-delivery-failed'],
+      leaseRevision: previewLeaseStateRevision, attemptId: frame.attemptId, ...frame.identity,
+      previewDeliveryFailed: true });
+  }
   previewStatusLabel = strings().previewFailed;
   showMessage(state.locale === 'ja'
     ? 'プレビューの応答を確認できませんでした。編集状態は保持されています。下書きを保存してワークスペースを再読み込みできます。'
