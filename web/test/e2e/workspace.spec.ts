@@ -9165,6 +9165,84 @@ test('Chord Editor keeps the complete draft while same-session snapshot applicat
   expect((await readFirstWorkspaceTab(page))!.revision).toBe(revisionBeforeSave + 1);
 });
 
+async function saveChordPresetWithHeldSnapshot(page: Page, editBaseFret: boolean): Promise<void> {
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const source = 'chord C = x57775 base:3\n| C |\n';
+  const priorRevision = Number(await preview.locator('body').getAttribute('data-preview-document-version'));
+  await editor.fill(source);
+  await expect.poll(async () => Number(await preview.locator('body').getAttribute('data-preview-document-version')))
+    .toBeGreaterThan(priorRevision);
+  await expect(preview.locator('body')).toHaveAttribute('data-preview-interactions-ready', 'true');
+  await preview.locator('.chord-diagram').first().click();
+
+  const dialog = page.locator('dialog.web-chord-editor');
+  const chordFrame = page.frameLocator('dialog.web-chord-editor iframe');
+  await expect(chordFrame.locator('#chord-name')).toHaveValue('C');
+  await chordFrame.locator('#chord-label').fill('kept');
+  await expect(chordFrame.locator('#dsl-line')).toContainText('C@kept');
+  const originalChordLine = (await chordFrame.locator('#dsl-line').textContent())!.trim();
+  await chordFrame.locator('body').evaluate(body => {
+    const child = body.ownerDocument.defaultView as Window & {
+      __issue203PresetDraftGate?: { attemptIds: string[]; promise: Promise<void>; release: () => void; timeout: number };
+      __guitarDslHoldSharedSnapshotBeforeApply?: (snapshot: { attemptId: string }) => Promise<void> | undefined;
+    };
+    let release!: () => void;
+    const promise = new Promise<void>(resolve => { release = resolve; });
+    const gate = { attemptIds: [] as string[], promise, release, timeout: 0 };
+    gate.timeout = window.setTimeout(gate.release, 10000);
+    child.__issue203PresetDraftGate = gate;
+    child.__guitarDslHoldSharedSnapshotBeforeApply = snapshot => {
+      gate.attemptIds.push(snapshot.attemptId);
+      return gate.promise;
+    };
+    child.document.getElementById('btn-save')?.addEventListener('click', () => {
+      window.clearTimeout(gate.timeout);
+      gate.release();
+    }, { once: true });
+  });
+  const clickPreset = async (selector: string, value: string) => {
+    await chordFrame.locator(selector).filter({ hasText: new RegExp(`^${value}$`) }).click();
+  };
+  await clickPreset('#preset-roots button', 'D');
+  const heldAttempts = () => chordFrame.locator('body').evaluate(body =>
+    (body.ownerDocument.defaultView as Window & { __issue203PresetDraftGate?: { attemptIds: string[] } })
+      .__issue203PresetDraftGate?.attemptIds.length ?? 0);
+  await expect.poll(heldAttempts).toBeGreaterThanOrEqual(1);
+  await clickPreset('#preset-qualities button', 'm');
+  await expect.poll(heldAttempts).toBeGreaterThanOrEqual(2);
+  if (editBaseFret) {
+    await chordFrame.locator('#base-up').click();
+    await expect(chordFrame.locator('#base-fret')).toHaveValue('4');
+    await expect(chordFrame.locator('#chord-name')).toHaveValue('Dm');
+    await expect.poll(heldAttempts).toBeGreaterThanOrEqual(3);
+  }
+  const revisionBeforeSave = (await readFirstWorkspaceTab(page))!.revision;
+  await chordFrame.locator('#btn-save').click();
+  let expectedLine = originalChordLine.replace(/^chord C@kept/u, 'chord Dm@kept');
+  if (editBaseFret) {
+    expectedLine = /\sbase:\d+(?=\s|$)/u.test(expectedLine)
+      ? expectedLine.replace(/\sbase:\d+(?=\s|$)/u, ' base:4')
+      : `${expectedLine} base:4`;
+  }
+  await expectEditorSource(page, new RegExp(`^${expectedLine}$`, 'mu'));
+  await expect(dialog).toHaveCount(0);
+  const savedSource = await readEditorSource(page);
+  expect(savedSource.split(/\r?\n/u).filter(line => line === expectedLine)).toHaveLength(1);
+  expect(savedSource).not.toMatch(/^chord C@kept\s*=/mu);
+  expect((await readFirstWorkspaceTab(page))!.revision).toBe(revisionBeforeSave + 1);
+}
+
+test('Chord Editor saves a selected preset immediately while its snapshot is held', async ({ page }) => {
+  await saveChordPresetWithHeldSnapshot(page, false);
+});
+
+test('Chord Editor keeps a base-fret edit after selecting a preset while its snapshot is held', async ({ page }) => {
+  await saveChordPresetWithHeldSnapshot(page, true);
+});
+
 test('Chord Editor replaces a prior draft when its session changes', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();

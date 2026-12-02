@@ -157,6 +157,7 @@ function selectPresetQuality(suffix: string): void {
 }
 
 function requestPresets(): void {
+  state.value.name = selectedRoot.value + selectedSuffix.value;
   send('chord.presets', { root: selectedRoot.value, suffix: selectedSuffix.value });
 }
 

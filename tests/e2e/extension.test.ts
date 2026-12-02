@@ -10,6 +10,87 @@ import { captureWorkbenchSnapshot, matchesWorkbenchSnapshot, restoreWorkbenchSna
 
 const settle = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+async function saveChordPresetWithHeldSnapshot(editBaseFret: boolean): Promise<void> {
+  const source = 'chord C = x57775 base:3\n| C |\n';
+  const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+  await showAndFocus(doc);
+  await vscode.commands.executeCommand('guitardsl.editChordDiagram', doc.uri, 'C');
+  const sourceVersion = doc.version;
+
+  await evaluateChordWebview<void>(`(() => {
+    const input = document.getElementById('chord-label');
+    input.value = 'kept';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  let originalChordLine = '';
+  for (let attempt = 0; attempt < 100 && !originalChordLine.includes('C@kept'); attempt++) {
+    originalChordLine = await evaluateChordWebview<string>('document.getElementById("dsl-line").textContent.trim()');
+    if (!originalChordLine.includes('C@kept')) await settle(20);
+  }
+  assert.match(originalChordLine, /^chord C@kept = /u, 'the existing voicing and new label are reflected before preset selection');
+
+  await evaluateChordWebview<void>(`(() => {
+    let release;
+    const promise = new Promise(resolve => { release = resolve; });
+    const gate = { promise, release, attemptIds: [], timeout: undefined };
+    gate.timeout = setTimeout(gate.release, 10000);
+    window.__issue203PresetDraftGate = gate;
+    window.__guitarDslHoldSharedSnapshotBeforeApply = snapshot => {
+      gate.attemptIds.push(snapshot.attemptId);
+      return gate.promise;
+    };
+    document.getElementById('btn-save').addEventListener('click', () => {
+      clearTimeout(gate.timeout);
+      gate.release();
+    }, { once: true });
+  })()`);
+  const waitForHeldAttempts = async (count: number): Promise<boolean> => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await evaluateChordWebview<number>('window.__issue203PresetDraftGate?.attemptIds.length ?? 0') >= count) return true;
+      await settle(20);
+    }
+    return false;
+  };
+  const clickPreset = async (selector: string, value: string): Promise<void> => {
+    await evaluateChordWebview<void>(`(() => {
+      const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(item => item.textContent.trim() === ${JSON.stringify(value)});
+      if (!button) throw new Error(${JSON.stringify(`${value} preset is unavailable`)});
+      button.click();
+    })()`);
+  };
+  await clickPreset('#preset-roots button', 'D');
+  assert.strictEqual(await waitForHeldAttempts(1), true, 'root selection is held before snapshot application');
+  await clickPreset('#preset-qualities button', 'm');
+  assert.strictEqual(await waitForHeldAttempts(2), true, 'quality selection is held before snapshot application');
+  if (editBaseFret) {
+    await evaluateChordWebview<void>(`document.getElementById('base-up').click()`);
+    assert.strictEqual(await waitForHeldAttempts(3), true, 'the base-fret update is pending before Save');
+    const draft = await evaluateChordWebview<{ name: string; label: string; base: string }>(`({
+      name: document.getElementById('chord-name').value,
+      label: document.getElementById('chord-label').value,
+      base: document.getElementById('base-fret').value
+    })`);
+    assert.deepStrictEqual(draft, { name: 'Dm', label: 'kept', base: '4' }, 'the complete latest draft is ready for Save');
+  }
+  assert.strictEqual(doc.version, sourceVersion, 'draft selections have not edited the source before Save');
+  await evaluateChordWebview<void>(`document.getElementById('btn-save').click()`);
+
+  let expectedLine = originalChordLine.replace(/^chord C@kept/u, 'chord Dm@kept');
+  if (editBaseFret) {
+    expectedLine = /\sbase:\d+(?=\s|$)/u.test(expectedLine)
+      ? expectedLine.replace(/\sbase:\d+(?=\s|$)/u, ' base:4')
+      : `${expectedLine} base:4`;
+  }
+  for (let attempt = 0; attempt < 100 && !doc.getText().split(/\r?\n/u).includes(expectedLine); attempt++) await settle(50);
+  assert.strictEqual(doc.getText().split(/\r?\n/u).filter(line => line === expectedLine).length, 1,
+    `the selected name saves once with the latest draft (version=${doc.version}, source=${doc.getText()})`);
+  assert.strictEqual(doc.version, sourceVersion + 1, 'the completed Save creates exactly one source edit');
+  await evaluateChordWebview<void>(`(() => {
+    delete window.__guitarDslHoldSharedSnapshotBeforeApply;
+    delete window.__issue203PresetDraftGate;
+  })()`);
+}
+
 if (process.env.GUITARDSL_E2E_NATIVE_CAPO_CAPTURE === '1') {
   suite('Native Capo menu evidence capture', () => {
     test('captures the open native Capo menu and restores focus with Escape', async function () {
@@ -6936,6 +7017,16 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       delete window.__guitarDslHoldSharedSnapshotBeforeApply;
       delete window.__issue203ChordDraftGate;
     })()`);
+  });
+
+  test('Chord Editor saves a selected preset immediately while its snapshot is held', async function () {
+    this.timeout(30000);
+    await saveChordPresetWithHeldSnapshot(false);
+  });
+
+  test('Chord Editor keeps a base-fret edit after selecting a preset while its snapshot is held', async function () {
+    this.timeout(30000);
+    await saveChordPresetWithHeldSnapshot(true);
   });
 
   test('Edit chord diagram command should open the editor panel', async () => {
