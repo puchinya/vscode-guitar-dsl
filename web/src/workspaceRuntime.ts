@@ -517,6 +517,7 @@ function releasePreviewAudioLock(purpose: 'reload' | 'bfcache' | 'close'): void 
   previewLeaseStateRevision += 1;
   previewLeaseStateAcknowledged = undefined;
   sendPreviewProgressionAudioLeaseState();
+  flushPendingPreviewDocumentUpdate();
 }
 
 function capturePageCacheBaseline(): void {
