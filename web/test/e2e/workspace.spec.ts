@@ -4541,9 +4541,9 @@ test('Issue #178 workspace polish: panels, splitters, menus, Explorer localizati
   await expect(page.locator('#file-items')).toContainText('Issue 178 replacement.guitardsl');
   await expect(page.locator('#file-items')).not.toContainText('Issue 178 replacement.gdsl');
   await expect(snackbar).toHaveText('ローカル楽譜を作成しました。');
-  await page.waitForTimeout(3_500);
+  await page.waitForTimeout(2_000);
   await expect(snackbar).toBeVisible();
-  await expect(snackbar).toHaveCount(0, { timeout: 5_000 });
+  await expect(snackbar).toHaveCount(0, { timeout: 3_000 });
 });
 
 test('center splitter hover matches the other splitters and the dark view separator is gray', async ({ page }) => {
@@ -8814,6 +8814,7 @@ test('keeps edits made during Save as upload in the original tab', async ({ page
 
   const newerSource = 'title: Newer local changes\n';
   await editor.fill(newerSource);
+  await expectEditorSource(page, newerSource);
   await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
   releaseUpload();
   await expect(page.getByRole('tab', { name: 'Song (local copy).guitardsl' })).toBeVisible();
