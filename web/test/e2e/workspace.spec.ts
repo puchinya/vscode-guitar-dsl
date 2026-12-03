@@ -1935,8 +1935,10 @@ test('IME composition keeps the selected document open when close is requested',
 test('renders the flat Welcome in both locales and themes without narrow-screen overflow', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/?welcome=1');
+  await waitForWorkspaceReady(page);
   const chooseSetting = async (name: string) => {
     await page.locator('#settings-button').click();
+    await expect(page.locator('#settings-menu')).toBeVisible();
     await page.getByRole('menuitemradio', { name, exact: true }).click();
   };
 

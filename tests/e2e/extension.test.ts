@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { activateInspectorControlWithKeyboard, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateChordWebview, evaluateInspectorWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
-import { ensureWorkbenchTestHostWindowFocused, getWorkbenchFocusTrace, isDocumentActiveInColumn, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
+import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, getWorkbenchFocusTrace, isDocumentActiveInColumn, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
 import { captureWorkbenchSnapshot, matchesWorkbenchSnapshot, restoreWorkbenchSnapshot, withWorkbenchSnapshotRestored } from './workbenchState';
 
 const settle = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -534,32 +534,55 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.ok(initial.nextChord, 'the fixed next-chord panel remains present');
       assert.ok(initial.horizontalOverflow <= 1, `Compact page has no horizontal overflow: ${JSON.stringify(initial)}`);
       assert.strictEqual(initial.guideModeClass, false, 'Compact does not depend on a mode class');
+      assert.strictEqual(typeof initial.collapsed, 'boolean', 'the starting guide collapse state is readable');
 
-      await evaluatePreviewWebview<void>(`(() => {
-        const grid = document.getElementById('practice-guide-grid');
-        grid.value = '16'; grid.dispatchEvent(new Event('change', { bubbles: true }));
-        document.getElementById('practice-guide-melody-toggle').click();
-        document.getElementById('practice-guide-diagrams-toggle').click();
-      })()`);
-      await settle(120);
-      const controls = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify({
-        grid: document.getElementById('practice-guide-grid').value,
-        melody: document.getElementById('practice-guide-melody-toggle').getAttribute('aria-pressed'),
-        diagrams: document.getElementById('practice-guide-diagrams-toggle').getAttribute('aria-pressed')
-      })`));
-      assert.deepStrictEqual(controls, { grid: '16', melody: 'false', diagrams: 'false' });
+      const setGuideCollapsed = async (expected: boolean): Promise<void> => {
+        const readState = async (): Promise<{ collapsed: boolean; height: number }> => JSON.parse(
+          await evaluatePreviewWebview<string>(`JSON.stringify({
+            collapsed: document.body.classList.contains('guide-collapsed'),
+            height: document.getElementById('practice-guide-panel').getBoundingClientRect().height
+          })`)
+        );
+        if ((await readState()).collapsed !== expected) {
+          await evaluatePreviewWebview<void>(`document.getElementById('practice-guide-collapse').click()`);
+        }
+        for (let attempt = 0; attempt < 50; attempt++) {
+          const state = await readState();
+          if (state.collapsed === expected && (!expected || state.height === 42)) return;
+          await settle(20);
+        }
+        assert.fail(`Practice guide did not settle to collapsed=${expected}`);
+      };
 
-      await evaluatePreviewWebview<void>(`document.getElementById('practice-guide-compact-next').click()`);
-      await settle(80);
-      assert.match(await evaluatePreviewWebview<string>(`document.getElementById('practice-guide-compact-range').textContent`), /^3–6\/6$/);
-      await evaluatePreviewWebview<void>(`document.getElementById('practice-guide-collapse').click()`);
-      await settle(100);
-      assert.strictEqual(await evaluatePreviewWebview<number>(`document.getElementById('practice-guide-panel').getBoundingClientRect().height`), 42);
-      await evaluatePreviewWebview<void>(`document.getElementById('practice-guide-collapse').click()`);
-      await settle(100);
-      assert.strictEqual(await evaluatePreviewWebview<boolean>(`document.body.classList.contains('guide-collapsed')`), false,
-        'expanding returns to the same Compact-only guide');
-      assert.strictEqual(doc.getText(), source, 'guide controls do not modify the score');
+      try {
+        await setGuideCollapsed(false);
+        await settle(100);
+        await evaluatePreviewWebview<void>(`(() => {
+          const grid = document.getElementById('practice-guide-grid');
+          grid.value = '16'; grid.dispatchEvent(new Event('change', { bubbles: true }));
+          document.getElementById('practice-guide-melody-toggle').click();
+          document.getElementById('practice-guide-diagrams-toggle').click();
+        })()`);
+        await settle(120);
+        const controls = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify({
+          grid: document.getElementById('practice-guide-grid').value,
+          melody: document.getElementById('practice-guide-melody-toggle').getAttribute('aria-pressed'),
+          diagrams: document.getElementById('practice-guide-diagrams-toggle').getAttribute('aria-pressed')
+        })`));
+        assert.deepStrictEqual(controls, { grid: '16', melody: 'false', diagrams: 'false' });
+
+        await evaluatePreviewWebview<void>(`document.getElementById('practice-guide-compact-next').click()`);
+        await settle(80);
+        assert.match(await evaluatePreviewWebview<string>(`document.getElementById('practice-guide-compact-range').textContent`), /^3–6\/6$/);
+        await setGuideCollapsed(true);
+        assert.strictEqual(await evaluatePreviewWebview<number>(`document.getElementById('practice-guide-panel').getBoundingClientRect().height`), 42);
+        await setGuideCollapsed(false);
+        assert.strictEqual(await evaluatePreviewWebview<boolean>(`document.body.classList.contains('guide-collapsed')`), false,
+          'expanding returns to the same Compact-only guide');
+        assert.strictEqual(doc.getText(), source, 'guide controls do not modify the score');
+      } finally {
+        await setGuideCollapsed(initial.collapsed);
+      }
     });
   });
 
@@ -6769,65 +6792,109 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
   });
 
   test('Preview keeps the unchanged sibling page SVG node across a document update', async () => {
-    const source = `title: Stable sibling page\n\n[Verse]\n${Array.from({ length: 12 }, () => 'C | G | Am | F |').join('\n')}\n`;
-    const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
-    await showAndFocus(doc);
-    await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
-    await waitForPreviewDocument();
-    const probe = require('../../previewCapo').previewLifecycleProbe as { generation: number };
-    const waitForGeneration = async (previous: number): Promise<void> => {
-      for (let attempt = 0; attempt < 100 && probe.generation <= previous; attempt++) await settle(20);
-      assert.ok(probe.generation > previous, 'Preview rerenders the changed score');
-    };
-    const svgCount = await evaluatePreviewWebview<number>('document.querySelectorAll(".spread-sheet svg.sheet-svg").length', doc.uri.toString());
-    assert.ok(svgCount > 1, `the fixture renders multiple pages (${svgCount})`);
-    await evaluatePreviewWebview<void>(`window.__issue203StableSiblingPage = document.querySelectorAll('.spread-sheet svg.sheet-svg')[1]`, doc.uri.toString());
-    await evaluatePreviewWebview<void>(`(() => {
-      const doc = document;
-      const root = document.querySelector('#surface-root');
-      const trace = { root, sampling: true, documentOpenCount: 0, frames: [] };
-      const originalOpen = doc.open.bind(doc);
-      Object.defineProperty(doc, 'open', { configurable: true, value: (...args) => {
-        trace.documentOpenCount += 1;
-        return originalOpen(...args);
-      } });
-      const sample = () => {
-        if (!trace.sampling) return;
-        trace.frames.push({ hasSvg: Boolean(root && root.querySelector('.sheet-pages-wrapper svg.sheet-svg')),
-          svgCount: document.querySelectorAll('.spread-sheet svg.sheet-svg').length,
-          attemptId: document.body.dataset.previewAttemptId ?? null,
-          revision: document.body.dataset.previewRevision ?? null });
-        if (trace.frames.length < 240) requestAnimationFrame(sample);
-        else trace.sampling = false;
+    await withWorkbenchSnapshotRestored(async () => {
+      const source = `title: Stable sibling page\n\n[Verse]\n${Array.from({ length: 12 }, () => 'C | G | Am | F |').join('\n')}\n`;
+      const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+      await showAndFocus(doc);
+      await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+      await waitForPreviewDocument();
+      const previewGroup = vscode.window.tabGroups.all.find(group => group.tabs.some(tab =>
+        tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('guitardslPreview')));
+      assert.ok(previewGroup, 'the Preview Webview has an editor group');
+      assert.ok(previewGroup.activeTab?.input instanceof vscode.TabInputWebview
+        && previewGroup.activeTab.input.viewType.includes('guitardslPreview'),
+      'the Preview Webview is the visible tab while the test samples animation frames');
+      await focusEditorGroup(previewGroup.viewColumn);
+
+      const probe = require('../../previewCapo').previewLifecycleProbe as { generation: number };
+      const waitForGeneration = async (previous: number): Promise<void> => {
+        for (let attempt = 0; attempt < 100 && probe.generation <= previous; attempt++) await settle(20);
+        assert.ok(probe.generation > previous, 'Preview rerenders the changed score');
       };
-      window.__issue203VscodeFrameTrace = { trace, originalOpen, sample };
-      requestAnimationFrame(sample);
-    })()`, doc.uri.toString());
-    const previousGeneration = probe.generation;
-    const edit = new vscode.WorkspaceEdit();
-    edit.replace(doc.uri, new vscode.Range(3, 0, 3, 1), 'D');
-    assert.ok(await vscode.workspace.applyEdit(edit), 'the first page chord is edited');
-    await waitForGeneration(previousGeneration);
-    await waitForPreviewIdentity({ documentUri: doc.uri.toString(), documentVersion: doc.version,
-      previewGeneration: probe.generation });
-    const sameNode = await evaluatePreviewWebview<boolean>(
-      `window.__issue203StableSiblingPage === document.querySelectorAll('.spread-sheet svg.sheet-svg')[1]`, doc.uri.toString());
-    assert.strictEqual(sameNode, true, 'the unchanged second-page SVG retains its exact DOM identity in the VS Code host');
-    const frameTrace = JSON.parse(await evaluatePreviewWebview<string>(`(() => {
-      const state = window.__issue203VscodeFrameTrace;
-      state.trace.sampling = false;
-      Object.defineProperty(document, 'open', { configurable: true, value: state.originalOpen });
-      return JSON.stringify({ sameRoot: state.trace.root === document.querySelector('#surface-root'),
-        documentOpenCount: state.trace.documentOpenCount, frames: state.trace.frames });
-    })()`, doc.uri.toString())) as { sameRoot: boolean; documentOpenCount: number;
-      frames: { hasSvg: boolean; svgCount: number; attemptId: string | null; revision: string | null }[] };
-    assert.strictEqual(frameTrace.sameRoot, true);
-    assert.strictEqual(frameTrace.documentOpenCount, 0);
-    assert.ok(frameTrace.frames.length > 2, `the VS Code trace samples consecutive frames (${frameTrace.frames.length})`);
-    await fs.writeFile(path.resolve(__dirname, '../../../docs/status/evidence/issue-203/preview-vscode-frame-trace.json'),
-      JSON.stringify(frameTrace, null, 2) + '\n');
-    assert.ok(frameTrace.frames.every(frame => frame.hasSvg),
-      `the Preview SVG remains present in every sampled VS Code frame: ${JSON.stringify(frameTrace.frames.filter(frame => !frame.hasSvg))}`);
+      const svgCount = await evaluatePreviewWebview<number>('document.querySelectorAll(".spread-sheet svg.sheet-svg").length', doc.uri.toString());
+      assert.ok(svgCount > 1, `the fixture renders multiple pages (${svgCount})`);
+      await evaluatePreviewWebview<void>(`window.__issue203StableSiblingPage = document.querySelectorAll('.spread-sheet svg.sheet-svg')[1]`, doc.uri.toString());
+      await evaluatePreviewWebview<void>(`(() => {
+        const doc = document;
+        const root = document.querySelector('#surface-root');
+        const trace = { root, sampling: true, documentOpenCount: 0, frames: [] };
+        const originalOpen = doc.open.bind(doc);
+        Object.defineProperty(doc, 'open', { configurable: true, value: (...args) => {
+          trace.documentOpenCount += 1;
+          return originalOpen(...args);
+        } });
+        const sample = () => {
+          if (!trace.sampling) return;
+          trace.frames.push({ hasSvg: Boolean(root && root.querySelector('.sheet-pages-wrapper svg.sheet-svg')),
+            svgCount: document.querySelectorAll('.spread-sheet svg.sheet-svg').length,
+            attemptId: document.body.dataset.previewAttemptId ?? null,
+            revision: document.body.dataset.previewRevision ?? null });
+          if (trace.frames.length < 240) requestAnimationFrame(sample);
+          else trace.sampling = false;
+        };
+        window.__issue203VscodeFrameTrace = { trace, originalOpen, sample };
+        requestAnimationFrame(sample);
+      })()`, doc.uri.toString());
+
+      try {
+        let initialFrameCount = 0;
+        for (let attempt = 0; attempt < 100; attempt++) {
+          initialFrameCount = await evaluatePreviewWebview<number>(
+            'window.__issue203VscodeFrameTrace.trace.frames.length', doc.uri.toString());
+          if (initialFrameCount >= 2) break;
+          await settle(20);
+        }
+        assert.ok(initialFrameCount >= 2,
+          `the visible VS Code Preview produces frames before the edit (${initialFrameCount})`);
+        const initialRevision = await evaluatePreviewWebview<string | null>(
+          'window.__issue203VscodeFrameTrace.trace.frames.at(-1)?.revision ?? null', doc.uri.toString());
+        assert.ok(initialRevision, 'the initial frame records its applied snapshot revision');
+
+        const previousGeneration = probe.generation;
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(doc.uri, new vscode.Range(3, 0, 3, 1), 'D');
+        assert.ok(await vscode.workspace.applyEdit(edit), 'the first page chord is edited');
+        await waitForGeneration(previousGeneration);
+        await waitForPreviewIdentity({ documentUri: doc.uri.toString(), documentVersion: doc.version,
+          previewGeneration: probe.generation });
+        const sameNode = await evaluatePreviewWebview<boolean>(
+          `window.__issue203StableSiblingPage === document.querySelectorAll('.spread-sheet svg.sheet-svg')[1]`, doc.uri.toString());
+        assert.strictEqual(sameNode, true, 'the unchanged second-page SVG retains its exact DOM identity in the VS Code host');
+        let updatedRevisionSampled = false;
+        for (let attempt = 0; attempt < 100; attempt++) {
+          updatedRevisionSampled = await evaluatePreviewWebview<boolean>(
+            `window.__issue203VscodeFrameTrace.trace.frames.some(frame => frame.revision !== ${JSON.stringify(initialRevision)})`,
+            doc.uri.toString());
+          if (updatedRevisionSampled) break;
+          await settle(20);
+        }
+        assert.strictEqual(updatedRevisionSampled, true,
+          'the trace samples a rendered frame after the document update');
+
+        const frameTrace = JSON.parse(await evaluatePreviewWebview<string>(`(() => {
+          const state = window.__issue203VscodeFrameTrace;
+          state.trace.sampling = false;
+          Object.defineProperty(document, 'open', { configurable: true, value: state.originalOpen });
+          return JSON.stringify({ sameRoot: state.trace.root === document.querySelector('#surface-root'),
+            documentOpenCount: state.trace.documentOpenCount, frames: state.trace.frames });
+        })()`, doc.uri.toString())) as { sameRoot: boolean; documentOpenCount: number;
+          frames: { hasSvg: boolean; svgCount: number; attemptId: string | null; revision: string | null }[] };
+        assert.strictEqual(frameTrace.sameRoot, true);
+        assert.strictEqual(frameTrace.documentOpenCount, 0);
+        assert.ok(frameTrace.frames.length > 2, `the VS Code trace samples consecutive frames (${frameTrace.frames.length})`);
+        assert.ok(frameTrace.frames.every(frame => frame.hasSvg),
+          `the Preview SVG remains present in every sampled VS Code frame: ${JSON.stringify(frameTrace.frames.filter(frame => !frame.hasSvg))}`);
+        await fs.writeFile(path.resolve(__dirname, '../../../docs/status/evidence/issue-203/preview-vscode-frame-trace.json'),
+          JSON.stringify(frameTrace, null, 2) + '\n');
+      } finally {
+        await evaluatePreviewWebview<void>(`(() => {
+          const state = window.__issue203VscodeFrameTrace;
+          if (!state) return;
+          state.trace.sampling = false;
+          Object.defineProperty(document, 'open', { configurable: true, value: state.originalOpen });
+        })()`, doc.uri.toString());
+      }
+    });
   });
 
   test('VS Code surface host challenges new epochs and never reaccepts a retired epoch', async () => {

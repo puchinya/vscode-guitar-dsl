@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import * as vscode from 'vscode';
 import { evaluatePreviewWebview, inspectWorkbenchLayout, resizeActiveEditorGroupToWidth, waitForPreviewDocument } from './screenshotCapture';
-import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, recordFocusTrace } from './workbenchFocus';
+import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
 
 type TabState = {
   key: string;
@@ -305,12 +305,7 @@ async function restoreActiveEditor(snapshot: WorkbenchSnapshot): Promise<void> {
     const uri = vscode.Uri.parse(snapshot.activeTextEditor.uri);
     const document = vscode.workspace.textDocuments.find(item => item.uri.toString() === snapshot.activeTextEditor!.uri)
       ?? await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document, {
-      viewColumn: snapshot.activeTextEditor.column,
-      preview: false,
-      preserveFocus: false
-    });
-    await focusEditorGroup(snapshot.activeTextEditor.column);
+    await showAndFocusDocument(document, snapshot.activeTextEditor.column);
     return;
   }
   if (snapshot.previewUri && snapshot.tabs.some(tab => tab.active && tab.previewUri === snapshot.previewUri)) {
@@ -355,7 +350,6 @@ export async function restoreWorkbenchSnapshot(snapshot: WorkbenchSnapshot): Pro
     await restorePreviewPracticeState(snapshot.previewPracticeEnabled);
   }
   await restoreSecondGroupWidth(snapshot);
-  await restoreActiveEditor(snapshot);
 
   const actualGroups = [...vscode.window.tabGroups.all].map(group => group.viewColumn).sort((a, b) => a - b);
   const expectedGroups = [...snapshot.groupColumns].sort((a, b) => a - b);
@@ -389,6 +383,9 @@ export async function restoreWorkbenchSnapshot(snapshot: WorkbenchSnapshot): Pro
   if (visible.length !== expectedVisible.length || visible.some((item, index) => item !== expectedVisible[index])) {
     throw new Error('Visible text editors differ from their initial state after P136');
   }
+  // Run focus restoration after every asynchronous workbench/Webview check so
+  // those checks cannot leave a late focus change behind the cleanup.
+  await restoreActiveEditor(snapshot);
   const activeGroup = vscode.window.tabGroups.activeTabGroup;
   const activeTabKey = activeGroup.activeTab ? tabKey(activeGroup.activeTab, activeGroup) : undefined;
   const activeTextEditor = vscode.window.activeTextEditor;
