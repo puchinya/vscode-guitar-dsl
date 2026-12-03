@@ -17,7 +17,7 @@ function formatPlaybackTime(value: number): string {
 </script>
 
 <template>
-  <div class="toolbar-transport" role="group" :aria-label="state.label" :data-playback-available="String(state.available)" :data-playback-locked="String(state.locked === true)" :data-playback-busy="String(state.busy === true)">
+  <div class="toolbar-transport" role="group" :aria-label="state.label" :data-playback-available="String(state.available)" :data-playback-locked="String(state.locked === true)" :data-playback-busy="String(state.busy === true)" :data-counting-in="String(state.countingIn)">
     <button class="playback-control-btn" id="btn-play" type="button" :title="labels.play" :aria-label="labels.play" :disabled="!state.available || state.busy || state.locked" @click="emit('action', 'playback.play')"><span class="transport-glyph" aria-hidden="true">▶</span></button>
     <button class="playback-control-btn" id="btn-pause" type="button" :title="labels.pause" :aria-label="labels.pause" :disabled="!state.playing || state.busy || state.locked" @click="emit('action', 'playback.pause')"><span aria-hidden="true">Ⅱ</span></button>
     <button class="playback-control-btn" id="btn-stop" type="button" :title="labels.stop" :aria-label="labels.stop" :disabled="!state.playing && !state.busy" @click="emit('action', 'playback.stop')"><span aria-hidden="true">■</span></button>

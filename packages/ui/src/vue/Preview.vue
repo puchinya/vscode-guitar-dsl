@@ -10,10 +10,22 @@ import PracticeGuide from './PracticeGuide.vue';
 import type { PlaybackControlState } from './runtime/playback';
 import { PreviewPlaybackController } from './runtime/previewPlayback';
 import { PreviewPlaybackOverlay } from './runtime/previewPlaybackOverlay';
+import { resolveScoreMeasureOccurrence } from './runtime/practiceOccurrences';
+
+type PracticeLoopMode = 'off' | 'measure' | 'section' | 'ab';
+interface PracticeLoopPoint { readonly occurrenceIndex: number; readonly scoreSeconds: number }
+interface PracticeLoopState {
+  readonly mode: PracticeLoopMode;
+  readonly selectedOccurrenceIndex?: number;
+  readonly selectedScoreSeconds?: number;
+  readonly range?: { readonly startSeconds: number; readonly endSeconds?: number };
+  readonly abStart?: PracticeLoopPoint;
+  readonly abEnd?: PracticeLoopPoint;
+}
 
 const props = defineProps<{ snapshot: PreviewSnapshot; playbackOwner: 'vscode' | 'web'; invalidated?: boolean; preferences?: PreviewPreferences }>();
 const emit = defineEmits<{ action: [value: SurfaceAction]; preferencesChange: [value: PreviewPreferences] }>();
-const playbackControls = ref<PlaybackControlState>({ playing: false, available: false, locked: true,
+const playbackControls = ref<PlaybackControlState>({ playing: false, countingIn: false, available: false, locked: true,
   overlayVisible: false, label: props.snapshot.labels.playback ?? 'Playback', position: 0, duration: 0 });
 const playbackData = computed(() => (props.snapshot.playback ?? {}) as unknown as PlaybackHtmlData);
 const playbackDataJson = computed(() => JSON.stringify(playbackData.value));
@@ -52,14 +64,11 @@ const surfaceSuspended = ref(false);
 let snapshotInvalidated = false;
 let invalidationStopPromise: Promise<boolean> = Promise.resolve(true);
 const editRejectedAsReadOnly = ref(false);
-const selectedMeasureIndex = ref<number | undefined>();
-const practiceLoopStart = ref<number | undefined>();
-const practiceLoopEnd = ref<number | undefined>();
+const practiceLoopState = ref<PracticeLoopState>({ mode: 'off' });
 const displayMode = ref<'single' | 'spread' | 'web'>(preferenceDefaults.currentMode);
 const countInEnabled = ref(preferenceDefaults.countInEnabled);
 const metronomeEnabled = ref(preferenceDefaults.metronomeEnabled);
 const practiceSpeed = ref(preferenceDefaults.practiceSpeed);
-const practiceLoopMode = ref('off');
 const followEnabled = ref(preferenceDefaults.followEnabled);
 const guideState = ref({ collapsed: preferenceDefaults.guideCollapsed,
   melodyVisible: preferenceDefaults.guideMelodyVisible, diagramsVisible: preferenceDefaults.guideDiagramsVisible,
@@ -120,6 +129,80 @@ function requirePractice(): boolean {
   return true;
 }
 
+function commitPracticeLoop(next: PracticeLoopState, notice?: string): boolean {
+  const accepted = playback.setPracticeLoopRange(next.range?.startSeconds, next.range?.endSeconds);
+  if (!accepted) return false;
+  practiceLoopState.value = next;
+  if (notice !== undefined) announcePractice(notice);
+  return true;
+}
+
+function currentOccurrence(): PlaybackHtmlData['occurrences'][number] | undefined {
+  return occurrenceAtScoreTime(playback.currentPosition());
+}
+
+function occurrenceForLoopMode(): PlaybackHtmlData['occurrences'][number] | undefined {
+  const occurrences = playbackData.value.occurrences ?? [];
+  const selected = occurrences.find(item => item.occurrenceIndex === practiceLoopState.value.selectedOccurrenceIndex);
+  return selected ?? currentOccurrence();
+}
+
+function applyOccurrenceLoop(mode: 'measure' | 'section', selected: PlaybackHtmlData['occurrences'][number]): boolean {
+  const occurrences = playbackData.value.occurrences ?? [];
+  let firstIndex = occurrences.findIndex(item => item.occurrenceIndex === selected.occurrenceIndex);
+  if (firstIndex < 0) return false;
+  let lastIndex = firstIndex;
+  if (mode === 'section') {
+    const sectionName = selected.sectionName?.trim();
+    if (!sectionName) {
+      announcePractice(playbackData.value.labels.practiceUnnamedSection || playbackData.value.labels.practiceInvalidEnd);
+      return false;
+    }
+    while (firstIndex > 0 && occurrences[firstIndex - 1].sectionName === selected.sectionName) firstIndex--;
+    while (lastIndex + 1 < occurrences.length && occurrences[lastIndex + 1].sectionName === selected.sectionName) lastIndex++;
+  }
+  const first = occurrences[firstIndex];
+  const last = occurrences[lastIndex];
+  const next: PracticeLoopState = {
+    mode,
+    selectedOccurrenceIndex: selected.occurrenceIndex,
+    selectedScoreSeconds: selected.startSeconds,
+    range: { startSeconds: first.startSeconds, endSeconds: last.startSeconds + last.durationSeconds }
+  };
+  return commitPracticeLoop(next, playbackData.value.labels.practiceLoopSet);
+}
+
+function selectOccurrence(occurrence: PlaybackHtmlData['occurrences'][number], scoreSeconds: number): void {
+  if (practiceLoopState.value.mode === 'measure' || practiceLoopState.value.mode === 'section') {
+    applyOccurrenceLoop(practiceLoopState.value.mode, occurrence);
+    return;
+  }
+  practiceLoopState.value = {
+    ...practiceLoopState.value,
+    selectedOccurrenceIndex: occurrence.occurrenceIndex,
+    selectedScoreSeconds: scoreSeconds
+  };
+}
+
+function selectMeasure(payload: Record<string, unknown> | undefined): void {
+  const occurrences = playbackData.value.occurrences ?? [];
+  const measureIndex = payload?.measureIndex;
+  if (!Number.isSafeInteger(measureIndex)) return;
+  const directOccurrenceIndex = payload?.occurrenceIndex;
+  const directOccurrence = Number.isSafeInteger(directOccurrenceIndex)
+    ? occurrences.find(item => item.occurrenceIndex === directOccurrenceIndex
+      && item.measureIndex === measureIndex)
+    : undefined;
+  const occurrence = directOccurrence ?? resolveScoreMeasureOccurrence(occurrences, Number(measureIndex),
+    playback.currentPosition(), practiceLoopState.value.selectedOccurrenceIndex);
+  if (!occurrence) return;
+  const requestedSeconds = Number(payload?.scoreSeconds);
+  const scoreSeconds = Number.isFinite(requestedSeconds)
+    ? Math.max(occurrence.startSeconds, Math.min(occurrence.startSeconds + occurrence.durationSeconds, requestedSeconds))
+    : occurrence.startSeconds;
+  selectOccurrence(occurrence, scoreSeconds);
+}
+
 function action(command: string, payload?: Record<string, unknown>): void {
   if (surfaceSuspended.value) {
     const audioLeaseActive = Boolean(activeLeaseId) || activeLockIds.length > 0;
@@ -127,6 +210,7 @@ function action(command: string, payload?: Record<string, unknown>): void {
     if (snapshotInvalidated || !audioLeaseActive || !safeDuringAudioLease.includes(command)) return;
   }
   if (props.snapshot.progressionPresentation && command === 'preview.mode') return;
+  if (command === 'preview.measureSelect') { selectMeasure(payload); return; }
   if (command === 'playback.play') {
     if (!playbackControls.value.available) announcePractice(playbackData.value.labels.practiceUnavailable || playbackData.value.labels.audioUnavailable);
     else { announcePractice(''); void playback.play(); }
@@ -136,38 +220,35 @@ function action(command: string, payload?: Record<string, unknown>): void {
   if (command === 'playback.stop') { playback.stop(); announcePractice(''); return; }
   if (command === 'practice.setLoopStart') {
     if (!requirePractice()) return;
-    const position = playbackControls.value.position ?? 0;
-    practiceLoopStart.value = position;
-    practiceLoopEnd.value = undefined;
-    practiceLoopMode.value = 'ab';
-    playback.setPracticeLoopRange(position);
-    announcePractice(playbackData.value.labels.practiceASet);
+    const point = { occurrenceIndex: currentOccurrence()?.occurrenceIndex ?? -1, scoreSeconds: playback.currentPosition() };
+    if (point.occurrenceIndex < 0 || !commitPracticeLoop({
+      mode: 'ab', selectedOccurrenceIndex: point.occurrenceIndex, selectedScoreSeconds: point.scoreSeconds,
+      range: { startSeconds: point.scoreSeconds }, abStart: point
+    }, playbackData.value.labels.practiceASet)) announcePractice(playbackData.value.labels.practiceUnavailable);
     return;
   }
   if (command === 'practice.setLoopEnd') {
     if (!requirePractice()) return;
-    if (practiceLoopStart.value === undefined) {
+    const start = practiceLoopState.value.abStart;
+    if (!start) {
       announcePractice(playbackData.value.labels.practiceARequired);
       return;
     }
-    const position = playbackControls.value.position ?? 0;
-    if (position <= practiceLoopStart.value) {
+    const end = { occurrenceIndex: currentOccurrence()?.occurrenceIndex ?? -1, scoreSeconds: playback.currentPosition() };
+    if (end.occurrenceIndex < 0 || end.scoreSeconds <= start.scoreSeconds) {
       announcePractice(playbackData.value.labels.practiceInvalidEnd);
       return;
     }
-    practiceLoopEnd.value = position;
-    practiceLoopMode.value = 'ab';
-    playback.setPracticeLoopRange(practiceLoopStart.value, position);
-    announcePractice(playbackData.value.labels.practiceLoopSet);
+    if (!commitPracticeLoop({ mode: 'ab', selectedOccurrenceIndex: end.occurrenceIndex,
+      selectedScoreSeconds: end.scoreSeconds, range: { startSeconds: start.scoreSeconds, endSeconds: end.scoreSeconds },
+      abStart: start, abEnd: end }, playbackData.value.labels.practiceLoopSet)) {
+      announcePractice(playbackData.value.labels.practiceInvalidEnd);
+    }
     return;
   }
   if (command === 'practice.clearLoop') {
     if (!requirePractice()) return;
-    practiceLoopStart.value = undefined;
-    practiceLoopEnd.value = undefined;
-    practiceLoopMode.value = 'off';
-    playback.setPracticeLoop();
-    announcePractice(playbackData.value.labels.practiceLoopCleared);
+    commitPracticeLoop({ mode: 'off' }, playbackData.value.labels.practiceLoopCleared);
     return;
   }
   if (command === 'preview.displayMode' && (payload?.value === 'single' || payload?.value === 'spread' || payload?.value === 'web')) {
@@ -200,40 +281,29 @@ function action(command: string, payload?: Record<string, unknown>): void {
   if (command === 'practice.loopMode' && typeof payload?.value === 'string') {
     if (!requirePractice()) return;
     if (!['off', 'measure', 'section', 'ab'].includes(payload.value)) return;
-    if (payload.value === 'ab' && practiceLoopStart.value === undefined) {
-      practiceLoopMode.value = 'ab';
-      announcePractice(playbackData.value.labels.practiceARequired);
+    const mode = payload.value as PracticeLoopMode;
+    if (mode === 'ab') {
+      const { abStart, abEnd } = practiceLoopState.value;
+      if (!abStart || !abEnd) {
+        announcePractice(playbackData.value.labels.practiceARequired);
+        return;
+      }
+      if (!commitPracticeLoop({ ...practiceLoopState.value, mode: 'ab',
+        range: { startSeconds: abStart.scoreSeconds, endSeconds: abEnd.scoreSeconds } },
+      playbackData.value.labels.practiceLoopSet)) announcePractice(playbackData.value.labels.practiceInvalidEnd);
       return;
     }
-    practiceLoopMode.value = payload.value;
-    if (payload.value === 'off') {
-      practiceLoopStart.value = undefined;
-      practiceLoopEnd.value = undefined;
-      playback.setPracticeLoop();
-      announcePractice(playbackData.value.labels.practiceLoopCleared);
-    } else if (payload.value === 'ab') {
-      if (practiceLoopEnd.value === undefined || !playback.setPracticeLoopRange(practiceLoopStart.value, practiceLoopEnd.value)) {
-        announcePractice(playbackData.value.labels.practiceARequired);
-      }
+    if (mode === 'off') {
+      commitPracticeLoop({ mode: 'off' }, playbackData.value.labels.practiceLoopCleared);
+      return;
     }
-    else if (payload.value === 'measure' || payload.value === 'section') {
-      const selectedOccurrence = selectedMeasureIndex.value === undefined
-        ? occurrenceAtScoreTime(playbackControls.value.position ?? 0)
-        : playbackData.value.occurrences.find(item => item.measureIndex === selectedMeasureIndex.value);
-      if (!selectedOccurrence) { announcePractice(playbackData.value.labels.practiceUnavailable); return; }
-      const occurrences = playbackData.value.occurrences;
-      let firstIndex = occurrences.findIndex(item => item.occurrenceIndex === selectedOccurrence.occurrenceIndex);
-      let lastIndex = firstIndex;
-      if (payload.value === 'section') {
-        const sectionName = selectedOccurrence.sectionName?.trim();
-        if (!sectionName) { announcePractice(playbackData.value.labels.practiceInvalidEnd); return; }
-        while (firstIndex > 0 && occurrences[firstIndex - 1].sectionName === sectionName) firstIndex--;
-        while (lastIndex + 1 < occurrences.length && occurrences[lastIndex + 1].sectionName === sectionName) lastIndex++;
-      }
-      const first = occurrences[firstIndex];
-      const last = occurrences[lastIndex];
-      playback.setPracticeLoopRange(first.startSeconds, last.startSeconds + last.durationSeconds);
-      announcePractice('');
+    const selected = occurrenceForLoopMode();
+    if (!selected) {
+      announcePractice(playbackData.value.labels.practiceUnavailable);
+      return;
+    }
+    if (mode === 'measure' || mode === 'section') {
+      applyOccurrenceLoop(mode, selected);
     }
     return;
   }
@@ -410,11 +480,6 @@ function onPageShow(event: PageTransitionEvent): void {
 
 function onPagesAction(message: { command: string; payload?: Record<string, unknown> }): void {
   if (surfaceSuspended.value) return;
-  if (message.command === 'preview.measureSelect' && Number.isSafeInteger(message.payload?.measureIndex)) {
-    selectedMeasureIndex.value = Number(message.payload?.measureIndex);
-    if (practiceLoopMode.value === 'measure') playback.setPracticeLoop(selectedMeasureIndex.value, selectedMeasureIndex.value);
-    return;
-  }
   if (message.command === 'preview.bindingSelect' && typeof message.payload?.id === 'string') {
     selectedBindingId.value = message.payload.id;
     const selected = selectedBinding.value;
@@ -727,9 +792,7 @@ watch([
   selectedBindingId.value = '';
   editValue.value = '';
   editValueDirty.value = false;
-  selectedMeasureIndex.value = undefined;
-  practiceLoopStart.value = undefined;
-  practiceLoopEnd.value = undefined;
+  practiceLoopState.value = { mode: 'off' };
   melodyPointerGesture = undefined;
 }, { flush: 'sync', immediate: true });
 watch(() => props.snapshot, snapshot => {
@@ -877,7 +940,14 @@ onBeforeUnmount(() => {
         </select>
       </label>
       <label class="practice-control-label">{{ labels.practiceLoop }}
-        <select id="practice-loop" class="practice-select" :value="practiceLoopMode" :disabled="!playbackControls.available || snapshot.mode !== 'practice'" @change="action('practice.loopMode', { value: ($event.target as HTMLSelectElement).value })">
+        <select id="practice-loop" class="practice-select" :value="practiceLoopState.mode"
+          :data-selected-occurrence-index="practiceLoopState.selectedOccurrenceIndex ?? ''"
+          :data-selected-score-seconds="practiceLoopState.selectedScoreSeconds ?? ''"
+          :data-loop-start-seconds="practiceLoopState.range?.startSeconds ?? ''"
+          :data-loop-end-seconds="practiceLoopState.range?.endSeconds ?? ''"
+          :data-ab-start-occurrence-index="practiceLoopState.abStart?.occurrenceIndex ?? ''"
+          :data-ab-end-occurrence-index="practiceLoopState.abEnd?.occurrenceIndex ?? ''"
+          :disabled="!playbackControls.available || snapshot.mode !== 'practice'" @change="action('practice.loopMode', { value: ($event.target as HTMLSelectElement).value })">
           <option value="off">{{ labels.practiceLoopOff }}</option><option value="measure">{{ labels.practiceLoopMeasure }}</option>
           <option value="section">{{ labels.practiceLoopSection }}</option><option value="ab">{{ labels.practiceLoopAB }}</option>
         </select>

@@ -2,6 +2,35 @@
 
 基準は移行前 commit `8815ffec81c861b05ba35e3712a01c87519c67de`、修正対象は承認済み contract comment `7385067197`。以下は production Vue path と既存の Host 統合に対する確認結果である。PASS は記載した assertion の範囲に限る。
 
+## 追加レビュー指摘 #7394663180 の操作証拠
+
+| 指摘 | 操作・期待結果 | Web | VS Code | Controller / 補助証拠 | 判定 |
+|---|---|---|---|---|---|
+| 1. 反復 occurrence の選択を維持 | Guide が occurrence index・measure index・score seconds を送り、反復された同一小節の2回目を選択する。Measure loop はその occurrence の時間範囲を使い、Playback seek と Guide highlight も同じ occurrence を示す。Score click は現在または明示選択済み occurrence を維持する。 | `Issue #208 preserves repeated occurrence selection and commits Practice loops atomically in Web Preview` | `E2E-PM03 Practice loop state follows the selected repeated occurrence and rejects invalid changes atomically` | `tests/unit/practiceOccurrences.test.ts` の現在位置、明示選択、最近傍 occurrence の3条件 | **PASS** — 両 Host の実 Preview E2E と resolver unit で確認。 |
+| 2. 自然終了後の Seek | 終了表示中に duration 未満へ Seek すると ended から stopped へ移り、次の Play は Seek 位置から始まる。終了位置のまま Play した場合は従来どおり先頭再開し、Count-in は始めない。 | 同 Issue #208 Preview E2E の seek／play、全 Chromium/WebKit E2E | `E2E-PM03` 後の controller と同じ shared PreviewControls | `PreviewPlaybackController restores legacy transport timing` / `restarts from an explicit seek after natural end and preserves count-in cancellation rules` | **PASS** — duration 端、終了後の直接再生、終了後の Seek 再生を fake AudioContext で確認。 |
+| 3. Practice loop の原子的変更 | 名前のない Section と A 未指定の AB 要求は mode と range を変えない。Measure / 有効な Section は既存 A/B 点を消す。再生中に range を置換するときは、新しい range を適用する前の score time と比較する。 | `Issue #208 preserves repeated occurrence selection and commits Practice loops atomically in Web Preview` | `E2E-PM03 Practice loop state follows the selected repeated occurrence and rejects invalid changes atomically` | `captures score time before replacing the loop range while playback is active` | **PASS** — invalid rollback、named Section、valid Measure / Section、stale A/B clear、active-clock capture を確認。 |
+| 4. Count-in 状態と終了 | Count-in は stopped から始まるときのみ有効。ended からの直接 Play と paused resume では再開しない。非ゼロ Practice seek の score time は Count-in 中固定され、期限後は playing に切り替わる。Seek・speed change・Stop は予約音を取り消す。 | `PlaybackControls.vue` は共有 `countingIn` projection を `data-counting-in` に出力。Issue #208 playback E2E と npm test の Chromium/WebKit 全 suite | `PlaybackControls.vue` は同一 shared projection を VS Code Webview に出力。Issue #208 PM02/PM03 | `uses the selected occurrence count-in and skips it for a normal-mode seek or paused resume`; `restarts from an explicit seek after natural end and preserves count-in cancellation rules`; `cancels count-in when Seek, speed change, or Stop takes ownership of transport` | **PASS** — stopped / ended / paused、non-zero seek、Count-in 中の位置固定、終了後進行、解除操作を controller unit で確認。物理音声は対象外。 |
+
+## 承認済み Contract の受入証拠
+
+| 受入項目 | 証拠と結果 |
+|---|---|
+| 1. Component 対応表 | 下記の Preview、Playback、Guide、Inspector、Chord Editor および lifecycle 行で旧境界・Vue/Host 経路・実行結果を照合。**PASS**。 |
+| 2. 同条件の画像・geometry・frame比較 | Web は [README](README.md) と [比較JSON](preview-web-baseline-comparison.json) に DSL、locale、theme、display mode、0.75秒、589×594 CSS viewport、SVG属性、raster差分を記録。VS Code 条件も同じ JSON に記録。連続 frame は Web 34 sample / 6 distinct x、VS Code 89 / 68。**PASS**。画像差分はpixel-identicalと主張しない。 |
+| 3. 両 Host の playback 操作 | Web Chromium/WebKit、VS Code Webview の Play/Pause/Resume/Stop、Seek、Practice loop、count-in、速度、自然終了、Guide projection、再読込後の設定を上の playback 行と Issue #208 E2E で確認。**PASS**。 |
+| 4. Controller の時刻・音源イベント | `tests/unit/previewPlaybackController.test.ts` が loop 複数 wrap、brush/mute/tie、release tail、metronome/count-in、speed/Seek、取消を fake AudioContext で検査。**PASS**。実スピーカー出力、デバイス差、latency は **対象外**。 |
+| 5. Practice Guide | Guide 行と Issue #164 / Issue #208 の Web・VS Code E2E が layout、range/page browse、playback highlight、compact grid、melody/diagram、collapse、Follow、安全域、source非変更を確認。**確認済み範囲 PASS**。実OS screen reader は **未実施**。 |
+| 6. Inspector / Chord Editor | 各 Host の E2E が tab/keyboard、variables/progression、draft、preset/base fret、stale session、Save、source owner と Undo を確認。下記行に対象 test を記載。**確認済み範囲 PASS**。全OS screen reader 手動監査と全fret/finger/barre組合せ画像監査は **未実施**。 |
+| 7. Lifecycle / security / offline / export | Snapshot identity・lease・ACK・BFCache・dispose、CSP/sandbox、source/Undo ownership、PDF/export/static SVG は下記行と full `npm test` で確認。**PASS**。実OS/iOS Safari は **未実施**。 |
+| 8. RED/GREEN と必須 gates | C008 は baseline `e902eea6dc467db65584187388c0289f60a7a415` で新規 regression E2E が失敗、修正後 Chromium/WebKit と VS Code Webview は PASS。sandbox外の `npm test` は最後まで PASS（Web E2E 372/372）。VSIX は 1,661 paths、`media/ui/ui.js` と `media/ui/ui.css` を含む。remote Required Checks は[PR #209 Checks](https://github.com/puchinya/vscode-guitar-dsl/pull/209/checks)で最終 pushed HEAD を確認し、SHAと結果は公開 self-review に記録する。**ローカル gate PASS / remote gate は最終 HEAD の live status を参照**。 |
+| 9. Document impact / Help / merge gate | public spec・Help・AI生成物は不変。`npm test` の Help/AI/legal gate と `validate-docs --issue 208` は PASS（valid:true、5 files）。Design owner と status/evidence を更新した。**mergeは本Issueの完了条件ではなく、このPRでは実施しない**。 |
+
+### RED/GREEN 記録 (C008)
+
+- **RED**: baseline `e902eea6dc467db65584187388c0289f60a7a415` に切り替え、最終 regression spec を含めて `rtk proxy npm run test:e2e --workspace web -- --grep 'Issue #208 preserves repeated occurrence selection and commits Practice loops atomically in Web Preview' --project=chromium` を実行。`#practice-loop[data-selected-occurrence-index]` が存在せず、期待値 `3` に対して属性なしで失敗した。spec のみを baseline 用作業treeへ移し、baseline product code は変更していない。
+- **GREEN**: 同じコマンドの `--project=chromium --project=webkit` 両指定で修正後1/1ずつPASS。VS Code 実 Webview は `rtk proxy env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS GUITARDSL_E2E_GREP='E2E-PM03 Practice loop state follows the selected repeated occurrence and rejects invalid changes atomically' npm run test:e2e` でPASS。さらに sandbox 外の `rtk proxy env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS npm test` で Web Chromium/WebKit 合計372/372を確認。
+- **Package**: `npx --no-install @vscode/vsce ls` は 1,661 entries。共有 `media/ui/ui.js` と `media/ui/ui.css` の両方を含む。
+
 | 領域・契約 owner | 旧実装 symbol / 境界 | 現行 Vue / Host 経路 | Web | VS Code | 判定・根拠 |
 |---|---|---|---|---|---|
 | Score playback overlay、位置・色・描画順（`docs/design/preview-rendering-and-export.md`） | `updateScoreOverlay`、`visibleMeasureAnchor`、`playbackColumnX`、`followAnchor` | `PreviewPlaybackOverlay.update`、`playbackColumnX`、`followAnchor`、`Preview.vue` | 固定位置で旧／新 Web renderer を比較。SVG rect / line 属性、viewBox、anchor、発音列 x を一致確認 | 実 Webview の旧／新比較画像・geometry を保存。production Vue の連続 frame trace は89 sample / 68 distinct x positions | **PASS** — 属性は完全一致。Web raster diff は比較READMEに数値を記載し、pixel-identical とは主張しない。 |
@@ -15,7 +44,7 @@
 | Snapshot identity、lease、Stop ACK、BFCache、dispose（`docs/design/web-app.md`、`vscode-editor-experience.md`） | #203以前のruntime generation、Host stop/lock boundary | shared Vue surface protocol、`PreviewPlaybackController.stopAndLock` / `dispose`、host adapters | stale snapshot / Ready / ACK、BFCache lock / restore E2E | PB03 dispose、PB06 delayed Stop ACK、lease / panel reopen E2E | **PASS** — 既存identity / epoch / ACK / lock境界を保持し、surface close・invalidate・suspend後の再生を検証。 |
 | CSP、sandbox、source / Undo ownership、export（public specification） | Web sandbox / VS Code nonce CSP / Host-owned edit-export boundary | iframe/Webview adapterは変更せず、overlayは表示SVG subtree内 | CSP・`sandbox="allow-scripts"`、PDF export E2E | PDF input equivalence・export E2E | **PASS** — overlayはモデル/SVG export入力に含めないDOM上の一時要素。source editとPDF ownerは既存Host境界を維持。 |
 | Package / docs / generated Help and AI（project policy） | existing VSIX and reviewed docs | `media/ui/ui.js`、4 design owners、status/evidence | `npm run build:web`、Help / AI checks | `vscode:prepublish`、`vsce ls`共有UI asset | **PASS** — Help / AI / legal gatesは `npm test` に含めて確認。公開specとHelp/AI生成物は変更していない。 |
-| GitHub required checks / current-HEAD review | N/A | PRとworkflow状態 | `web-spa-chromium`、`web-spa-webkit` | `agent-required-check`、`safari-smoke` | **PR待ち** — branch push後に4件を現HEADで確認し、同HEADの公開reviewを作成する。 |
+| GitHub required checks / current-HEAD review | N/A | PRとworkflow状態 | `web-spa-chromium`、`web-spa-webkit` | `agent-required-check`、`safari-smoke` | **動的ゲート** — [PR #209 Checks](https://github.com/puchinya/vscode-guitar-dsl/pull/209/checks) の最終 pushed HEAD を照合し、SHAと状態を公開reviewに記録する。 |
 
 ## 未検証として報告する範囲
 

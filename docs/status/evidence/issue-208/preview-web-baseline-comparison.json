@@ -1,6 +1,7 @@
 {
   "baselineCommit": "8815ffec81c861b05ba35e3712a01c87519c67de",
   "conditions": {
+    "sameDsl": "title: Issue 208 Preview compatibility\n\n[Verse]\nC | G | Am | F |\nC | G | Am | F |\nC | G | Am | F |\nC | G | Am | F |\nC | G | Am | F |\nC | G | Am | F |\nC | G | Am | F |\nC | G | Am | F |\n",
     "locale": "en",
     "theme": "light",
     "displayMode": "web",

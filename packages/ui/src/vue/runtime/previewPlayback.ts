@@ -21,7 +21,7 @@ export class PreviewPlaybackController {
   private masterGain: GainNode | undefined;
   private scheduler: number | undefined;
   private readonly activeNodes = new Set<ScheduledNode>();
-  private transport: 'stopped' | 'playing' | 'paused' | 'ended' = 'stopped';
+  private transport: 'stopped' | 'counting-in' | 'playing' | 'paused' | 'ended' = 'stopped';
   private position = 0;
   private overlayVisible = false;
   private anchorAudioTime = 0;
@@ -67,7 +67,7 @@ export class PreviewPlaybackController {
 
   async play(): Promise<void> {
     if (this.disposed || this.pageCacheSuspended || this.stopLockPromise || this.locked || !this.synchronized || !this.data.available || this.startPending
-      || this.transport === 'playing') return;
+      || this.isAdvancing()) return;
     const playIntent = ++this.playIntentGeneration;
     const timeline = this.data;
     this.startPending = true;
@@ -77,14 +77,15 @@ export class PreviewPlaybackController {
       if (!context || !this.isCurrentPlayIntent(playIntent, timeline, context)) return;
       this.cancelScheduledNodes();
       const duration = Math.max(0, Number(this.data.durationSeconds) || 0);
-      const wasPaused = this.transport === 'paused';
+      const transportBeforeStart = this.transport;
       this.position = Math.max(0, Math.min(duration, this.transport === 'ended' ? 0 : this.position));
       const loopStart = this.loopStartSeconds;
       const loopEnd = this.loopEndSeconds;
       if (loopStart !== undefined && loopEnd !== undefined && (this.position < loopStart || this.position >= loopEnd)) this.position = loopStart;
       this.anchorScoreTime = this.position;
       const countInData = this.countInForPosition(this.position);
-      const shouldCountIn = this.countInEnabled && !wasPaused && (this.practiceMode || this.position === 0);
+      const shouldCountIn = this.countInEnabled && transportBeforeStart === 'stopped'
+        && (this.practiceMode || this.position === 0);
       const countInSeconds = shouldCountIn
         ? Math.max(0, Number(countInData.countInDurationSeconds) || 0) / this.speed : 0;
       this.anchorAudioTime = context.currentTime + 0.025 + countInSeconds;
@@ -97,7 +98,7 @@ export class PreviewPlaybackController {
       this.cursorAudioTime = this.anchorAudioTime;
       this.cursorScoreTime = this.position;
       this.tieRestartPending = this.hasLoopRange() && Math.abs(this.position - this.loopStartSeconds!) < 0.000001;
-      this.transport = 'playing';
+      this.transport = countInSeconds > 0 ? 'counting-in' : 'playing';
       this.overlayVisible = true;
       this.startScheduler();
     } catch {
@@ -114,7 +115,7 @@ export class PreviewPlaybackController {
   }
 
   pause(): void {
-    if (this.transport !== 'playing') return;
+    if (!this.isAdvancing()) return;
     this.position = this.currentScoreTime();
     this.clearScheduler();
     this.cancelScheduledNodes();
@@ -250,12 +251,12 @@ export class PreviewPlaybackController {
     if (startSeconds !== undefined && endSeconds !== undefined && endSeconds <= startSeconds) return false;
     if (this.disposed) return false;
 
+    const current = this.currentScoreTime();
     this.loopStartSeconds = startSeconds;
     this.loopEndSeconds = endSeconds;
-    const current = this.currentScoreTime();
     const target = startSeconds !== undefined && endSeconds !== undefined
       && (current < startSeconds || current >= endSeconds) ? startSeconds : current;
-    if (this.transport === 'playing' && this.context) {
+    if (this.isAdvancing() && this.context) {
       this.cancelScheduledNodes();
       this.position = target;
       this.anchorScoreTime = target;
@@ -263,6 +264,7 @@ export class PreviewPlaybackController {
       this.cursorScoreTime = target;
       this.cursorAudioTime = this.anchorAudioTime;
       this.tieRestartPending = this.hasLoopRange() && Math.abs(target - this.loopStartSeconds!) < 0.000001;
+      this.transport = 'playing';
       this.startScheduler();
     } else {
       this.position = target;
@@ -278,7 +280,7 @@ export class PreviewPlaybackController {
     const context = this.context;
     const current = this.currentScoreTime();
     this.speed = next;
-    if (this.transport === 'playing' && context) {
+    if (this.isAdvancing() && context) {
       this.cancelScheduledNodes();
       this.position = current;
       this.anchorScoreTime = current;
@@ -286,6 +288,7 @@ export class PreviewPlaybackController {
       this.cursorScoreTime = current;
       this.cursorAudioTime = this.anchorAudioTime;
       this.tieRestartPending = this.hasLoopRange() && Math.abs(current - this.loopStartSeconds!) < 0.000001;
+      this.transport = 'playing';
       this.startScheduler();
     }
     this.publish();
@@ -307,14 +310,16 @@ export class PreviewPlaybackController {
     if (this.disposed) return;
     const next = this.normalizedSeekTarget(value);
     this.position = next;
+    if (this.transport === 'ended' && next < (Number(this.data.durationSeconds) || 0)) this.transport = 'stopped';
     this.overlayVisible = true;
-    if (this.transport === 'playing' && this.context) {
+    if (this.isAdvancing() && this.context) {
       this.cancelScheduledNodes();
       this.anchorScoreTime = next;
       this.anchorAudioTime = this.context.currentTime + 0.025;
       this.cursorScoreTime = next;
       this.cursorAudioTime = this.anchorAudioTime;
       this.tieRestartPending = this.hasLoopRange() && Math.abs(next - this.loopStartSeconds!) < 0.000001;
+      this.transport = 'playing';
       this.startScheduler();
     }
     this.publish();
@@ -332,13 +337,14 @@ export class PreviewPlaybackController {
 
   private publish(): void {
     this.onChange({
-      playing: this.transport === 'playing',
+      playing: this.isAdvancing(),
+      countingIn: this.transport === 'counting-in',
       available: this.data.available === true && this.synchronized && !this.locked,
       overlayVisible: this.overlayVisible,
       busy: this.startPending,
       locked: this.locked || !this.synchronized,
       label: String(this.data.labels?.playback ?? 'Playback'),
-      position: this.transport === 'playing' ? this.currentScoreTime() : this.position,
+      position: this.isAdvancing() ? this.currentScoreTime() : this.position,
       duration: Math.max(0, Number(this.data.durationSeconds) || 0)
     });
   }
@@ -384,7 +390,11 @@ export class PreviewPlaybackController {
   }
 
   private currentScoreTime(): number {
-    return this.transport === 'playing' ? this.scoreTimeFromAudioClock() : this.position;
+    return this.isAdvancing() ? this.scoreTimeFromAudioClock() : this.position;
+  }
+
+  private isAdvancing(): boolean {
+    return this.transport === 'playing' || this.transport === 'counting-in';
   }
 
   private gainAtTime(node: ScheduledNode, time: number): number {
@@ -510,7 +520,10 @@ export class PreviewPlaybackController {
 
   private scheduleTick(): void {
     const context = this.context;
-    if (!context || this.transport !== 'playing') return;
+    if (!context || !this.isAdvancing()) return;
+    if (this.transport === 'counting-in' && context.currentTime >= this.anchorAudioTime) {
+      this.transport = 'playing';
+    }
     const now = context.currentTime;
     const horizon = now + 0.1;
     const loopStart = this.loopStartSeconds;

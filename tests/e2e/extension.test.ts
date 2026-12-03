@@ -9265,6 +9265,113 @@ suite('Practice Mode host commands (Issue #93)', () => {
     await restoreDefaultPreviewPreferencesForIsolatedTest();
     await closeAllEditors();
   });
+
+  test('E2E-PM03 Practice loop state follows the selected repeated occurrence and rejects invalid changes atomically', async function () {
+    this.timeout(60000);
+    await closeAllEditors();
+    const sourceFor = (named: boolean): string => [
+      'title: Practice occurrence loop',
+      'time: 4/4',
+      ...(named ? ['[Verse]'] : []),
+      '|: C | G | [1.] Am :| [2.] F ||',
+      'mel: | c4/1 | d4/1 | e4/1 | f4/1 |'
+    ].join('\n');
+    const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: sourceFor(false) });
+    await showAndFocus(doc, vscode.ViewColumn.One);
+    const probe = previewCapo().previewLifecycleProbe;
+    const previousGeneration = probe.generation;
+    await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+    await waitFor(() => probe.generation > previousGeneration && probe.currentDocumentUri === doc.uri.toString(),
+      'Preview should show the repeated-measure occurrence fixture');
+    await waitForPreviewDocument();
+    await setPreviewPracticeEnabled(true);
+    const occurrences = JSON.parse(await evaluatePreviewWebview<string>(`document.getElementById('playback-data').textContent`))
+      .occurrences as Array<{ occurrenceIndex: number; measureIndex: number; startSeconds: number; durationSeconds: number; sectionName?: string }>;
+    const firstRepeated = occurrences.find(item => occurrences.filter(other => other.measureIndex === item.measureIndex).length > 1)!;
+    const target = occurrences.find(item => item.measureIndex === firstRepeated.measureIndex
+      && item.occurrenceIndex > firstRepeated.occurrenceIndex)!;
+    assert.ok(target, 'the source repeats a written measure in playback order');
+    assert.strictEqual(target.sectionName, undefined, 'the first fixture has no named section');
+    await evaluatePreviewWebview<void>(`document.querySelector('.practice-guide-compact-measure[data-guide-occurrence-index="${target.occurrenceIndex}"]').click()`);
+    const readLoop = async () => JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
+      const loop = document.getElementById('practice-loop');
+      return { mode: loop.value, selectedOccurrenceIndex: loop.dataset.selectedOccurrenceIndex,
+        selectedScoreSeconds: Number(loop.dataset.selectedScoreSeconds), startSeconds: Number(loop.dataset.loopStartSeconds),
+        endSeconds: loop.dataset.loopEndSeconds === '' ? undefined : Number(loop.dataset.loopEndSeconds),
+        abStartOccurrenceIndex: loop.dataset.abStartOccurrenceIndex, abEndOccurrenceIndex: loop.dataset.abEndOccurrenceIndex };
+    })())`));
+    const setLoopMode = async (mode: string): Promise<void> => {
+      await evaluatePreviewWebview<void>(`(() => { const loop = document.getElementById('practice-loop'); loop.value = ${JSON.stringify(mode)}; loop.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    };
+    const select = await readLoop();
+    assert.strictEqual(select.selectedOccurrenceIndex, String(target.occurrenceIndex));
+    assert.strictEqual(select.selectedScoreSeconds, target.startSeconds);
+
+    await setLoopMode('measure');
+    let loop = await readLoop();
+    assert.deepStrictEqual({ mode: loop.mode, selected: loop.selectedOccurrenceIndex, start: loop.startSeconds, end: loop.endSeconds },
+      { mode: 'measure', selected: String(target.occurrenceIndex), start: target.startSeconds, end: target.startSeconds + target.durationSeconds });
+    assert.strictEqual(Number(await evaluatePreviewWebview<string>(`document.getElementById('playback-seek').value`)), target.startSeconds,
+      'the active playback projection moves to the selected second occurrence');
+    assert.strictEqual(await evaluatePreviewWebview<string>(`document.querySelector('.practice-guide-compact-measure.is-current')?.dataset.guideOccurrenceIndex`),
+      String(target.occurrenceIndex), 'Practice Guide projection highlights that same occurrence');
+    await evaluatePreviewWebview<void>(`document.querySelector('.spread-page [data-measure-index="${target.measureIndex}"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+    loop = await readLoop();
+    assert.strictEqual(loop.selectedOccurrenceIndex, String(target.occurrenceIndex),
+      'a score click at the current repeated measure keeps its active playback occurrence');
+
+    await setLoopMode('section');
+    loop = await readLoop();
+    assert.deepStrictEqual({ mode: loop.mode, selected: loop.selectedOccurrenceIndex, start: loop.startSeconds, end: loop.endSeconds },
+      { mode: 'measure', selected: String(target.occurrenceIndex), start: target.startSeconds, end: target.startSeconds + target.durationSeconds },
+      'an unnamed Section request retains the previously valid loop atomically');
+    await setLoopMode('ab');
+    loop = await readLoop();
+    assert.deepStrictEqual({ mode: loop.mode, selected: loop.selectedOccurrenceIndex, start: loop.startSeconds, end: loop.endSeconds },
+      { mode: 'measure', selected: String(target.occurrenceIndex), start: target.startSeconds, end: target.startSeconds + target.durationSeconds },
+      'an AB request without A retains the previously valid loop atomically');
+
+    await evaluatePreviewWebview<void>(`document.getElementById('practice-set-a').click()`);
+    const middle = target.startSeconds + target.durationSeconds / 2;
+    await evaluatePreviewWebview<void>(`(() => { const input = document.getElementById('playback-seek'); input.value = '${middle}'; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await evaluatePreviewWebview<void>(`document.getElementById('practice-set-b').click()`);
+    await setLoopMode('measure');
+    loop = await readLoop();
+    assert.deepStrictEqual({ mode: loop.mode, start: loop.startSeconds, end: loop.endSeconds,
+      abStart: loop.abStartOccurrenceIndex, abEnd: loop.abEndOccurrenceIndex },
+    { mode: 'measure', start: target.startSeconds, end: target.startSeconds + target.durationSeconds, abStart: '', abEnd: '' },
+    'a valid Measure selection replaces the active range and clears stale A/B points');
+
+    const namedDoc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: sourceFor(true) });
+    await showAndFocus(namedDoc, vscode.ViewColumn.One);
+    const namedGeneration = probe.generation;
+    await vscode.commands.executeCommand('guitardsl.showPreview', namedDoc.uri);
+    await waitFor(() => probe.generation > namedGeneration && probe.currentDocumentUri === namedDoc.uri.toString(),
+      'Preview should switch to the named-section fixture');
+    await waitForPreviewDocument();
+    await setPreviewPracticeEnabled(true);
+    const namedOccurrences = JSON.parse(await evaluatePreviewWebview<string>(`document.getElementById('playback-data').textContent`))
+      .occurrences as typeof occurrences;
+    const namedFirst = namedOccurrences.find(item => namedOccurrences.filter(other => other.measureIndex === item.measureIndex).length > 1)!;
+    const namedTarget = namedOccurrences.find(item => item.measureIndex === namedFirst.measureIndex
+      && item.occurrenceIndex > namedFirst.occurrenceIndex)!;
+    assert.strictEqual(namedTarget.sectionName, 'Verse');
+    await evaluatePreviewWebview<void>(`document.querySelector('.practice-guide-compact-measure[data-guide-occurrence-index="${namedTarget.occurrenceIndex}"]').click()`);
+    await setLoopMode('section');
+    loop = await readLoop();
+    assert.strictEqual(loop.mode, 'section');
+    assert.ok(loop.startSeconds <= namedTarget.startSeconds && loop.endSeconds! > namedTarget.startSeconds + namedTarget.durationSeconds - 0.001);
+    await evaluatePreviewWebview<void>(`document.getElementById('practice-set-a').click()`);
+    const namedMiddle = namedTarget.startSeconds + namedTarget.durationSeconds / 2;
+    await evaluatePreviewWebview<void>(`(() => { const input = document.getElementById('playback-seek'); input.value = '${namedMiddle}'; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await evaluatePreviewWebview<void>(`document.getElementById('practice-set-b').click()`);
+    await setLoopMode('section');
+    loop = await readLoop();
+    assert.strictEqual(loop.mode, 'section');
+    assert.strictEqual(loop.abStartOccurrenceIndex, '');
+    assert.strictEqual(loop.abEndOccurrenceIndex, '');
+    await closeAllEditors();
+  });
 });
 
 suite('Capo / playability (Issue #62)', () => {

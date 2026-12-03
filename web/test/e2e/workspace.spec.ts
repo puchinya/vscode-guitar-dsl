@@ -908,6 +908,111 @@ test('Issue #208 Preview playback overlay and preferences survive Web host reloa
   expect(runtimeErrors).toEqual([]);
 });
 
+test('Issue #208 preserves repeated occurrence selection and commits Practice loops atomically in Web Preview', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  await waitForInitialPreviewToSettle(page);
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const sourceFor = (named: boolean): string => [
+    'title: Issue 208 occurrence loops',
+    'time: 4/4',
+    ...(named ? ['[Verse]'] : []),
+    '|: C | G | [1.] Am :| [2.] F ||',
+    'mel: | c4/1 | d4/1 | e4/1 | f4/1 |'
+  ].join('\n');
+  const setLoopMode = async (mode: string): Promise<void> => {
+    await preview.locator('#practice-loop').selectOption(mode);
+  };
+  const readLoopState = async () => preview.locator('#practice-loop').evaluate(element => {
+    const loop = element as HTMLSelectElement;
+    return { mode: loop.value, selectedOccurrenceIndex: loop.dataset.selectedOccurrenceIndex,
+      selectedScoreSeconds: Number(loop.dataset.selectedScoreSeconds), startSeconds: Number(loop.dataset.loopStartSeconds),
+      endSeconds: loop.dataset.loopEndSeconds === '' ? undefined : Number(loop.dataset.loopEndSeconds),
+      abStartOccurrenceIndex: loop.dataset.abStartOccurrenceIndex, abEndOccurrenceIndex: loop.dataset.abEndOccurrenceIndex };
+  });
+  await editor.fill(sourceFor(false));
+  await waitForInitialPreviewToSettle(page);
+  await preview.locator('#preview-mode-select').selectOption('practice');
+  const playback = JSON.parse((await preview.locator('#playback-data').textContent()) || '{}') as {
+    occurrences: Array<{ occurrenceIndex: number; measureIndex: number; startSeconds: number; durationSeconds: number; sectionName?: string }>;
+  };
+  const firstRepeated = playback.occurrences.find(item => playback.occurrences.filter(other => other.measureIndex === item.measureIndex).length > 1)!;
+  const target = playback.occurrences.find(item => item.measureIndex === firstRepeated.measureIndex
+    && item.occurrenceIndex > firstRepeated.occurrenceIndex)!;
+  expect(target).toBeDefined();
+  expect(target.sectionName ?? '').toBe('');
+  await preview.locator(`.practice-guide-compact-measure[data-guide-occurrence-index="${target.occurrenceIndex}"]`).click();
+  const loop = preview.locator('#practice-loop');
+  await expect(loop).toHaveAttribute('data-selected-occurrence-index', String(target.occurrenceIndex));
+  await expect(loop).toHaveAttribute('data-selected-score-seconds', String(target.startSeconds));
+
+  await setLoopMode('measure');
+  let loopState = await readLoopState();
+  expect(loopState).toMatchObject({ mode: 'measure', selectedOccurrenceIndex: String(target.occurrenceIndex),
+    startSeconds: target.startSeconds, endSeconds: target.startSeconds + target.durationSeconds });
+  await expect.poll(() => preview.locator('#playback-seek').inputValue()).toBe(String(target.startSeconds));
+  await expect(preview.locator(`.practice-guide-compact-measure.is-current[data-guide-occurrence-index="${target.occurrenceIndex}"]`)).toHaveCount(1);
+
+  await preview.locator(`.sheet-pages-wrapper [data-measure-index="${target.measureIndex}"]`).first().evaluate(element => {
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  await expect(loop).toHaveAttribute('data-selected-occurrence-index', String(target.occurrenceIndex));
+  await expect(loop).toHaveAttribute('data-loop-start-seconds', String(target.startSeconds));
+  await setLoopMode('section');
+  await expect(loop).toHaveValue('measure');
+  await expect(loop).toHaveAttribute('data-selected-occurrence-index', String(target.occurrenceIndex));
+  await expect(loop).toHaveAttribute('data-loop-start-seconds', String(target.startSeconds));
+  await setLoopMode('ab');
+  await expect(loop).toHaveValue('measure');
+  await expect(loop).toHaveAttribute('data-loop-end-seconds', String(target.startSeconds + target.durationSeconds));
+
+  await preview.locator('#practice-set-a').click();
+  const middle = target.startSeconds + target.durationSeconds / 2;
+  await preview.locator('#playback-seek').evaluate((element, value) => {
+    const input = element as HTMLInputElement;
+    input.value = String(value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, middle);
+  await preview.locator('#practice-set-b').click();
+  await expect(loop).toHaveValue('ab');
+  await expect(loop).toHaveAttribute('data-ab-start-occurrence-index', String(target.occurrenceIndex));
+  await expect(loop).toHaveAttribute('data-ab-end-occurrence-index', String(target.occurrenceIndex));
+  await setLoopMode('measure');
+  loopState = await readLoopState();
+  expect(loopState).toMatchObject({ mode: 'measure', startSeconds: target.startSeconds,
+    endSeconds: target.startSeconds + target.durationSeconds, abStartOccurrenceIndex: '', abEndOccurrenceIndex: '' });
+
+  await editor.fill(sourceFor(true));
+  await waitForInitialPreviewToSettle(page);
+  const namedPlayback = JSON.parse((await preview.locator('#playback-data').textContent()) || '{}') as typeof playback;
+  const namedTarget = namedPlayback.occurrences.find(item => item.measureIndex === target.measureIndex
+    && item.occurrenceIndex > 0)!;
+  expect(namedTarget.sectionName).toBe('Verse');
+  await preview.locator(`.practice-guide-compact-measure[data-guide-occurrence-index="${namedTarget.occurrenceIndex}"]`).click();
+  await setLoopMode('section');
+  loopState = await readLoopState();
+  expect(loopState.mode).toBe('section');
+  expect(loopState.startSeconds).toBeLessThanOrEqual(namedTarget.startSeconds);
+  expect(loopState.endSeconds).toBeGreaterThan(namedTarget.startSeconds + namedTarget.durationSeconds - 0.001);
+  await preview.locator('#practice-set-a').click();
+  await preview.locator('#playback-seek').evaluate((element, value) => {
+    const input = element as HTMLInputElement;
+    input.value = String(value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, namedTarget.startSeconds + namedTarget.durationSeconds / 2);
+  await preview.locator('#practice-set-b').click();
+  await expect(loop).toHaveValue('ab');
+  await setLoopMode('section');
+  loopState = await readLoopState();
+  expect(loopState.mode).toBe('section');
+  expect(loopState.abStartOccurrenceIndex).toBe('');
+  expect(loopState.abEndOccurrenceIndex).toBe('');
+});
+
 test('sandboxed Preview keeps unchanged page nodes and rejects delayed invalidated snapshots', async ({ page }) => {
   await page.goto('/?welcome=1');
   await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();

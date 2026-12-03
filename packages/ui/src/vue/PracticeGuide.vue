@@ -248,7 +248,10 @@ function changeGrid(value: string): void {
   grid.value = value;
   setGuideState();
 }
-function selectMeasure(item: CompactOccurrence): void { emit('action', 'preview.measureSelect', { measureIndex: item.measureIndex }); }
+function selectMeasure(item: CompactOccurrence): void {
+  emit('action', 'preview.measureSelect', { occurrenceIndex: item.occurrenceIndex,
+    measureIndex: item.measureIndex, scoreSeconds: item.startSeconds });
+}
 watch(() => props.initialState, value => {
   collapsed.value = value.collapsed;
   melodyVisible.value = value.melodyVisible;

@@ -250,6 +250,7 @@ describe('PreviewPlaybackController restores legacy transport timing', () => {
 
   it('uses the selected occurrence count-in and skips it for a normal-mode seek or paused resume', async () => {
     await withRecordingAudioContext(async tick => {
+      const states: PlaybackControlState[] = [];
       const data = playbackDataWith({
         durationSeconds: 4,
         countInDurationSeconds: 4,
@@ -263,7 +264,7 @@ describe('PreviewPlaybackController restores legacy transport timing', () => {
             ] }
         ] as PlaybackHtmlData['occurrences']
       });
-      const controller = new PreviewPlaybackController(data, () => {});
+      const controller = new PreviewPlaybackController(data, state => states.push(state));
       await controller.applyLeaseStateAndWait(1, null, []);
       controller.setCountInEnabled(true);
       controller.setPracticeMode(true);
@@ -274,6 +275,11 @@ describe('PreviewPlaybackController restores legacy transport timing', () => {
         'count-in clicks and accents come from the selected occurrence');
       assert.deepStrictEqual(context.oscillators.map(node => Number(node.startTimes[0]?.toFixed(3))), [0.025, 0.525]);
       assert.strictEqual(controller.currentPosition(), 2.5, 'the selected score position remains fixed during count-in');
+      context.currentTime = 1.1;
+      tick();
+      assert.strictEqual(states.at(-1)?.countingIn, false, 'the shared control projection leaves count-in after its audio-clock deadline');
+      assert.strictEqual(states.at(-1)?.playing, true, 'transport remains active when score playback starts');
+      assert.ok(controller.currentPosition() > 2.5, 'score time advances from the selected non-zero position after count-in');
       controller.stop();
       controller.setPracticeMode(false);
       controller.seekTo(2.5);
@@ -286,6 +292,123 @@ describe('PreviewPlaybackController restores legacy transport timing', () => {
       assert.strictEqual(context.oscillators.length, pausedCount, 'resuming a paused transport does not restart count-in');
       tick();
       controller.stop();
+      controller.dispose();
+    });
+  });
+
+  it('restarts from an explicit seek after natural end and preserves count-in cancellation rules', async () => {
+    await withRecordingAudioContext(async tick => {
+      const states: PlaybackControlState[] = [];
+      const controller = new PreviewPlaybackController(playbackDataWith({
+        durationSeconds: 1,
+        events: [event('pitched', 0.75, 0.05)],
+        countInDurationSeconds: 1,
+        countInClicks: [{ timeSeconds: 0, accent: false }, { timeSeconds: 0.5, accent: true }],
+        occurrences: [{ occurrenceIndex: 0, measureIndex: 0, startBeat: { n: 0, d: 1 } as never,
+          durationBeats: { n: 4, d: 1 } as never, startSeconds: 0, durationSeconds: 1, tempoBpm: 120,
+          countInDurationSeconds: 0.5, countInClicks: [
+            { timeSeconds: 0, accent: false }, { timeSeconds: 0.25, accent: true }
+          ] }] as PlaybackHtmlData['occurrences']
+      }), state => states.push(state));
+      await controller.applyLeaseStateAndWait(1, null, []);
+      await controller.play();
+      const context = RecordingAudioContext.instances[0]!;
+      context.currentTime = 1.1;
+      tick();
+      assert.strictEqual(states.at(-1)?.playing, false, 'the timeline has reached natural end');
+      assert.strictEqual(states.at(-1)?.position, 1);
+
+      controller.setCountInEnabled(true);
+      controller.setPracticeMode(true);
+      const clicksBeforeEndedRestart = context.oscillators.length;
+      await controller.play();
+      assert.strictEqual(states.at(-1)?.countingIn, false, 'Play directly from ended does not start count-in');
+      assert.strictEqual(controller.currentPosition(), 0, 'a direct ended restart keeps the legacy restart-at-zero behavior');
+      assert.strictEqual(context.oscillators.length, clicksBeforeEndedRestart, 'ended restart schedules no count-in clicks');
+      context.currentTime = 2.2;
+      tick();
+      assert.strictEqual(states.at(-1)?.position, 1, 'the restarted transport reaches natural end again');
+      controller.seekTo(0.5);
+      assert.strictEqual(controller.currentPosition(), 0.5, 'an explicit seek moves the ended transport to the requested position');
+      await controller.play();
+      assert.strictEqual(controller.currentPosition(), 0.5, 'Play does not discard the seek and restart at zero');
+      assert.strictEqual(states.at(-1)?.countingIn, true, 'the ended→seek transition is stopped and may count in in Practice');
+      assert.strictEqual(states.at(-1)?.playing, true, 'transport controls expose counting-in as an active playback state');
+      assert.deepStrictEqual(context.oscillators.map(node => node.frequency.value), [700, 1000],
+        'the selected occurrence supplies the count-in click and accent');
+
+      context.currentTime = 2.3;
+      tick();
+      assert.strictEqual(controller.currentPosition(), 0.5, 'score time remains fixed until the count-in finishes');
+      assert.strictEqual(states.at(-1)?.countingIn, true);
+      controller.pause();
+      assert.strictEqual(states.at(-1)?.playing, false, 'Pause cancels an active count-in');
+      const clickCount = context.oscillators.length;
+      await controller.play();
+      assert.strictEqual(context.oscillators.length, clickCount, 'resuming a paused transport does not restart count-in');
+      assert.strictEqual(states.at(-1)?.countingIn, false);
+      assert.strictEqual(controller.currentPosition(), 0.5, 'paused resume retains the selected seek position');
+      controller.stop();
+      controller.dispose();
+    });
+  });
+
+  it('captures score time before replacing the loop range while playback is active', async () => {
+    await withRecordingAudioContext(async tick => {
+      const controller = new PreviewPlaybackController(playbackDataWith({ durationSeconds: 10 }), () => {});
+      await controller.applyLeaseStateAndWait(1, null, []);
+      await controller.play();
+      const context = RecordingAudioContext.instances[0]!;
+      context.currentTime = 6;
+      tick();
+      assert.ok(controller.currentPosition() > 5.8, 'the active audio clock is outside the new loop range');
+      assert.strictEqual(controller.setPracticeLoopRange(3, 5), true);
+      assert.strictEqual(controller.currentPosition(), 3,
+        'a current position outside the new range is compared before the new range is applied');
+      controller.stop();
+      controller.dispose();
+    });
+  });
+
+  it('cancels count-in when Seek, speed change, or Stop takes ownership of transport', async () => {
+    await withRecordingAudioContext(async tick => {
+      const states: PlaybackControlState[] = [];
+      const controller = new PreviewPlaybackController(playbackDataWith({
+        durationSeconds: 4,
+        countInDurationSeconds: 2,
+        countInClicks: [{ timeSeconds: 0, accent: false }, { timeSeconds: 1, accent: true }],
+        occurrences: [{ occurrenceIndex: 0, measureIndex: 0, startBeat: { n: 0, d: 1 } as never,
+          durationBeats: { n: 4, d: 1 } as never, startSeconds: 0, durationSeconds: 4, tempoBpm: 120,
+          countInDurationSeconds: 2, countInClicks: [
+            { timeSeconds: 0, accent: false }, { timeSeconds: 1, accent: true }
+          ] }] as PlaybackHtmlData['occurrences']
+      }), state => states.push(state));
+      await controller.applyLeaseStateAndWait(1, null, []);
+      controller.setCountInEnabled(true);
+      controller.setPracticeMode(true);
+
+      await controller.play();
+      assert.strictEqual(states.at(-1)?.countingIn, true, 'a stopped Practice start enters count-in');
+      controller.seekTo(1);
+      assert.strictEqual(states.at(-1)?.countingIn, false, 'Seek cancels count-in and starts at its requested score time');
+      assert.strictEqual(controller.currentPosition(), 1);
+
+      controller.stop();
+      await controller.play();
+      assert.strictEqual(states.at(-1)?.countingIn, true);
+      controller.setSpeed(1.25);
+      assert.strictEqual(states.at(-1)?.countingIn, false, 'speed change cancels the scheduled click sequence');
+      assert.strictEqual(controller.currentPosition(), 0);
+
+      controller.stop();
+      await controller.play();
+      assert.strictEqual(states.at(-1)?.countingIn, true);
+      const clickCount = RecordingAudioContext.instances[0]!.oscillators.length;
+      controller.stop();
+      assert.strictEqual(states.at(-1)?.countingIn, false, 'Stop cancels count-in and clears transport');
+      tick();
+      assert.strictEqual(RecordingAudioContext.instances[0]!.oscillators.length, clickCount,
+        'a stopped count-in does not schedule another click');
       controller.dispose();
     });
   });
