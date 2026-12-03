@@ -14,6 +14,7 @@
 - Related Issue: [Issue #160](https://github.com/puchinya/vscode-guitar-dsl/issues/160)
 - Related Issue: [Issue #164](https://github.com/puchinya/vscode-guitar-dsl/issues/164)
 - Related Issue: [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203)
+- Related Issue: [Issue #208](https://github.com/puchinya/vscode-guitar-dsl/issues/208)
 - Related specification: [Extension specification](../specs/extension.md), [GuitarDSL syntax specification](../specs/guitardsl-syntax.md)
 - System context: [Architecture](architecture.md)
 
@@ -133,9 +134,17 @@ Playback 中は Practice OFF でも現在の書かれた小節と縦 playhead �
 
 Follow は Practice 専用で既定 ON。playhead / active measure が Preview の縦 20–80% safe band の外に出たときだけ Preview を scroll する。Preview の手動 scroll/navigation は Follow を OFF にする。ソース editor の selection、caret、focus、`TextEditor.revealRange()` は触らない。
 
-`vscode.getState()/setState()` が保持する値は `currentMode`、Count-in、Metronome、`practiceEnabled`、`practiceSpeed`、`followEnabled` のみ。transport、seek、loop/A-B、overlay、nodes、`AudioContext` は保持しない。HTML rebuild（source / effective DSL / capo / beginner / layout / document switch）は transport を 0 に戻し、loop/A-B と overlay を消す一方で preferences を復元する。`pagehide` / `unload` / panel disposal cleanup は idempotent とする。
+Preview preferences は表示モード (`currentMode`)、Count-in、Metronome、Practice speed、Follow、Practice Guide の melody／diagram／collapse／grid／開始 occurrence だけを保持する。Practice UI mode、transport、seek、loop/A-B、overlay、nodes、`AudioContext` は保持しない。VS Code は Preview Webview state、Web は workspace の IndexedDB preferences に保存する。HTML snapshot 更新（source / effective DSL / capo / beginner / layout / document switch）は transport を 0 に戻し、loop/A-B と overlay を消す一方で preferences を復元する。`pagehide` / `unload` / panel disposal cleanup は idempotent とする。
 
 Extension Host が登録する Preview actions は `guitardsl.playback.togglePlayPause`、`guitardsl.playback.stop`、`guitardsl.practice.toggle`、`guitardsl.practice.setLoopStart`、`guitardsl.practice.setLoopEnd`、`guitardsl.practice.clearLoop`、`guitardsl.practice.slower`、`guitardsl.practice.faster`。Host は `{ command: 'playbackAction', action }` を live singleton panel に forwarding し、Webview UI と同じ handler を呼ぶ。Preview がない場合は localized warning を出し、暗黙に open/reveal しない。新しい default keybinding/settings は作らず、UI は native keyboard-operable controls を使う。
+
+### Vue Preview compatibility recovery (Issue #208)
+
+旧 Preview の `updateScoreOverlay()`, `scheduleEventsBetween()`, `scheduleEvent()`, `countInForPosition()`, `performPlaybackAction()`, `persistWebviewState()` に対応する責務は、共有 `PreviewPlaybackOverlay`、既存 `PreviewPlaybackController`、`Preview.vue`、`mount.ts` と各 Host adapter に置く。Playback は既存 `PlaybackTimeline` event payload と一つの controller/scheduler を使う。Overlay は現在の Single / Spread page SVG または Web continuous SVG のみに命令的な rect/line を付け、PDF/static SVG は変更しない。
+
+Loop は半開区間で先読み窓中の複数 wrap を処理する。count-in は開始 occurrence の meter/tempo を使い、rhythm release tail・brush・mute・tie restart と metronome group/accent の時刻は既存 timeline に沿う。Practice OFF の実効 speed は100%、Practice ON は保存済み speed を使う。Host command は current Preview identity を検証した上で共有 UI action に流し、拒否理由を既存ローカライズ labels で通知する。
+
+旧設定だけを保存する。VS Code port は `vscode.getState()/setState()` を使用し、opaque-origin Web Preview は iframe storage に触れず、親 workspace の型付き `preview.preferencesChanged` action と IndexedDB を通す。どちらも playback transport、position、loop points、temporary mode/edit state は保存しない。
 
 ### Practice guide and accompaniment voice events (Issue #153)
 

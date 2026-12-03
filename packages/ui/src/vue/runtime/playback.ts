@@ -3,6 +3,7 @@ import type { SurfacePort, SurfaceSnapshot } from '../model/protocol';
 export interface PlaybackControlState {
   readonly playing: boolean;
   readonly available: boolean;
+  readonly overlayVisible: boolean;
   readonly busy?: boolean;
   readonly locked?: boolean;
   readonly label: string;

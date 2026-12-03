@@ -1,22 +1,49 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { PlaybackHtmlData } from '../previewHtml';
-import type { PreviewSnapshot, SurfaceAction } from './model/protocol';
+import type { PreviewPreferences, PreviewSnapshot, SurfaceAction } from './model/protocol';
+import { DEFAULT_PREVIEW_PREFERENCES, normalizePreviewPreferences } from './model/previewPreferences';
 import ScorePages from './ScorePages.vue';
 import ScoreSettings from './ScoreSettings.vue';
 import PlaybackControls from './PlaybackControls.vue';
 import PracticeGuide from './PracticeGuide.vue';
 import type { PlaybackControlState } from './runtime/playback';
 import { PreviewPlaybackController } from './runtime/previewPlayback';
+import { PreviewPlaybackOverlay } from './runtime/previewPlaybackOverlay';
 
-const props = defineProps<{ snapshot: PreviewSnapshot; playbackOwner: 'vscode' | 'web'; invalidated?: boolean }>();
-const emit = defineEmits<{ action: [value: SurfaceAction] }>();
+const props = defineProps<{ snapshot: PreviewSnapshot; playbackOwner: 'vscode' | 'web'; invalidated?: boolean; preferences?: PreviewPreferences }>();
+const emit = defineEmits<{ action: [value: SurfaceAction]; preferencesChange: [value: PreviewPreferences] }>();
 const playbackControls = ref<PlaybackControlState>({ playing: false, available: false, locked: true,
-  label: props.snapshot.labels.playback ?? 'Playback', position: 0, duration: 0 });
+  overlayVisible: false, label: props.snapshot.labels.playback ?? 'Playback', position: 0, duration: 0 });
 const playbackData = computed(() => (props.snapshot.playback ?? {}) as unknown as PlaybackHtmlData);
 const playbackDataJson = computed(() => JSON.stringify(playbackData.value));
 const hasDocument = computed(() => props.snapshot.identity.documentUri.length > 0);
-const playback = new PreviewPlaybackController(playbackData.value, value => { playbackControls.value = value; });
+const preferenceDefaults = normalizePreviewPreferences(props.preferences ?? DEFAULT_PREVIEW_PREFERENCES);
+const playbackOverlay = new PreviewPlaybackOverlay();
+let playbackFrame: number | undefined;
+let followProgrammaticTarget: number | null = null;
+let playback!: PreviewPlaybackController;
+function renderPlaybackOverlay(): void {
+  if (!playback) return;
+  playbackOverlay.update({ visible: playbackControls.value.overlayVisible, displayMode: displayMode.value,
+    position: playback.currentPosition(), occurrences: playbackData.value.occurrences ?? [],
+    follow: props.snapshot.mode === 'practice' && followEnabled.value }, target => { followProgrammaticTarget = target; });
+}
+function animatePlaybackOverlay(): void {
+  playbackFrame = undefined;
+  renderPlaybackOverlay();
+  if (playbackControls.value.playing) playbackFrame = window.requestAnimationFrame(animatePlaybackOverlay);
+}
+function onPlaybackState(value: PlaybackControlState): void {
+  playbackControls.value = value;
+  renderPlaybackOverlay();
+  if (value.playing && playbackFrame === undefined) playbackFrame = window.requestAnimationFrame(animatePlaybackOverlay);
+  else if (!value.playing && playbackFrame !== undefined) {
+    window.cancelAnimationFrame(playbackFrame);
+    playbackFrame = undefined;
+  }
+}
+playback = new PreviewPlaybackController(playbackData.value, onPlaybackState);
 const selectedBindingId = ref('');
 const editValue = ref('');
 const editValueDirty = ref(false);
@@ -28,12 +55,16 @@ const editRejectedAsReadOnly = ref(false);
 const selectedMeasureIndex = ref<number | undefined>();
 const practiceLoopStart = ref<number | undefined>();
 const practiceLoopEnd = ref<number | undefined>();
-const displayMode = ref<'single' | 'spread' | 'web'>('single');
-const countInEnabled = ref(false);
-const metronomeEnabled = ref(false);
-const practiceSpeed = ref(100);
+const displayMode = ref<'single' | 'spread' | 'web'>(preferenceDefaults.currentMode);
+const countInEnabled = ref(preferenceDefaults.countInEnabled);
+const metronomeEnabled = ref(preferenceDefaults.metronomeEnabled);
+const practiceSpeed = ref(preferenceDefaults.practiceSpeed);
 const practiceLoopMode = ref('off');
-const followEnabled = ref(true);
+const followEnabled = ref(preferenceDefaults.followEnabled);
+const guideState = ref({ collapsed: preferenceDefaults.guideCollapsed,
+  melodyVisible: preferenceDefaults.guideMelodyVisible, diagramsVisible: preferenceDefaults.guideDiagramsVisible,
+  grid: preferenceDefaults.guideGrid, startOccurrence: preferenceDefaults.guideCompactStartOccurrence });
+const practiceNotice = ref('');
 const selectedBinding = computed(() => (props.snapshot.visualBindings ?? []).find(item => item.id === selectedBindingId.value) as Record<string, unknown> | undefined);
 const labels = computed(() => props.snapshot.labels);
 const playTime = computed(() => formatPlaybackTime(playbackControls.value.position ?? 0));
@@ -58,6 +89,37 @@ function formatPlaybackTime(value: number): string {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+function emitPreferences(): void {
+  emit('preferencesChange', normalizePreviewPreferences({
+    currentMode: displayMode.value,
+    countInEnabled: countInEnabled.value,
+    metronomeEnabled: metronomeEnabled.value,
+    practiceSpeed: practiceSpeed.value,
+    followEnabled: followEnabled.value,
+    guideCollapsed: guideState.value.collapsed,
+    guideMelodyVisible: guideState.value.melodyVisible,
+    guideDiagramsVisible: guideState.value.diagramsVisible,
+    guideGrid: guideState.value.grid,
+    guideCompactStartOccurrence: guideState.value.startOccurrence
+  }));
+}
+
+function announcePractice(message: string | undefined): void {
+  practiceNotice.value = message ?? '';
+}
+
+function requirePractice(): boolean {
+  if (!playbackControls.value.available) {
+    announcePractice(playbackData.value.labels.practiceUnavailable || playbackData.value.labels.audioUnavailable);
+    return false;
+  }
+  if (props.snapshot.mode !== 'practice') {
+    announcePractice(playbackData.value.labels.practiceEnableFirst);
+    return false;
+  }
+  return true;
+}
+
 function action(command: string, payload?: Record<string, unknown>): void {
   if (surfaceSuspended.value) {
     const audioLeaseActive = Boolean(activeLeaseId) || activeLockIds.length > 0;
@@ -65,82 +127,140 @@ function action(command: string, payload?: Record<string, unknown>): void {
     if (snapshotInvalidated || !audioLeaseActive || !safeDuringAudioLease.includes(command)) return;
   }
   if (props.snapshot.progressionPresentation && command === 'preview.mode') return;
-  if (command === 'playback.play') { void playback.play(); return; }
+  if (command === 'playback.play') {
+    if (!playbackControls.value.available) announcePractice(playbackData.value.labels.practiceUnavailable || playbackData.value.labels.audioUnavailable);
+    else { announcePractice(''); void playback.play(); }
+    return;
+  }
   if (command === 'playback.pause') { playback.pause(); return; }
-  if (command === 'playback.stop') { playback.stop(); return; }
+  if (command === 'playback.stop') { playback.stop(); announcePractice(''); return; }
   if (command === 'practice.setLoopStart') {
+    if (!requirePractice()) return;
     const position = playbackControls.value.position ?? 0;
     practiceLoopStart.value = position;
     practiceLoopEnd.value = undefined;
     practiceLoopMode.value = 'ab';
     playback.setPracticeLoopRange(position);
+    announcePractice(playbackData.value.labels.practiceASet);
     return;
   }
   if (command === 'practice.setLoopEnd') {
-    if (practiceLoopStart.value === undefined) return;
+    if (!requirePractice()) return;
+    if (practiceLoopStart.value === undefined) {
+      announcePractice(playbackData.value.labels.practiceARequired);
+      return;
+    }
     const position = playbackControls.value.position ?? 0;
-    if (position <= practiceLoopStart.value) return;
+    if (position <= practiceLoopStart.value) {
+      announcePractice(playbackData.value.labels.practiceInvalidEnd);
+      return;
+    }
     practiceLoopEnd.value = position;
     practiceLoopMode.value = 'ab';
     playback.setPracticeLoopRange(practiceLoopStart.value, position);
+    announcePractice(playbackData.value.labels.practiceLoopSet);
     return;
   }
   if (command === 'practice.clearLoop') {
+    if (!requirePractice()) return;
     practiceLoopStart.value = undefined;
     practiceLoopEnd.value = undefined;
     practiceLoopMode.value = 'off';
     playback.setPracticeLoop();
+    announcePractice(playbackData.value.labels.practiceLoopCleared);
     return;
   }
   if (command === 'preview.displayMode' && (payload?.value === 'single' || payload?.value === 'spread' || payload?.value === 'web')) {
     displayMode.value = payload.value;
     document.body.dataset.displayMode = payload.value;
+    renderPlaybackOverlay();
+    emitPreferences();
     return;
   }
   if (command === 'preview.countIn' && typeof payload?.value === 'boolean') {
     countInEnabled.value = payload.value;
     playback.setCountInEnabled(payload.value);
+    emitPreferences();
     return;
   }
   if (command === 'preview.metronome' && typeof payload?.value === 'boolean') {
     metronomeEnabled.value = payload.value;
     playback.setMetronomeEnabled(payload.value);
+    emitPreferences();
     return;
   }
   if (command === 'practice.speed' && typeof payload?.value === 'number') {
+    if (!requirePractice()) return;
     practiceSpeed.value = Math.max(25, Math.min(200, Math.round(payload.value / 5) * 5));
     playback.setSpeed(practiceSpeed.value / 100);
+    announcePractice('');
+    emitPreferences();
     return;
   }
   if (command === 'practice.loopMode' && typeof payload?.value === 'string') {
+    if (!requirePractice()) return;
+    if (!['off', 'measure', 'section', 'ab'].includes(payload.value)) return;
+    if (payload.value === 'ab' && practiceLoopStart.value === undefined) {
+      practiceLoopMode.value = 'ab';
+      announcePractice(playbackData.value.labels.practiceARequired);
+      return;
+    }
     practiceLoopMode.value = payload.value;
-    if (payload.value === 'off') playback.setPracticeLoop();
-    else if (payload.value === 'ab') playback.setPracticeLoopRange(practiceLoopStart.value, practiceLoopEnd.value);
+    if (payload.value === 'off') {
+      practiceLoopStart.value = undefined;
+      practiceLoopEnd.value = undefined;
+      playback.setPracticeLoop();
+      announcePractice(playbackData.value.labels.practiceLoopCleared);
+    } else if (payload.value === 'ab') {
+      if (practiceLoopEnd.value === undefined || !playback.setPracticeLoopRange(practiceLoopStart.value, practiceLoopEnd.value)) {
+        announcePractice(playbackData.value.labels.practiceARequired);
+      }
+    }
     else if (payload.value === 'measure' || payload.value === 'section') {
       const selectedOccurrence = selectedMeasureIndex.value === undefined
         ? occurrenceAtScoreTime(playbackControls.value.position ?? 0)
         : playbackData.value.occurrences.find(item => item.measureIndex === selectedMeasureIndex.value);
-      if (!selectedOccurrence) return;
+      if (!selectedOccurrence) { announcePractice(playbackData.value.labels.practiceUnavailable); return; }
       const occurrences = playbackData.value.occurrences;
       let firstIndex = occurrences.findIndex(item => item.occurrenceIndex === selectedOccurrence.occurrenceIndex);
       let lastIndex = firstIndex;
       if (payload.value === 'section') {
         const sectionName = selectedOccurrence.sectionName?.trim();
-        if (!sectionName) return;
+        if (!sectionName) { announcePractice(playbackData.value.labels.practiceInvalidEnd); return; }
         while (firstIndex > 0 && occurrences[firstIndex - 1].sectionName === sectionName) firstIndex--;
         while (lastIndex + 1 < occurrences.length && occurrences[lastIndex + 1].sectionName === sectionName) lastIndex++;
       }
       const first = occurrences[firstIndex];
       const last = occurrences[lastIndex];
       playback.setPracticeLoopRange(first.startSeconds, last.startSeconds + last.durationSeconds);
+      announcePractice('');
     }
     return;
   }
   if (command === 'practice.follow' && typeof payload?.value === 'boolean') {
+    if (!requirePractice()) return;
     followEnabled.value = payload.value;
+    emitPreferences();
     return;
   }
   emit('action', { command, payload });
+}
+
+function performPlaybackAction(hostAction: string): void {
+  if (hostAction === 'stop') { action('playback.stop'); return; }
+  if (hostAction === 'togglePlayPause') {
+    if (!playbackControls.value.available) {
+      announcePractice(playbackData.value.labels.practiceUnavailable || playbackData.value.labels.audioUnavailable);
+    } else if (playbackControls.value.playing) action('playback.pause');
+    else action('playback.play');
+    return;
+  }
+  if (!requirePractice()) return;
+  if (hostAction === 'practiceSetLoopStart') action('practice.setLoopStart');
+  else if (hostAction === 'practiceSetLoopEnd') action('practice.setLoopEnd');
+  else if (hostAction === 'practiceClearLoop') action('practice.clearLoop');
+  else if (hostAction === 'practiceSlower') action('practice.speed', { value: practiceSpeed.value - 5 });
+  else if (hostAction === 'practiceFaster') action('practice.speed', { value: practiceSpeed.value + 5 });
 }
 
 async function onLeaseState(event: Event): Promise<void> {
@@ -252,7 +372,7 @@ function onVscodeMessage(event: Event): void {
         });
       }
     });
-  } else if (message.command === 'playbackAction' && message.action === 'stop') playback.stop();
+  } else if (message.command === 'playbackAction' && typeof message.action === 'string') performPlaybackAction(message.action);
   else if (message.command === 'previewEditStopRequest' && typeof message.requestId === 'string') {
     surfaceSuspended.value = true;
     const identity = props.snapshot.identity;
@@ -391,11 +511,60 @@ function onEditPointerCancel(event: PointerEvent): void {
   if (melodyPointerGesture?.pointerId === event.pointerId) melodyPointerGesture = undefined;
 }
 
-function onGuideState(state: { collapsed: boolean; melodyVisible: boolean; diagramsVisible: boolean }): void {
+function onGuideState(state: { collapsed: boolean; melodyVisible: boolean; diagramsVisible: boolean;
+  grid: PreviewPreferences['guideGrid']; startOccurrence: number }): void {
+  guideState.value = state;
   document.body.classList.toggle('guide-collapsed', state.collapsed);
   document.body.classList.toggle('guide-melody-hidden', !state.melodyVisible);
   document.body.classList.toggle('guide-diagrams-hidden', !state.diagramsVisible);
+  emitPreferences();
 }
+
+function disableFollowForManualNavigation(): void {
+  if (props.snapshot.mode !== 'practice' || !followEnabled.value || surfaceSuspended.value) return;
+  followEnabled.value = false;
+  followProgrammaticTarget = null;
+  emitPreferences();
+}
+
+function onPreviewScroll(): void {
+  if (followProgrammaticTarget !== null && Math.abs((Number(window.scrollY) || 0) - followProgrammaticTarget) < 2) {
+    followProgrammaticTarget = null;
+    return;
+  }
+  disableFollowForManualNavigation();
+}
+
+function onPreviewKeydown(event: KeyboardEvent): void {
+  const targetTag = String((event.target as HTMLElement | null)?.tagName || '').toUpperCase();
+  if (['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(targetTag)) return;
+  if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) disableFollowForManualNavigation();
+}
+
+function scrollFocusedControlIntoView(event: FocusEvent): void {
+  if (event.target instanceof HTMLElement) event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+watch(() => props.preferences, value => {
+  const preferences = normalizePreviewPreferences(value ?? DEFAULT_PREVIEW_PREFERENCES);
+  displayMode.value = preferences.currentMode;
+  document.body.dataset.displayMode = preferences.currentMode;
+  countInEnabled.value = preferences.countInEnabled;
+  metronomeEnabled.value = preferences.metronomeEnabled;
+  practiceSpeed.value = preferences.practiceSpeed;
+  followEnabled.value = preferences.followEnabled;
+  guideState.value = { collapsed: preferences.guideCollapsed, melodyVisible: preferences.guideMelodyVisible,
+    diagramsVisible: preferences.guideDiagramsVisible, grid: preferences.guideGrid,
+    startOccurrence: preferences.guideCompactStartOccurrence };
+  document.body.classList.toggle('guide-collapsed', preferences.guideCollapsed);
+  document.body.classList.toggle('guide-melody-hidden', !preferences.guideMelodyVisible);
+  document.body.classList.toggle('guide-diagrams-hidden', !preferences.guideDiagramsVisible);
+  playback.setPracticeMode(props.snapshot.mode === 'practice');
+  playback.setCountInEnabled(preferences.countInEnabled);
+  playback.setMetronomeEnabled(preferences.metronomeEnabled);
+  playback.setSpeed(props.snapshot.mode === 'practice' ? preferences.practiceSpeed / 100 : 1);
+  renderPlaybackOverlay();
+}, { flush: 'sync', immediate: true });
 
 function syncBottomPanelsGeometry(): void {
   const body = document.body;
@@ -475,6 +644,12 @@ document.addEventListener('pointerdown', onEditPointerDown);
 document.addEventListener('pointerup', onEditPointerUp);
 document.addEventListener('pointercancel', onEditPointerCancel);
 document.addEventListener('focusin', closeToolbarDisclosureOnFocusIn);
+onMounted(() => {
+  window.addEventListener('wheel', disableFollowForManualNavigation, { passive: true });
+  window.addEventListener('touchmove', disableFollowForManualNavigation, { passive: true });
+  window.addEventListener('keydown', onPreviewKeydown);
+  window.addEventListener('scroll', onPreviewScroll, { passive: true });
+});
 let snapshotRestoreRevision = -1;
 let snapshotRestoreTask: Promise<void> = Promise.resolve();
 async function restoreSnapshotState(): Promise<void> {
@@ -485,6 +660,8 @@ async function restoreSnapshotState(): Promise<void> {
   previousSnapshotMode = props.snapshot.mode;
   previousSnapshotDocumentUri = props.snapshot.identity.documentUri;
   if (modeChanged || documentChanged) closeToolbarDisclosures();
+  playback.setPracticeMode(props.snapshot.mode === 'practice');
+  playback.setSpeed(props.snapshot.mode === 'practice' ? practiceSpeed.value / 100 : 1);
   playback.update(playbackData.value);
   previewEditStatus.value = '';
   editRejectedAsReadOnly.value = false;
@@ -562,6 +739,8 @@ watch(() => props.snapshot, snapshot => {
   body.dataset.previewDocumentVersion = String(snapshot.identity.documentVersion);
   body.dataset.previewGeneration = String(snapshot.identity.previewGeneration);
   body.dataset.previewUiMode = snapshot.mode;
+  playback.setPracticeMode(snapshot.mode === 'practice');
+  playback.setSpeed(snapshot.mode === 'practice' ? practiceSpeed.value / 100 : 1);
   body.dataset.previewProgressionSessionGeneration = snapshot.progressionPresentation
     ? String(snapshot.progressionPresentation.sessionGeneration) : '';
   body.dataset.previewProgressionCandidateId = snapshot.progressionPresentation?.candidateId ?? '';
@@ -598,7 +777,14 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerup', onEditPointerUp);
   document.removeEventListener('pointercancel', onEditPointerCancel);
   document.removeEventListener('focusin', closeToolbarDisclosureOnFocusIn);
+  window.removeEventListener('wheel', disableFollowForManualNavigation);
+  window.removeEventListener('touchmove', disableFollowForManualNavigation);
+  window.removeEventListener('keydown', onPreviewKeydown);
+  window.removeEventListener('scroll', onPreviewScroll);
   guideResizeObserver?.disconnect();
+  if (playbackFrame !== undefined) window.cancelAnimationFrame(playbackFrame);
+  playbackFrame = undefined;
+  playbackOverlay.remove();
   playback.dispose();
 });
 </script>
@@ -609,7 +795,7 @@ onBeforeUnmount(() => {
     <template v-if="hasDocument && !props.invalidated">
     <div class="toolbar-container" role="group" :aria-label="labels.transportGroup">
       <PlaybackControls :state="playbackControls" :labels="labels" @action="action" @seek="playback.seekTo($event)" />
-      <div id="toolbar-actions" class="toolbar-actions" @focusin="$event.target instanceof HTMLElement && $event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })">
+      <div id="toolbar-actions" class="toolbar-actions" @focusin="scrollFocusedControlIntoView">
         <div class="preview-mode-control" id="preview-mode-control" role="group" :aria-label="labels.modeGroup" @keydown="navigatePreviewMode">
           <button v-for="mode in ['normal', 'edit', 'practice'] as const" :id="`preview-mode-${mode}`" :key="mode"
             class="preview-mode-choice" type="button" :data-preview-ui-mode="mode" :aria-pressed="String(snapshot.mode === mode)"
@@ -686,23 +872,23 @@ onBeforeUnmount(() => {
     <ScoreSettings :snapshot="snapshot" @action="emit('action', $event)" />
     <div class="practice-toolbar" id="practice-toolbar" role="group" :aria-label="labels.practice">
       <label class="practice-control-label">{{ labels.practiceSpeed }}
-        <select id="practice-speed" class="practice-select" :value="practiceSpeed" :disabled="!playbackControls.available" @change="action('practice.speed', { value: Number(($event.target as HTMLSelectElement).value) })">
+        <select id="practice-speed" class="practice-select" :value="practiceSpeed" :disabled="!playbackControls.available || snapshot.mode !== 'practice'" @change="action('practice.speed', { value: Number(($event.target as HTMLSelectElement).value) })">
           <option v-for="speed in Array.from({ length: 36 }, (_, index) => 25 + index * 5)" :key="speed" :value="speed">{{ speed }}%</option>
         </select>
       </label>
       <label class="practice-control-label">{{ labels.practiceLoop }}
-        <select id="practice-loop" class="practice-select" :value="practiceLoopMode" :disabled="!playbackControls.available" @change="action('practice.loopMode', { value: ($event.target as HTMLSelectElement).value })">
+        <select id="practice-loop" class="practice-select" :value="practiceLoopMode" :disabled="!playbackControls.available || snapshot.mode !== 'practice'" @change="action('practice.loopMode', { value: ($event.target as HTMLSelectElement).value })">
           <option value="off">{{ labels.practiceLoopOff }}</option><option value="measure">{{ labels.practiceLoopMeasure }}</option>
           <option value="section">{{ labels.practiceLoopSection }}</option><option value="ab">{{ labels.practiceLoopAB }}</option>
         </select>
       </label>
-      <button class="practice-button" id="practice-set-a" type="button" :title="labels.practiceSetA" :aria-label="labels.practiceSetA" :disabled="!playbackControls.available" @click="action('practice.setLoopStart')">{{ labels.practiceA }}</button>
-      <button class="practice-button" id="practice-set-b" type="button" :title="labels.practiceSetB" :aria-label="labels.practiceSetB" :disabled="!playbackControls.available" @click="action('practice.setLoopEnd')">{{ labels.practiceB }}</button>
-      <button class="practice-button" id="practice-clear-loop" type="button" :title="labels.practiceClear" :aria-label="labels.practiceClear" :disabled="!playbackControls.available" @click="action('practice.clearLoop')">{{ labels.practiceClear }}</button>
-      <button class="practice-button" id="practice-follow" type="button" :aria-pressed="String(followEnabled)" :title="labels.practiceFollowTitle" :aria-label="labels.practiceFollowTitle" :disabled="!playbackControls.available" @click="action('practice.follow', { value: !followEnabled })">{{ labels.practiceFollow }}</button>
-      <span class="practice-status" id="practice-status" role="status" aria-live="polite">{{ playbackData.error ?? '' }}</span>
+      <button class="practice-button" id="practice-set-a" type="button" :title="labels.practiceSetA" :aria-label="labels.practiceSetA" :disabled="!playbackControls.available || snapshot.mode !== 'practice'" @click="action('practice.setLoopStart')">{{ labels.practiceA }}</button>
+      <button class="practice-button" id="practice-set-b" type="button" :title="labels.practiceSetB" :aria-label="labels.practiceSetB" :disabled="!playbackControls.available || snapshot.mode !== 'practice'" @click="action('practice.setLoopEnd')">{{ labels.practiceB }}</button>
+      <button class="practice-button" id="practice-clear-loop" type="button" :title="labels.practiceClear" :aria-label="labels.practiceClear" :disabled="!playbackControls.available || snapshot.mode !== 'practice'" @click="action('practice.clearLoop')">{{ labels.practiceClear }}</button>
+      <button class="practice-button" id="practice-follow" type="button" :aria-pressed="String(followEnabled)" :title="labels.practiceFollowTitle" :aria-label="labels.practiceFollowTitle" :disabled="!playbackControls.available || snapshot.mode !== 'practice'" @click="action('practice.follow', { value: !followEnabled })">{{ labels.practiceFollow }}</button>
+      <span class="practice-status" id="practice-status" role="status" aria-live="polite">{{ practiceNotice || playbackData.error || '' }}</span>
     </div>
-    <PracticeGuide v-if="snapshot.practiceGuide" :model="snapshot.practiceGuide" :labels="playbackData.labels" :position="playbackControls.position ?? 0" :speed="practiceSpeed / 100" :active="snapshot.mode === 'practice'" :playing="playbackControls.playing" @state-change="onGuideState" @action="action" />
+    <PracticeGuide v-if="snapshot.practiceGuide" :model="snapshot.practiceGuide" :labels="playbackData.labels" :initial-state="guideState" :position="playbackControls.position ?? 0" :speed="practiceSpeed / 100" :active="snapshot.mode === 'practice'" :playing="playbackControls.playing" @state-change="onGuideState" @action="action" />
     <div class="playback-error" id="playback-error" role="status" aria-live="polite" aria-atomic="true">{{ playbackData.error ?? '' }}</div>
     <ScorePages :pages="snapshot.pages" :continuous-svg="snapshot.continuousSvg" @action="onPagesAction" />
     </template>

@@ -1,0 +1,89 @@
+{
+  "baselineCommit": "8815ffec81c861b05ba35e3712a01c87519c67de",
+  "conditions": {
+    "locale": "en",
+    "theme": "light",
+    "displayMode": "web",
+    "seekSeconds": 0.75,
+    "cssViewport": { "width": 589, "height": 594 },
+    "svgViewBox": "0 0 595.28 969.62"
+  },
+  "captures": {
+    "vue": "preview-web-chromium-frame-viewport.png",
+    "legacy": "preview-web-legacy-baseline-frame-viewport.png",
+    "vueRaster": { "width": 590, "height": 594 },
+    "legacyRaster": { "width": 589, "height": 594 },
+    "alignment": "Crop the rightmost raster pixel from the Vue frame capture to compare the shared 589x594 viewport."
+  },
+  "overlayAttributes": {
+    "vue": {
+      "highlight": { "x": "78", "y": "0", "width": "174.25", "height": "140", "fill": "#3794ff", "fill-opacity": "0.13" },
+      "playhead": { "x1": "151.41125", "x2": "151.41125", "y1": "0", "y2": "140", "stroke": "#0078d4", "stroke-width": "1.5" }
+    },
+    "legacy": {
+      "highlight": { "x": "78", "y": "0", "width": "174.25", "height": "140", "fill": "#3794ff", "fill-opacity": "0.13" },
+      "playhead": { "x1": "151.41125", "x2": "151.41125", "y1": "0", "y2": "140", "stroke": "#0078d4", "stroke-width": "1.5" }
+    },
+    "exactMatch": true,
+    "activeOverlayCount": { "vue": 2, "legacy": 2 }
+  },
+  "transformedBoundsPx": {
+    "vue": {
+      "scoreWidth": 557,
+      "playheadX": 143.5976104736328,
+      "playheadY": 131.88577270507812,
+      "highlight": { "x": 97.16638946533203, "y": 131.88577270507812, "width": 110.2098159790039, "height": 88.54734802246094 }
+    },
+    "legacy": {
+      "scoreWidth": 558,
+      "playheadX": 143.82733154296875,
+      "playheadY": 132.1219940185547,
+      "highlight": { "x": 97.31294250488281, "y": 132.1219940185547, "width": 110.40721130371094, "height": 88.70594787597656 }
+    },
+    "note": "The host templates give the score SVG a 1 CSS px width difference at the same browser viewport. Transformed overlay bounds differ by at most 0.24 CSS px; SVG coordinates and styles are identical."
+  },
+  "rasterDifference": {
+    "comparisonSize": { "width": 589, "height": 594 },
+    "nonIdenticalPixelPercent": 20.15,
+    "meanAbsoluteRgbDeltaOutOf255": 9.5597,
+    "interpretation": "Not a pixel-identical result. Use the screenshots for visual inspection and the exact SVG attribute comparison for overlay geometry."
+  },
+  "vscodeWebviewComparison": {
+    "conditions": {
+      "sameDsl": "| C | G | Am | F |\\nmel: | c4/1 d4/1 e4/1 f4/1 |\\n",
+      "locale": "en",
+      "theme": "Default Dark Modern",
+      "displayMode": "web",
+      "seekSeconds": 0.75,
+      "viewport": { "width": 423, "height": 699 },
+      "host": "VS Code 1.149.0 Extension Development Host Webview"
+    },
+    "captures": {
+      "vue": "preview-vscode-current-baseline-webview.png",
+      "legacy": "preview-vscode-legacy-baseline-webview.png",
+      "dimensionsMatch": true
+    },
+    "overlayGeometry": {
+      "vue": "preview-vscode-current-baseline-geometry.json",
+      "legacy": "preview-vscode-legacy-baseline-geometry.json",
+      "svgAttributesMatch": true,
+      "transformedBoundsMatch": true,
+      "activeOverlayCount": { "vue": 2, "legacy": 2 }
+    },
+    "rasterDifference": {
+      "nonIdenticalPixelPercent": 13.23,
+      "meanAbsoluteRgbDeltaOutOf255": 2.4459,
+      "interpretation": "Not a pixel-identical result."
+    }
+  },
+  "frameTrace": {
+    "file": "preview-web-overlay-frames.json",
+    "samples": 34,
+    "distinctPlayheadPositions": 6
+  },
+  "vscodeFrameTrace": {
+    "file": "preview-vscode-overlay-frames.json",
+    "samples": 89,
+    "distinctPlayheadPositions": 68
+  }
+}

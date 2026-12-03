@@ -718,6 +718,196 @@ test('sandboxed Preview keeps one Vue root and stops old playback before the nex
   expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
 });
 
+test('Issue #208 Preview playback overlay and preferences survive Web host reload', async ({ page }, testInfo) => {
+  const consoleErrors = collectConsoleErrors(page);
+  const runtimeErrors: string[] = [];
+  page.on('pageerror', error => runtimeErrors.push(error.message));
+  await installFakeAudio(page);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/?welcome=1');
+  const scoreTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await scoreTab.click();
+  const preview = page.frameLocator('#score-frame');
+  const previewBody = preview.locator('body');
+  await waitForInitialPreviewToSettle(page);
+  const source = `title: Issue 208 Preview compatibility\n\n[Verse]\n${Array.from({ length: 8 }, () => 'C | G | Am | F |').join('\n')}\n`;
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill(source);
+  await waitForInitialPreviewToSettle(page);
+  await expect(preview.locator('.playback-highlight')).toHaveCount(0);
+  await expect(preview.locator('.playback-playhead')).toHaveCount(0);
+
+  await preview.locator('#view-export-toggle').click();
+  await preview.locator('#view-export-panel [data-mode="web"]').click();
+  await expect(previewBody).toHaveAttribute('data-display-mode', 'web');
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  await expect(preview.locator('.web-score-container .playback-highlight')).toHaveCount(1);
+  await expect(preview.locator('.web-score-container .playback-playhead')).toHaveCount(1);
+  await expect(preview.locator('.sheet-pages-wrapper .playback-highlight')).toHaveCount(0);
+  await expect(preview.locator('.sheet-pages-wrapper .playback-playhead')).toHaveCount(0);
+
+  await preview.locator('#preview-root').evaluate(root => {
+    const win = root.ownerDocument.defaultView as Window & {
+      __issue208OverlayTrace?: { sampling: boolean; frames: Array<{ atMs: number; x: number | null }> };
+    };
+    const trace = { sampling: true, frames: [] as Array<{ atMs: number; x: number | null }> };
+    win.__issue208OverlayTrace = trace;
+    const sample = () => {
+      if (!trace.sampling) return;
+      const line = root.querySelector<SVGLineElement>('.web-score-container .playback-playhead');
+      trace.frames.push({ atMs: performance.now(), x: line ? Number(line.getAttribute('x1')) : null });
+      win.requestAnimationFrame(sample);
+    };
+    win.requestAnimationFrame(sample);
+  });
+  for (const seconds of [0.08, 0.16, 0.24, 0.32, 0.4]) {
+    await page.locator('#score-frame').evaluate((frame, currentTime) => {
+      frame.contentWindow?.postMessage({ channel: 'guitardsl-test-audio-clock', currentTime }, '*');
+    }, seconds);
+    await page.waitForTimeout(50);
+  }
+  const overlayTrace = await preview.locator('#preview-root').evaluate(root => {
+    const win = root.ownerDocument.defaultView as Window & {
+      __issue208OverlayTrace?: { sampling: boolean; frames: Array<{ atMs: number; x: number | null }> };
+    };
+    const trace = win.__issue208OverlayTrace;
+    if (!trace) return [];
+    trace.sampling = false;
+    return trace.frames;
+  });
+  expect(overlayTrace.length).toBeGreaterThan(5);
+  expect(new Set(overlayTrace.map(frame => frame.x).filter((x): x is number => x !== null)).size).toBeGreaterThan(2);
+  await testInfo.attach('issue-208-preview-overlay-frames.json', { body: Buffer.from(JSON.stringify(overlayTrace, null, 2)), contentType: 'application/json' });
+
+  await preview.locator('#btn-pause').click();
+  const pausedX = await preview.locator('.web-score-container .playback-playhead').getAttribute('x1');
+  await page.waitForTimeout(80);
+  await expect(preview.locator('.web-score-container .playback-playhead')).toHaveAttribute('x1', pausedX ?? '');
+  const seek = preview.locator('#playback-seek');
+  await seek.evaluate(element => {
+    const input = element as HTMLInputElement;
+    input.value = String(Math.min(0.75, Number(input.max) / 2));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect.poll(() => preview.locator('.web-score-container .playback-playhead').getAttribute('x1'))
+    .not.toBe(pausedX);
+  if (testInfo.project.name === 'chromium') {
+    const evidence = await preview.locator('#preview-root').screenshot();
+    const scoreEvidence = await preview.locator('.web-score-container').screenshot();
+    const frameEvidence = await page.locator('#score-frame').screenshot();
+    await testInfo.attach('issue-208-preview-playback-overlay-web.png', { body: evidence, contentType: 'image/png' });
+    await testInfo.attach('issue-208-preview-playback-overlay-score-web.png', { body: scoreEvidence, contentType: 'image/png' });
+    await testInfo.attach('issue-208-preview-playback-overlay-frame-viewport.png', { body: frameEvidence, contentType: 'image/png' });
+    const trace = await preview.locator('#preview-root').evaluate(root => {
+      const win = root.ownerDocument.defaultView;
+      const score = root.querySelector('.web-score-container') as HTMLElement | null;
+      const svg = score?.querySelector('svg');
+      const firstText = svg?.querySelector('text');
+      const line = root.querySelector<SVGLineElement>('.web-score-container .playback-playhead');
+      const rect = root.querySelector<SVGRectElement>('.web-score-container .playback-highlight');
+      return { viewport: { width: win?.innerWidth, height: win?.innerHeight }, scrollTop: win?.scrollY,
+        scoreBounds: score?.getBoundingClientRect().toJSON(), svgBounds: svg?.getBoundingClientRect().toJSON(),
+        firstText: firstText ? { text: firstText.textContent, bounds: firstText.getBoundingClientRect().toJSON() } : null,
+        svgViewBox: svg?.getAttribute('viewBox'),
+        displayMode: document.body.dataset.displayMode, visibleOverlayCount: root.querySelectorAll('.web-score-container .playback-highlight, .web-score-container .playback-playhead').length,
+        line: line ? ['x1', 'x2', 'y1', 'y2', 'stroke', 'stroke-width'].map(key => [key, line.getAttribute(key)]) : [],
+        lineBounds: line?.getBoundingClientRect().toJSON(),
+        rectBounds: rect?.getBoundingClientRect().toJSON(),
+        rect: rect ? ['x', 'y', 'width', 'height', 'fill', 'fill-opacity'].map(key => [key, rect.getAttribute(key)]) : [] };
+    });
+    await testInfo.attach('issue-208-preview-overlay-geometry.json', { body: Buffer.from(JSON.stringify(trace, null, 2)), contentType: 'application/json' });
+    const evidenceDir = resolve(process.cwd(), '../docs/status/evidence/issue-208');
+    await mkdir(evidenceDir, { recursive: true });
+    await writeFile(resolve(evidenceDir, 'preview-web-chromium.png'), evidence);
+    await writeFile(resolve(evidenceDir, 'preview-web-chromium-score.png'), scoreEvidence);
+    await writeFile(resolve(evidenceDir, 'preview-web-chromium-frame-viewport.png'), frameEvidence);
+    await writeFile(resolve(evidenceDir, 'preview-web-overlay-frames.json'), JSON.stringify(overlayTrace, null, 2) + '\n');
+    await writeFile(resolve(evidenceDir, 'preview-web-overlay-geometry.json'), JSON.stringify(trace, null, 2) + '\n');
+  }
+
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  await preview.locator('#btn-stop').click();
+  await expect(preview.locator('.playback-highlight')).toHaveCount(0);
+  await expect(preview.locator('.playback-playhead')).toHaveCount(0);
+  await preview.locator('#preview-mode-select').selectOption('practice');
+  await expect(previewBody).toHaveAttribute('data-preview-ui-mode', 'practice');
+  const guide = preview.locator('#practice-guide-panel');
+  await expect(guide).toBeVisible();
+  await expect(preview.locator('#practice-guide-compact-range')).toHaveText('1–4/32');
+  await expect(preview.locator('#practice-guide-compact-next')).toBeEnabled();
+  await preview.locator('#playback-seek').evaluate(element => {
+    const input = element as HTMLInputElement;
+    input.value = '0.4';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  await expect(preview.locator('.practice-guide-compact-playhead:not([hidden])')).toHaveCount(1);
+  await expect(preview.locator('.practice-guide-compact-measure.is-current')).toHaveCount(1);
+  if (testInfo.project.name === 'chromium') {
+    const guideFrame = await page.locator('#score-frame').screenshot();
+    const guideTrace = await guide.evaluate(panel => ({
+      range: panel.querySelector('#practice-guide-compact-range')?.textContent?.trim(),
+      grid: panel.getAttribute('data-guide-grid'),
+      panel: panel.getBoundingClientRect().toJSON(),
+      currentMeasures: panel.querySelectorAll('.practice-guide-compact-measure.is-current').length,
+      visiblePlayheads: panel.querySelectorAll('.practice-guide-compact-playhead:not([hidden])').length,
+      playheadX: panel.querySelector('.practice-guide-compact-playhead:not([hidden])')?.getAttribute('x1')
+    }));
+    await testInfo.attach('issue-208-practice-guide-playing-web.png', { body: guideFrame, contentType: 'image/png' });
+    await testInfo.attach('issue-208-practice-guide-geometry.json', { body: Buffer.from(JSON.stringify(guideTrace, null, 2)), contentType: 'application/json' });
+    const evidenceDir = resolve(process.cwd(), '../docs/status/evidence/issue-208');
+    await mkdir(evidenceDir, { recursive: true });
+    await writeFile(resolve(evidenceDir, 'preview-web-practice-guide-playing.png'), guideFrame);
+    await writeFile(resolve(evidenceDir, 'preview-web-practice-guide-geometry.json'), JSON.stringify(guideTrace, null, 2) + '\n');
+  }
+  await preview.locator('#btn-pause').click();
+  await preview.locator('#practice-speed').selectOption('75');
+  await preview.locator('#practice-guide-grid').selectOption('8');
+  await preview.locator('#practice-guide-melody-toggle').click();
+  await preview.locator('#practice-guide-diagrams-toggle').click();
+  await preview.locator('#practice-follow').click();
+  await expect(preview.locator('#practice-follow')).toHaveAttribute('aria-pressed', 'false');
+  await preview.locator('#practice-guide-compact-next').click();
+  await preview.locator('#practice-guide-collapse').click();
+  await preview.locator('#playback-options-toggle').click();
+  await preview.locator('#count-in-toggle').check();
+  await preview.locator('#metronome-toggle').check();
+  await expect.poll(() => page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    return (await indexedDb.getValue<{ previewPreferences?: Record<string, unknown> }>('settings', 'web-preferences'))?.previewPreferences;
+  })).toMatchObject({ currentMode: 'web', countInEnabled: true, metronomeEnabled: true, practiceSpeed: 75,
+    guideCollapsed: true, guideGrid: '8', guideMelodyVisible: false, guideDiagramsVisible: false,
+    guideCompactStartOccurrence: 2, followEnabled: false });
+
+  await page.reload();
+  await expect(page.locator('#app')).not.toHaveAttribute('aria-busy', 'true');
+  await scoreTab.click();
+  await waitForInitialPreviewToSettle(page);
+  await expect(previewBody).toHaveAttribute('data-preview-ui-mode', 'normal');
+  await expect(previewBody).toHaveAttribute('data-display-mode', 'web');
+  await expect(preview.locator('#btn-pause')).toBeDisabled();
+  await expect(preview.locator('#playback-seek')).toHaveValue('0');
+  await expect(preview.locator('.playback-highlight, .playback-playhead')).toHaveCount(0);
+  await preview.locator('#preview-mode-select').selectOption('practice');
+  await expect(preview.locator('#practice-speed')).toHaveValue('75');
+  await expect(preview.locator('#practice-guide-grid')).toHaveValue('8');
+  await expect(preview.locator('#practice-guide-melody-toggle')).toHaveAttribute('aria-pressed', 'false');
+  await expect(preview.locator('#practice-guide-diagrams-toggle')).toHaveAttribute('aria-pressed', 'false');
+  await expect(preview.locator('#practice-guide-collapse')).toHaveAttribute('aria-expanded', 'false');
+  await expect(preview.locator('#practice-guide-compact-range')).toHaveText('3–6/32');
+  await expect(preview.locator('#practice-follow')).toHaveAttribute('aria-pressed', 'false');
+  await preview.locator('#playback-options-toggle').click();
+  await expect(preview.locator('#count-in-toggle')).toBeChecked();
+  await expect(preview.locator('#metronome-toggle')).toBeChecked();
+  expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
+  expect(runtimeErrors).toEqual([]);
+});
+
 test('sandboxed Preview keeps unchanged page nodes and rejects delayed invalidated snapshots', async ({ page }) => {
   await page.goto('/?welcome=1');
   await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
@@ -3763,6 +3953,13 @@ async function installFakeAudio(page: Page): Promise<void> {
       }
     }
     Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });
+    window.addEventListener('message', event => {
+      const data = event.data as { channel?: string; currentTime?: number } | null;
+      if (event.source !== window.parent || data?.channel !== 'guitardsl-test-audio-clock'
+        || typeof data.currentTime !== 'number' || !Number.isFinite(data.currentTime)) return;
+      const context = (window as Window & { __guitarDslFakeAudioContext?: FakeAudioContext }).__guitarDslFakeAudioContext;
+      if (context && data.currentTime >= context.currentTime) context.currentTime = data.currentTime;
+    });
   });
 }
 

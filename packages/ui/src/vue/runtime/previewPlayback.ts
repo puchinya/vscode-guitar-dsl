@@ -5,7 +5,7 @@ type PlaybackEvent = PlaybackHtmlData['events'][number];
 type ScheduledNode = {
   source: OscillatorNode | AudioBufferSourceNode;
   gain: GainNode;
-  category: 'melody' | 'rhythm' | 'metronome';
+  category: 'melody' | 'rhythm' | 'metronome' | 'count-in';
   when: number;
   volume: number;
   attackEnd: number;
@@ -23,6 +23,7 @@ export class PreviewPlaybackController {
   private readonly activeNodes = new Set<ScheduledNode>();
   private transport: 'stopped' | 'playing' | 'paused' | 'ended' = 'stopped';
   private position = 0;
+  private overlayVisible = false;
   private anchorAudioTime = 0;
   private anchorScoreTime = 0;
   private cursorAudioTime = 0;
@@ -37,9 +38,11 @@ export class PreviewPlaybackController {
   private leaseRevision = -1;
   private loopStartSeconds: number | undefined;
   private loopEndSeconds: number | undefined;
+  private tieRestartPending = false;
   private speed = 1;
   private countInEnabled = false;
   private metronomeEnabled = false;
+  private practiceMode = false;
   private onChange: (state: PlaybackControlState) => void;
 
   constructor(data: PlaybackHtmlData, onChange: (state: PlaybackControlState) => void) {
@@ -53,6 +56,9 @@ export class PreviewPlaybackController {
     this.stop();
     this.data = data;
     this.position = 0;
+    this.overlayVisible = false;
+    this.loopStartSeconds = undefined;
+    this.loopEndSeconds = undefined;
     this.transport = 'stopped';
     this.synchronized = false;
     this.locked = true;
@@ -71,26 +77,34 @@ export class PreviewPlaybackController {
       if (!context || !this.isCurrentPlayIntent(playIntent, timeline, context)) return;
       this.cancelScheduledNodes();
       const duration = Math.max(0, Number(this.data.durationSeconds) || 0);
+      const wasPaused = this.transport === 'paused';
       this.position = Math.max(0, Math.min(duration, this.transport === 'ended' ? 0 : this.position));
       const loopStart = this.loopStartSeconds;
       const loopEnd = this.loopEndSeconds;
-      if (loopStart !== undefined && (this.position < loopStart || loopEnd !== undefined && this.position >= loopEnd)) this.position = loopStart;
+      if (loopStart !== undefined && loopEnd !== undefined && (this.position < loopStart || this.position >= loopEnd)) this.position = loopStart;
       this.anchorScoreTime = this.position;
-      const countInSeconds = this.countInEnabled && this.position === 0
-        ? Math.max(0, Number(this.data.countInDurationSeconds) || 0) / this.speed : 0;
+      const countInData = this.countInForPosition(this.position);
+      const shouldCountIn = this.countInEnabled && !wasPaused && (this.practiceMode || this.position === 0);
+      const countInSeconds = shouldCountIn
+        ? Math.max(0, Number(countInData.countInDurationSeconds) || 0) / this.speed : 0;
       this.anchorAudioTime = context.currentTime + 0.025 + countInSeconds;
       if (countInSeconds > 0) {
-        for (const click of this.data.countInClicks ?? []) {
+        for (const click of countInData.countInClicks ?? []) {
           const when = context.currentTime + 0.025 + Math.max(0, Number(click.timeSeconds) || 0) / this.speed;
-          this.scheduleTone(context, when, 0.035, click.accent ? 880 : 660, 'sine', 0.16, 'metronome');
+          this.scheduleTone(context, when, 0.03 / this.speed, click.accent ? 1000 : 700, 'sine', 0.25, 'count-in');
         }
       }
       this.cursorAudioTime = this.anchorAudioTime;
       this.cursorScoreTime = this.position;
+      this.tieRestartPending = this.hasLoopRange() && Math.abs(this.position - this.loopStartSeconds!) < 0.000001;
       this.transport = 'playing';
+      this.overlayVisible = true;
       this.startScheduler();
     } catch {
-      if (this.isCurrentPlayIntent(playIntent, timeline)) this.transport = 'stopped';
+      if (this.isCurrentPlayIntent(playIntent, timeline)) {
+        this.transport = 'stopped';
+        this.overlayVisible = false;
+      }
     } finally {
       if (this.playIntentGeneration === playIntent) {
         this.startPending = false;
@@ -105,6 +119,7 @@ export class PreviewPlaybackController {
     this.clearScheduler();
     this.cancelScheduledNodes();
     this.transport = 'paused';
+    this.overlayVisible = true;
     this.publish();
   }
 
@@ -113,11 +128,12 @@ export class PreviewPlaybackController {
     this.startPending = false;
     this.clearScheduler();
     this.cancelScheduledNodes();
-    this.position = 0;
-    this.anchorScoreTime = 0;
+    this.position = this.hasLoopRange() ? this.loopStartSeconds! : 0;
+    this.anchorScoreTime = this.position;
     this.cursorAudioTime = 0;
     this.cursorScoreTime = 0;
     this.transport = 'stopped';
+    this.overlayVisible = false;
     this.publish();
   }
 
@@ -246,6 +262,7 @@ export class PreviewPlaybackController {
       this.anchorAudioTime = this.context.currentTime + 0.025;
       this.cursorScoreTime = target;
       this.cursorAudioTime = this.anchorAudioTime;
+      this.tieRestartPending = this.hasLoopRange() && Math.abs(target - this.loopStartSeconds!) < 0.000001;
       this.startScheduler();
     } else {
       this.position = target;
@@ -268,12 +285,18 @@ export class PreviewPlaybackController {
       this.anchorAudioTime = context.currentTime + 0.025;
       this.cursorScoreTime = current;
       this.cursorAudioTime = this.anchorAudioTime;
+      this.tieRestartPending = this.hasLoopRange() && Math.abs(current - this.loopStartSeconds!) < 0.000001;
       this.startScheduler();
     }
     this.publish();
   }
 
   setCountInEnabled(enabled: boolean): void { this.countInEnabled = enabled; }
+
+  setPracticeMode(enabled: boolean): void { this.practiceMode = enabled; }
+
+  /** Read the current score position from the audio clock without publishing a host event. */
+  currentPosition(): number { return this.currentScoreTime(); }
 
   setMetronomeEnabled(enabled: boolean): void {
     this.metronomeEnabled = enabled;
@@ -282,14 +305,16 @@ export class PreviewPlaybackController {
 
   seekTo(value: number): void {
     if (this.disposed) return;
-    const next = Math.max(0, Math.min(Number(this.data.durationSeconds) || 0, Number(value) || 0));
+    const next = this.normalizedSeekTarget(value);
     this.position = next;
+    this.overlayVisible = true;
     if (this.transport === 'playing' && this.context) {
       this.cancelScheduledNodes();
       this.anchorScoreTime = next;
       this.anchorAudioTime = this.context.currentTime + 0.025;
       this.cursorScoreTime = next;
       this.cursorAudioTime = this.anchorAudioTime;
+      this.tieRestartPending = this.hasLoopRange() && Math.abs(next - this.loopStartSeconds!) < 0.000001;
       this.startScheduler();
     }
     this.publish();
@@ -309,6 +334,7 @@ export class PreviewPlaybackController {
     this.onChange({
       playing: this.transport === 'playing',
       available: this.data.available === true && this.synchronized && !this.locked,
+      overlayVisible: this.overlayVisible,
       busy: this.startPending,
       locked: this.locked || !this.synchronized,
       label: String(this.data.labels?.playback ?? 'Playback'),
@@ -349,7 +375,12 @@ export class PreviewPlaybackController {
   private scoreTimeFromAudioClock(): number {
     if (!this.context) return this.position;
     const elapsed = Math.max(0, this.context.currentTime - this.anchorAudioTime) * this.speed;
-    return Math.max(0, Math.min(Number(this.data.durationSeconds) || 0, this.anchorScoreTime + elapsed));
+    const linear = Math.max(0, this.anchorScoreTime + elapsed);
+    if (this.hasLoopRange() && linear >= this.loopEndSeconds!) {
+      const span = this.loopEndSeconds! - this.loopStartSeconds!;
+      if (span > 0) return this.loopStartSeconds! + ((linear - this.loopEndSeconds!) % span);
+    }
+    return Math.min(Number(this.data.durationSeconds) || 0, linear);
   }
 
   private currentScoreTime(): number {
@@ -363,13 +394,14 @@ export class PreviewPlaybackController {
     return node.volume * (node.endTime - time) / (node.endTime - node.releaseStart);
   }
 
-  private cancelScheduledNodes(category?: ScheduledNode['category']): void {
-    const now = this.context?.currentTime ?? 0;
+  private cancelScheduledNodes(category?: ScheduledNode['category'], atTime?: number, fadeSeconds = 0.008): void {
+    const currentTime = this.context?.currentTime ?? 0;
+    const now = Math.max(currentTime, Number.isFinite(atTime) ? Number(atTime) : currentTime);
     for (const node of [...this.activeNodes]) {
       if (category && node.category !== category) continue;
       if (node.cancelAt !== undefined) continue;
       const currentGain = this.gainAtTime(node, now);
-      const fadeEnd = node.when >= now || currentGain <= 0 ? now : Math.min(now + 0.008, node.endTime);
+      const fadeEnd = node.when >= now || currentGain <= 0 ? now : Math.min(now + Math.max(0, fadeSeconds), node.endTime);
       node.cancelAt = fadeEnd;
       try {
         if (fadeEnd > now) {
@@ -385,15 +417,17 @@ export class PreviewPlaybackController {
   }
 
   private scheduleTone(context: AudioContext, when: number, duration: number, frequency: number,
-    waveform: OscillatorType, volume: number, category: ScheduledNode['category'], endTimeLimit = Infinity): void {
+    waveform: OscillatorType, volume: number, category: ScheduledNode['category'], releaseTailSeconds = 0, endTimeLimit = Infinity): void {
     if (duration <= 0 || when < context.currentTime - 0.005) return;
+    const endTime = Math.min(when + duration + Math.min(0.12, Math.max(0, Number(releaseTailSeconds) || 0)), endTimeLimit);
+    const soundingDuration = endTime - when;
+    if (soundingDuration <= 0) return;
     const oscillator = context.createOscillator();
     const gain = context.createGain();
     oscillator.type = waveform;
     oscillator.frequency.setValueAtTime(frequency, when);
-    const attack = Math.min(0.008, duration / 3);
-    const release = Math.min(0.04, duration / 3);
-    const endTime = Math.min(when + duration, endTimeLimit);
+    const attack = Math.min(0.008, soundingDuration / 3);
+    const release = Math.min(0.04, soundingDuration / 3);
     const releaseStart = Math.max(when + attack, endTime - release);
     gain.gain.setValueAtTime(0, when);
     gain.gain.linearRampToValueAtTime(volume, when + attack);
@@ -419,8 +453,18 @@ export class PreviewPlaybackController {
   }
 
   private scheduleEvent(context: AudioContext, event: PlaybackEvent, when: number): void {
-    if (event.kind === 'rhythmMute') { this.cancelScheduledNodes('rhythm'); return; }
-    if (event.kind === 'rest' || !Array.isArray(event.midiNotes) || event.midiNotes.length === 0) return;
+    const looping = this.hasLoopRange();
+    const endTimeLimit = looping
+      ? when + Math.max(0, this.loopEndSeconds! - event.timeSeconds) / this.speed
+      : Infinity;
+    if (event.kind === 'rhythmMute') { this.cancelScheduledNodes('rhythm', when, 0.008); return; }
+    if (event.kind === 'metronome') {
+      if (this.metronomeEnabled) {
+        const duration = looping ? Math.min(0.03, Math.max(0, this.loopEndSeconds! - event.timeSeconds)) : 0.03;
+        this.scheduleTone(context, when, duration / this.speed, event.accent ? 1000 : 700, 'sine', 0.25, 'metronome', 0, endTimeLimit);
+      }
+      return;
+    }
     if (event.kind === 'rhythmBrush') {
       if (!context.createBufferSource || !context.createBuffer) return;
       const sampleCount = Math.max(1, Math.floor(context.sampleRate * 0.05));
@@ -430,7 +474,9 @@ export class PreviewPlaybackController {
       const source = context.createBufferSource();
       const gain = context.createGain();
       source.buffer = buffer;
-      const duration = Math.min(0.04, Math.max(0.012, Number(event.durationSeconds) / this.speed || 0.03));
+      const scoreDuration = Math.min(0.04, Math.max(0.012, Number(event.durationSeconds) || 0.03),
+        looping ? Math.max(0, this.loopEndSeconds! - event.timeSeconds) : Infinity);
+      const duration = scoreDuration / this.speed;
       const endTime = when + duration;
       const attack = Math.min(0.003, duration / 3);
       const release = Math.min(0.025, duration / 2);
@@ -444,17 +490,21 @@ export class PreviewPlaybackController {
         attackEnd: when + attack, releaseStart, endTime };
       this.activeNodes.add(node);
       source.onended = () => { this.activeNodes.delete(node); try { source.disconnect(); gain.disconnect(); } catch { /* disposed */ } };
-      try { source.start(when); source.stop(endTime + 0.002); } catch { this.activeNodes.delete(node); }
+      try { source.start(when); source.stop(Math.min(endTime + 0.002, endTimeLimit)); } catch { this.activeNodes.delete(node); }
       return;
     }
+    if (event.kind === 'rest' || !Array.isArray(event.midiNotes) || event.midiNotes.length === 0) return;
     const isChord = event.kind === 'rhythmAttack';
     const category: ScheduledNode['category'] = isChord || ('source' in event && event.source === 'inline') ? 'rhythm' : 'melody';
-    const duration = Math.max(0, Number(event.durationSeconds) || 0) / this.speed;
+    const scoreDuration = Math.min(Math.max(0, Number(event.durationSeconds) || 0),
+      looping ? Math.max(0, this.loopEndSeconds! - event.timeSeconds) : Infinity);
+    const duration = scoreDuration / this.speed;
     const volume = (isChord ? 0.34 : 0.24) / event.midiNotes.length;
+    const releaseTail = category === 'rhythm' ? Number('releaseTailSeconds' in event ? event.releaseTailSeconds : 0) || 0 : 0;
     for (const midi of event.midiNotes) {
       if (!Number.isFinite(midi)) continue;
       const frequency = 440 * Math.pow(2, (midi - 69) / 12);
-      this.scheduleTone(context, when, duration, frequency, isChord ? 'triangle' : 'sine', volume, category);
+      this.scheduleTone(context, when, duration, frequency, isChord ? 'triangle' : 'sine', volume, category, releaseTail, endTimeLimit);
     }
   }
 
@@ -465,10 +515,21 @@ export class PreviewPlaybackController {
     const horizon = now + 0.1;
     const loopStart = this.loopStartSeconds;
     const loopEnd = this.loopEndSeconds;
+    const looping = this.hasLoopRange();
     let audioCursor = Math.max(this.cursorAudioTime, now);
     let scoreCursor = audioCursor === this.cursorAudioTime ? this.cursorScoreTime : this.scoreTimeFromAudioClock();
+    if (looping && this.tieRestartPending && Math.abs(scoreCursor - loopStart!) < 0.000001) {
+      this.scheduleLoopTieRestarts(context, audioCursor, loopStart!);
+      this.tieRestartPending = false;
+    }
     while (audioCursor < horizon) {
-      const scoreEnd = Math.min(loopEnd ?? Infinity, Number(this.data.durationSeconds) || 0,
+      const scoreBoundary = looping ? loopEnd! : Number(this.data.durationSeconds) || 0;
+      if (scoreCursor >= scoreBoundary) {
+        if (!looping) break;
+        scoreCursor = loopStart!;
+        this.scheduleLoopTieRestarts(context, audioCursor, scoreCursor);
+      }
+      const scoreEnd = Math.min(scoreBoundary,
         scoreCursor + (horizon - audioCursor) * this.speed);
       if (scoreEnd <= scoreCursor) break;
       for (const event of this.data.events) {
@@ -476,22 +537,17 @@ export class PreviewPlaybackController {
         const when = audioCursor + (event.timeSeconds - scoreCursor) / this.speed;
         if (when >= context.currentTime - 0.005) this.scheduleEvent(context, event, when);
       }
-      if (this.metronomeEnabled) this.scheduleMetronome(context, scoreCursor, scoreEnd, audioCursor);
       audioCursor += (scoreEnd - scoreCursor) / this.speed;
       scoreCursor = scoreEnd;
-      if (scoreCursor >= (Number(this.data.durationSeconds) || 0) || (loopEnd !== undefined && scoreCursor >= loopEnd)) break;
+      if (looping && scoreCursor >= loopEnd!) {
+        scoreCursor = loopStart!;
+        this.scheduleLoopTieRestarts(context, audioCursor, scoreCursor);
+      } else if (!looping && scoreCursor >= (Number(this.data.durationSeconds) || 0)) break;
     }
     this.cursorAudioTime = audioCursor;
     this.cursorScoreTime = scoreCursor;
     this.position = this.scoreTimeFromAudioClock();
-    if (loopEnd !== undefined && loopStart !== undefined && this.position >= loopEnd) {
-      this.cancelScheduledNodes();
-      this.position = loopStart;
-      this.anchorScoreTime = loopStart;
-      this.anchorAudioTime = Math.max(context.currentTime, this.cursorAudioTime) + 0.005;
-      this.cursorScoreTime = loopStart;
-      this.cursorAudioTime = this.anchorAudioTime;
-    } else if (this.position >= (Number(this.data.durationSeconds) || 0)) {
+    if (!looping && this.position >= (Number(this.data.durationSeconds) || 0)) {
       this.clearScheduler();
       this.cancelScheduledNodes();
       this.transport = 'ended';
@@ -501,22 +557,29 @@ export class PreviewPlaybackController {
     this.publish();
   }
 
-  private scheduleMetronome(context: AudioContext, startSeconds: number, endSeconds: number, audioStart: number): void {
-    for (const occurrence of this.data.occurrences) {
-      const tempo = Number(occurrence.tempoBpm);
-      if (!Number.isFinite(tempo) || tempo <= 0) continue;
-      const beats = occurrence.durationBeats as unknown as { n?: number; d?: number };
-      const beatCount = Number(beats.n) / Number(beats.d);
-      if (!Number.isFinite(beatCount) || beatCount <= 0) continue;
-      const beatSeconds = 60 / tempo;
-      for (let beat = 0; beat < beatCount; beat++) {
-        const tick = occurrence.startSeconds + beat * beatSeconds;
-        if (tick < startSeconds || tick >= endSeconds) continue;
-        const when = audioStart + (tick - startSeconds) / this.speed;
-        if (when >= context.currentTime - 0.005) this.scheduleTone(context, when, 0.035 / this.speed,
-          beat === 0 ? 880 : 660, 'sine', 0.12, 'metronome');
-      }
+  private scheduleLoopTieRestarts(context: AudioContext, audioTime: number, scoreTime: number): void {
+    if (audioTime < context.currentTime - 0.005) return;
+    for (const event of this.data.rhythmTieRestartEvents ?? []) {
+      if (Math.abs(event.timeSeconds - scoreTime) >= 0.000001 || event.kind !== 'rhythmAttack') continue;
+      this.scheduleEvent(context, event, audioTime);
     }
+  }
+
+  private hasLoopRange(): boolean {
+    return this.loopStartSeconds !== undefined && this.loopEndSeconds !== undefined
+      && this.loopEndSeconds > this.loopStartSeconds;
+  }
+
+  private normalizedSeekTarget(value: number): number {
+    const target = Math.max(0, Math.min(Number(this.data.durationSeconds) || 0, Number(value) || 0));
+    return this.hasLoopRange() && (target < this.loopStartSeconds! || target >= this.loopEndSeconds!)
+      ? this.loopStartSeconds! : target;
+  }
+
+  private countInForPosition(scoreSeconds: number): Pick<PlaybackHtmlData['occurrences'][number], 'countInDurationSeconds' | 'countInClicks'> {
+    const occurrence = this.data.occurrences.find(item => scoreSeconds >= item.startSeconds
+      && scoreSeconds < item.startSeconds + item.durationSeconds);
+    return occurrence ?? { countInDurationSeconds: this.data.countInDurationSeconds, countInClicks: this.data.countInClicks ?? [] };
   }
 
   private startScheduler(): void {

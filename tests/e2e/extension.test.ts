@@ -6,7 +6,8 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { activateInspectorControlWithKeyboard, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateChordWebview, evaluateInspectorWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
 import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, getWorkbenchFocusTrace, isDocumentActiveInColumn, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
-import { captureWorkbenchSnapshot, matchesWorkbenchSnapshot, restoreWorkbenchSnapshot, withWorkbenchSnapshotRestored } from './workbenchState';
+import { captureWorkbenchSnapshot, matchesWorkbenchSnapshot, restoreDefaultPreviewPreferencesForIsolatedTest,
+  restoreWorkbenchSnapshot, withWorkbenchSnapshotRestored } from './workbenchState';
 
 const settle = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -520,10 +521,13 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           retiredNodes: ['practice-guide-view', 'practice-guide-scroll', 'practice-guide-timeline', 'practice-guide-playhead']
             .filter(id => document.getElementById(id)),
           page: !!pair,
+          range: document.getElementById('practice-guide-compact-range')?.textContent.trim(),
           nextChord: document.getElementById('practice-guide-next-chord-name')?.textContent.trim(),
           horizontalOverflow: pair ? pair.scrollWidth - pair.clientWidth : 999,
           guideModeClass: document.body.classList.contains('guide-compact-mode'),
           grid: document.getElementById('practice-guide-grid')?.value,
+          melodyVisible: document.getElementById('practice-guide-melody-toggle')?.getAttribute('aria-pressed') === 'true',
+          diagramsVisible: document.getElementById('practice-guide-diagrams-toggle')?.getAttribute('aria-pressed') === 'true',
           collapsed: document.body.classList.contains('guide-collapsed'),
           panelHeight: panel?.getBoundingClientRect().height
         };
@@ -553,6 +557,26 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         }
         assert.fail(`Practice guide did not settle to collapsed=${expected}`);
       };
+      const setGuideVisibility = async (id: 'practice-guide-melody-toggle' | 'practice-guide-diagrams-toggle', visible: boolean): Promise<void> => {
+        await evaluatePreviewWebview<void>(`(() => {
+          const button = document.getElementById(${JSON.stringify(id)});
+          if ((button.getAttribute('aria-pressed') === 'true') !== ${JSON.stringify(visible)}) button.click();
+        })()`);
+        await settle(120);
+      };
+      const setGuideStart = async (expectedRange: string): Promise<void> => {
+        const startOf = (range: string): number => Number(range.match(/^(\d+)[–-]/)?.[1] ?? 1) - 1;
+        const expectedStart = startOf(expectedRange);
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const range = await evaluatePreviewWebview<string>(`document.getElementById('practice-guide-compact-range').textContent.trim()`);
+          if (range === expectedRange) return;
+          const button = startOf(range) > expectedStart
+            ? 'practice-guide-compact-previous' : 'practice-guide-compact-next';
+          await evaluatePreviewWebview<void>(`document.getElementById(${JSON.stringify(button)}).click()`);
+          await settle(80);
+        }
+        assert.fail(`Practice guide did not return to its initial page ${expectedRange}`);
+      };
 
       try {
         await setGuideCollapsed(false);
@@ -560,9 +584,9 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         await evaluatePreviewWebview<void>(`(() => {
           const grid = document.getElementById('practice-guide-grid');
           grid.value = '16'; grid.dispatchEvent(new Event('change', { bubbles: true }));
-          document.getElementById('practice-guide-melody-toggle').click();
-          document.getElementById('practice-guide-diagrams-toggle').click();
         })()`);
+        await setGuideVisibility('practice-guide-melody-toggle', false);
+        await setGuideVisibility('practice-guide-diagrams-toggle', false);
         await settle(120);
         const controls = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify({
           grid: document.getElementById('practice-guide-grid').value,
@@ -581,6 +605,14 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           'expanding returns to the same Compact-only guide');
         assert.strictEqual(doc.getText(), source, 'guide controls do not modify the score');
       } finally {
+        const initialGrid = initial.grid === '8' || initial.grid === '16' ? initial.grid : '4';
+        await evaluatePreviewWebview<void>(`(() => {
+          const grid = document.getElementById('practice-guide-grid');
+          grid.value = ${JSON.stringify(initialGrid)}; grid.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await setGuideVisibility('practice-guide-melody-toggle', initial.melodyVisible);
+        await setGuideVisibility('practice-guide-diagrams-toggle', initial.diagramsVisible);
+        if (initial.range) await setGuideStart(initial.range);
         await setGuideCollapsed(initial.collapsed);
       }
     });
@@ -619,6 +651,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       await waitForPreviewDocument();
       await setPreviewPracticeEnabled(true);
       await settle(150);
+      const initialGuideGrid = await evaluatePreviewWebview<string>("document.getElementById('practice-guide-grid').value") as 'auto' | '4' | '8' | '16';
       const captureGridEvidence = process.env.GUITARDSL_E2E_CAPTURE_SCREENSHOTS === '1';
       const guideEvidenceTag = process.env.GUITARDSL_E2E_GUIDE_EVIDENCE_TAG;
       const guideEvidenceSuffix = guideEvidenceTag && /^[a-z0-9-]+$/i.test(guideEvidenceTag) ? `-${guideEvidenceTag}` : '';
@@ -628,7 +661,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.ok(vscode.env.language.toLowerCase().startsWith(evidenceLocale), 'the workbench locale matches the requested grid evidence locale');
       if (captureGridEvidence) await vscode.workspace.getConfiguration('workbench').update('colorTheme', evidenceTheme, vscode.ConfigurationTarget.Global);
 
-      const setGrid = async (grid: '4' | '8' | '16'): Promise<void> => {
+      const setGrid = async (grid: 'auto' | '4' | '8' | '16'): Promise<void> => {
         const expression = "(() => { const select = document.getElementById('practice-guide-grid'); select.value = "
           + JSON.stringify(grid) + "; select.dispatchEvent(new Event('change', { bubbles: true })); })()";
         await evaluatePreviewWebview<void>(expression);
@@ -1168,6 +1201,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           await resetPreviewWebviewViewport();
         }
       }
+      await setGrid(initialGuideGrid);
     });
   });
 
@@ -1436,6 +1470,10 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         const image = await fs.readFile(path.resolve(__dirname, '../../../docs/status/evidence/issue-162', filename));
         assert.ok(image.length >= 5000 && image.readUInt32BE(16) === 600,
           'the original sample receives exact-width 600px compact chord evidence');
+      }
+      for (let page = 0; page < 2; page++) {
+        await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-previous').click()");
+        await settle(100);
       }
       await resetPreviewWebviewViewport();
     });
@@ -2569,6 +2607,10 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       `the lane heights do not change when the late events enter the visible page: ${JSON.stringify(laterPage)}`);
       assert.strictEqual(laterPage.find((measure: { measure: number }) => measure.measure === 8)?.pitchBars, 1);
       assert.strictEqual(laterPage.find((measure: { measure: number }) => measure.measure === 8)?.lyricEvents, 1);
+      for (let page = 0; page < 2; page++) {
+        await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-previous').click()");
+        await settle(100);
+      }
       await resetPreviewWebviewViewport();
       await resetWorkbenchViewport();
     });
@@ -3011,6 +3053,10 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.strictEqual(new Set(verseSizes).size, 1, 'both lyrics verses share one size across the route boundary');
       assert.deepStrictEqual([...new Set(crossedVerses.templates.flatMap((template: any) => template.lyrics.map((item: any) => item.verse)))].sort(), [1, 2],
         'the size check includes hidden source events from both lyric verses');
+      await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-previous').click()");
+      await settle(120);
+      assert.strictEqual(await evaluatePreviewWebview<string>("document.getElementById('practice-guide-compact-range').textContent.trim()"), '1–4/8',
+        'the test restores the initial playback page after the lyric verse comparison');
     });
   });
 
@@ -3269,6 +3315,12 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         'resizing keeps the selected verse and original timing metadata');
       assert.deepStrictEqual(firstVerse.cards.map((card: any) => card.selected.map((item: any) => [item.event, item.beat, item.fraction, item.full])), firstFractions,
         'the original Japanese lyric sequence remains unchanged');
+      await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-previous').click()");
+      await settle(120);
+      await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-previous').click()");
+      await settle(120);
+      assert.strictEqual((await readCompactLyrics()).range, '1–4/8',
+        'the test restores the initial playback page after checking both lyric routes');
     });
   });
 
@@ -3447,6 +3499,8 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.deepStrictEqual(page.cards[3].chords, ['G'],
         'the chord-omitted second ending inherits G from the actual playback predecessor after the repeat');
       assert.deepStrictEqual(page.cards[3].diagrams, ['G'], 'the inherited compact chord keeps its matching diagram');
+      await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-previous').click()");
+      await settle(100);
     });
   });
 
@@ -8994,6 +9048,222 @@ suite('Practice Mode host commands (Issue #93)', () => {
     await closeAllEditors();
     await waitFor(() => probe.disposedGeneration === probe.generation, 'closing Preview resets the action observation');
     assert.strictEqual(probe.lastPlaybackAction, undefined);
+  });
+
+  test('E2E-PM02 forwarded Practice commands update the production Vue Preview', async function () {
+    this.timeout(60000);
+    const waitForPreviewWebview = async (expression: string, message: string): Promise<void> => {
+      for (let attempt = 0; attempt < 50; attempt++) {
+        if (await evaluatePreviewWebview<boolean>(expression)) return;
+        await settle(100);
+      }
+      assert.fail(message);
+    };
+    await closeAllEditors();
+    const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: '| C | G | Am | F |\nmel: | c4/1 d4/1 e4/1 f4/1 |\n' });
+    await showAndFocus(doc, vscode.ViewColumn.One);
+    await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+    const probe = previewCapo().previewLifecycleProbe;
+    await waitFor(() => probe.currentDocumentUri === doc.uri.toString(), 'Preview should show the Practice test document');
+    await waitForPreviewModeState('normal');
+
+    await vscode.commands.executeCommand('guitardsl.practice.toggle');
+    await waitForPreviewModeState('practice');
+    await vscode.commands.executeCommand('guitardsl.practice.setLoopStart');
+    assert.strictEqual(probe.lastPlaybackAction, 'practiceSetLoopStart');
+    const startStatus = await evaluatePreviewWebview<string>(`document.getElementById('practice-status').textContent.trim()`);
+    assert.ok(startStatus.length > 0, 'the Vue action handler announces the new A point');
+
+    await evaluatePreviewWebview<void>(`(() => {
+      const seek = document.getElementById('playback-seek');
+      seek.value = String(Math.min(0.5, Number(seek.max) / 2));
+      seek.dispatchEvent(new Event('input', { bubbles: true }));
+      seek.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    const seekPosition = await evaluatePreviewWebview<number>(`Number(document.getElementById('playback-seek').value)`);
+    assert.ok(seekPosition > 0, `seek should move past A before setting B, got ${seekPosition}`);
+    await vscode.commands.executeCommand('guitardsl.practice.setLoopEnd');
+    assert.strictEqual(probe.lastPlaybackAction, 'practiceSetLoopEnd');
+    assert.strictEqual(await evaluatePreviewWebview<string>(`document.getElementById('practice-loop').value`), 'ab');
+
+    const speedBefore = Number(await evaluatePreviewWebview<string>(`document.getElementById('practice-speed').value`));
+    await vscode.commands.executeCommand('guitardsl.practice.slower');
+    assert.strictEqual(probe.lastPlaybackAction, 'practiceSlower');
+    assert.strictEqual(Number(await evaluatePreviewWebview<string>(`document.getElementById('practice-speed').value`)), speedBefore - 5);
+    await vscode.commands.executeCommand('guitardsl.practice.faster');
+    assert.strictEqual(probe.lastPlaybackAction, 'practiceFaster');
+    assert.strictEqual(Number(await evaluatePreviewWebview<string>(`document.getElementById('practice-speed').value`)), speedBefore);
+
+    await vscode.commands.executeCommand('guitardsl.practice.clearLoop');
+    assert.strictEqual(probe.lastPlaybackAction, 'practiceClearLoop');
+    assert.strictEqual(await evaluatePreviewWebview<string>(`document.getElementById('practice-loop').value`), 'off');
+
+    await evaluatePreviewWebview<void>(`(() => {
+      let activeContext;
+      class Parameter {
+        value = 0;
+        setValueAtTime(value) { this.value = value; }
+        linearRampToValueAtTime(value) { this.value = value; }
+        cancelScheduledValues() {}
+      }
+      class AudioNode {
+        onended = null;
+        frequency = new Parameter();
+        gain = new Parameter();
+        connect() {}
+        disconnect() {}
+        start() {}
+        stop() { this.onended?.(); }
+      }
+      class TestAudioContext {
+        currentTime = 0;
+        state = 'running';
+        sampleRate = 44100;
+        destination = {};
+        constructor() { activeContext = this; }
+        createGain() { return new AudioNode(); }
+        createOscillator() { return new AudioNode(); }
+        createBufferSource() { return new AudioNode(); }
+        createBuffer(_channels, length) { return { getChannelData: () => new Float32Array(length) }; }
+        resume() { this.state = 'running'; return Promise.resolve(); }
+        close() { this.state = 'closed'; return Promise.resolve(); }
+      }
+      Object.defineProperty(window, 'AudioContext', { configurable: true, value: TestAudioContext });
+      window.__issue208AdvanceAudioClock = currentTime => { if (activeContext) activeContext.currentTime = currentTime; };
+    })()`);
+    await evaluatePreviewWebview<void>(`(() => {
+      const trace = { sampling: true, frames: [] };
+      window.__issue208PreviewTrace = trace;
+      const sample = () => {
+        if (!trace.sampling) return;
+        const line = document.querySelector('.playback-playhead');
+        trace.frames.push({ atMs: performance.now(), x: line ? Number(line.getAttribute('x1')) : null,
+          measure: line?.closest('.system')?.querySelector('.playback-measure-anchor')?.getAttribute('data-measure-index') ?? null });
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    })()`);
+    await clickPreviewElement('#btn-play');
+    await waitForPreviewWebview(`Boolean(
+      document.querySelector('.playback-highlight') && document.querySelector('.playback-playhead'))`,
+    'the production Vue Preview should draw its playback overlay');
+    for (const audioTime of [0.08, 0.16, 0.24, 0.32, 0.4]) {
+      await evaluatePreviewWebview<void>(`window.__issue208AdvanceAudioClock(${audioTime})`);
+      await settle(50);
+    }
+    if (process.env.GUITARDSL_E2E_CAPTURE_SCREENSHOTS === '1') {
+      const screenshotName = 'preview-vscode-webview-playing.png';
+      await capturePreviewWebviewScreenshot(screenshotName, 208);
+    }
+    await settle(400);
+    const playbackGeometry = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
+      const rect = document.querySelector('.playback-highlight');
+      const line = document.querySelector('.playback-playhead');
+      return { rect: rect && Object.fromEntries(['x','y','width','height','fill','fill-opacity'].map(key => [key, rect.getAttribute(key)])),
+        line: line && { x1: line.getAttribute('x1'), x2: line.getAttribute('x2'), stroke: line.getAttribute('stroke'), strokeWidth: line.getAttribute('stroke-width') },
+        activeCount: document.querySelectorAll('.playback-highlight, .playback-playhead').length };
+    })())`));
+    assert.strictEqual(playbackGeometry.activeCount, 2, 'one rect and one playhead belong to the active Preview');
+    await clickPreviewElement('#btn-pause');
+    await waitForPreviewWebview(`document.getElementById('btn-pause').disabled`,
+      'Pause action should settle');
+    const pauseX = await evaluatePreviewWebview<string>(`document.querySelector('.playback-playhead').getAttribute('x1')`);
+    await settle(120);
+    assert.strictEqual(await evaluatePreviewWebview<string>(`document.querySelector('.playback-playhead').getAttribute('x1')`), pauseX,
+      'the overlay stays fixed while paused');
+    const frameTrace = JSON.parse(await evaluatePreviewWebview<string>(`(() => {
+      const trace = window.__issue208PreviewTrace;
+      trace.sampling = false;
+      return JSON.stringify(trace.frames);
+    })()`)) as Array<{ atMs: number; x: number | null; measure: string | null }>;
+    assert.ok(frameTrace.length > 5, `continuous rAF trace contains multiple frames: ${frameTrace.length}`);
+    assert.ok(frameTrace.every(frame => frame.x !== null && Number.isFinite(frame.x)),
+      'each rendered frame reports the active Preview playhead geometry');
+    assert.ok(new Set(frameTrace.map(frame => frame.x)).size > 2,
+      'the playhead advances across successive rendered frames after the test audio clock advances');
+    if (process.env.GUITARDSL_E2E_CAPTURE_SCREENSHOTS === '1') {
+      const evidenceDirectory = path.resolve(__dirname, '../../../docs/status/evidence/issue-208');
+      await fs.mkdir(evidenceDirectory, { recursive: true });
+      await fs.writeFile(path.join(evidenceDirectory, 'preview-vscode-overlay-frames.json'), JSON.stringify(frameTrace, null, 2) + '\n');
+      await fs.writeFile(path.join(evidenceDirectory, 'preview-vscode-overlay-geometry.json'), JSON.stringify(playbackGeometry, null, 2) + '\n');
+    }
+
+    await clickPreviewElement('#btn-play');
+    await waitForPreviewWebview(`document.getElementById('btn-pause').disabled === false`,
+      'Resume should restart transport');
+    await vscode.commands.executeCommand('guitardsl.playback.stop');
+    assert.strictEqual(probe.lastPlaybackAction, 'stop');
+    await waitForPreviewWebview(`document.getElementById('playback-seek').value === '0'`,
+      'Stop should publish its reset position to the Preview before asserting the host round trip');
+    assert.strictEqual(await evaluatePreviewWebview<string>(`document.getElementById('playback-seek').value`), '0');
+    assert.strictEqual(await evaluatePreviewWebview<number>(`document.querySelectorAll('.playback-highlight, .playback-playhead').length`), 0,
+      'Stop removes both transient overlay nodes');
+
+    await evaluatePreviewWebview<void>(`document.getElementById('playback-options-toggle').click()`);
+    await evaluatePreviewWebview<void>(`(() => {
+      for (const id of ['count-in-toggle', 'metronome-toggle']) {
+        const checkbox = document.getElementById(id);
+        if (!checkbox.checked) checkbox.click();
+      }
+    })()`);
+    await evaluatePreviewWebview<void>(`document.getElementById('view-export-toggle').click()`);
+    await evaluatePreviewWebview<void>(`document.querySelector('#view-export-panel [data-mode="web"]').click()`);
+    await evaluatePreviewWebview<void>(`(() => {
+      const speed = document.getElementById('practice-speed');
+      speed.value = '125'; speed.dispatchEvent(new Event('change', { bubbles: true }));
+      const grid = document.getElementById('practice-guide-grid');
+      grid.value = '8'; grid.dispatchEvent(new Event('change', { bubbles: true }));
+      for (const id of ['practice-guide-melody-toggle', 'practice-guide-diagrams-toggle']) {
+        const button = document.getElementById(id);
+        if (button.getAttribute('aria-pressed') !== 'false') button.click();
+      }
+      if (!document.body.classList.contains('guide-collapsed')) document.getElementById('practice-guide-collapse').click();
+    })()`);
+    await settle(100);
+    const savedPreferences = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify({
+      displayMode: document.body.dataset.displayMode,
+      countIn: document.getElementById('count-in-toggle').checked,
+      metronome: document.getElementById('metronome-toggle').checked,
+      speed: document.getElementById('practice-speed').value,
+      grid: document.getElementById('practice-guide-grid').value,
+      melody: document.getElementById('practice-guide-melody-toggle').getAttribute('aria-pressed'),
+      diagrams: document.getElementById('practice-guide-diagrams-toggle').getAttribute('aria-pressed'),
+      collapsed: document.body.classList.contains('guide-collapsed')
+    })`));
+    assert.deepStrictEqual(savedPreferences, { displayMode: 'web', countIn: true, metronome: true,
+      speed: '125', grid: '8', melody: 'false', diagrams: 'false', collapsed: true });
+
+    const disposedGeneration = probe.generation;
+    const previewTab = previewTabs()[0];
+    assert.ok(previewTab, 'the Preview Webview tab exists before its persisted-state reload');
+    assert.strictEqual(await vscode.window.tabGroups.close(previewTab), true, 'close the exact Preview Webview tab');
+    await waitFor(() => probe.currentDocumentUri === undefined, 'closing Preview should dispose its Webview surface');
+    assert.ok(Number.isSafeInteger(probe.disposedGeneration) && probe.disposedGeneration! >= disposedGeneration,
+      `the disposed generation should be at least ${disposedGeneration}, got ${probe.disposedGeneration}`);
+    await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+    await waitFor(() => probe.generation > disposedGeneration && probe.currentDocumentUri === doc.uri.toString(),
+      'reopening Preview should create a fresh surface for the same document');
+    await waitForPreviewDocument();
+    const restoredPreferences = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify({
+      displayMode: document.body.dataset.displayMode,
+      countIn: document.getElementById('count-in-toggle').checked,
+      metronome: document.getElementById('metronome-toggle').checked,
+      speed: document.getElementById('practice-speed').value,
+      grid: document.getElementById('practice-guide-grid').value,
+      melody: document.getElementById('practice-guide-melody-toggle').getAttribute('aria-pressed'),
+      diagrams: document.getElementById('practice-guide-diagrams-toggle').getAttribute('aria-pressed'),
+      collapsed: document.body.classList.contains('guide-collapsed'),
+      seek: document.getElementById('playback-seek').value,
+      paused: document.getElementById('btn-pause').disabled,
+      loop: document.getElementById('practice-loop').value,
+      overlayCount: document.querySelectorAll('.playback-highlight, .playback-playhead').length
+    })`));
+    assert.deepStrictEqual(restoredPreferences, { displayMode: 'web', countIn: true, metronome: true,
+      speed: '125', grid: '8', melody: 'false', diagrams: 'false', collapsed: true,
+      seek: '0', paused: true, loop: 'off', overlayCount: 0 },
+    'host persistence restores Preview preferences but excludes transport position, loop, and overlay state');
+    await restoreDefaultPreviewPreferencesForIsolatedTest();
+    await closeAllEditors();
   });
 });
 
