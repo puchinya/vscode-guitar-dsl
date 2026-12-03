@@ -7,6 +7,7 @@ web_modules/
 out/
 dist/
 build/
+packages/ui/.generated/
 *.tsbuildinfo
 
 # ログファイル

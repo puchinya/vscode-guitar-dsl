@@ -9,6 +9,7 @@
 - Related Issue: [Issue #87](https://github.com/puchinya/vscode-guitar-dsl/issues/87)
 - Related Issue: [Issue #135](https://github.com/puchinya/vscode-guitar-dsl/issues/135)
 - Related Issue: [Issue #158](https://github.com/puchinya/vscode-guitar-dsl/issues/158)
+- Related Issue: [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203)
 - Related specification: [Extension specification](../specs/extension.md), [GuitarDSL syntax specification](../specs/guitardsl-syntax.md)
 - System context: [Architecture](architecture.md)
 
@@ -35,6 +36,10 @@
 - **初心者モード**: `src/beginnerMode.ts` の変換と `src/previewBeginner.ts` の一時プレビュー状態を使う。仕様上 DSL の新しい構文・設定・コマンドは追加しない。
 - **実音移調**: `src/transpose.ts` が変換を担い、設定エディターが操作を公開する。
 - **伴奏**: プリセットの唯一のカタログは `src/strummingPatterns.ts`、音楽ロジックは `src/accompaniment.ts`、ソース上の適用箇所特定は `src/strummingCodeLens.ts` が所有する。
+
+### Shared editor presentation (Issue #203)
+
+The Web and VS Code hosts mount the same `packages/ui/` Vue SFC for the Chord Editor and shared Inspector sections. The component receives a discriminated session snapshot and emits typed commands; it owns only selection and draft presentation state. The Web Controller or Extension Host remains the single owner of document identity, revision, session generation, source edits, and persistence. An unrelated snapshot must patch the existing component tree without losing valid focus, scroll, input, or draft state. A changed target or revision invalidates the relevant draft under the existing contract. Apply remains one host-revalidated source edit and one undo step.
 
 ### エディターとの保存境界
 

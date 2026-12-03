@@ -76,6 +76,10 @@ export default defineConfig({
   resolve: {
     alias: [
       {
+        find: /^@guitardsl\/ui\/vue\/(.+)$/,
+        replacement: `${packagesRoot}ui/src/vue/$1`
+      },
+      {
         find: /^@guitardsl\/(core|ui|document|pdf)\/(.+)$/,
         replacement: `${packagesRoot}$1/src/$2.ts`
       },

@@ -1,22 +1,4 @@
-import { ChordEditorMessages } from '@guitardsl/core/i18n';
-import { escapeXml } from '@guitardsl/core/render/notation';
 
-/** Static shell of the chord diagram editor webview; media/chordEditor.js fills it via messages. */
-export function renderChordEditorHtml(m: ChordEditorMessages, scriptUri: string, lang: string): string {
-  const l10n: Record<string, string> = {};
-  for (const [k, v] of Object.entries(m)) {
-    if (typeof v === 'string') l10n[k] = v;
-  }
-  const json = JSON.stringify(l10n).replace(/</g, '\\u003c');
-  const t = (s: string) => escapeXml(s);
-
-  return `<!DOCTYPE html>
-<html lang="${lang}">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>${t(m.panelTitle)}</title>
-<style>
   body { font-family: var(--vscode-font-family); font-size: 13px; color: var(--vscode-foreground); background: var(--vscode-editor-background); margin: 0; padding: 12px 16px; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--vscode-descriptionForeground); margin: 14px 0 6px; font-weight: 600; }
   h2:first-child { margin-top: 0; }
@@ -57,64 +39,3 @@ export function renderChordEditorHtml(m: ChordEditorMessages, scriptUri: string,
   .primary:disabled { opacity: 0.5; cursor: default; }
   .secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: none; border-radius: 2px; padding: 5px 12px; }
   #editing { color: var(--vscode-descriptionForeground); font-size: 12px; margin-bottom: 8px; }
-</style>
-</head>
-<body>
-<script id="l10n" type="application/json">${json}</script>
-<div class="layout">
-  <section class="presets" aria-label="${t(m.presets)}">
-    <h2>${t(m.presets)}</h2>
-    <div class="row"><label>${t(m.root)}</label><div id="preset-roots"></div></div>
-    <div class="row"><label>${t(m.quality)}</label><div id="preset-qualities"></div></div>
-    <div id="preset-items" class="preset-items"></div>
-  </section>
-
-  <section class="editor">
-    <h2>${t(m.panelTitle)}</h2>
-    <div id="editing"></div>
-    <div class="row">
-      <button class="tool-btn active" data-tool="fret">${t(m.toolFret)}</button>
-      <button class="tool-btn" data-tool="finger">${t(m.toolFinger)}</button>
-      <button class="tool-btn" data-tool="barre">${t(m.toolBarre)}</button>
-      <button class="secondary" id="btn-clear">${t(m.clear)}</button>
-    </div>
-    <div class="row" id="finger-picker" hidden>
-      <button class="chip active" data-finger="1">1</button>
-      <button class="chip" data-finger="2">2</button>
-      <button class="chip" data-finger="3">3</button>
-      <button class="chip" data-finger="4">4</button>
-      <button class="chip" data-finger="T">T</button>
-      <button class="chip" data-finger="-">${t(m.fingerNone)}</button>
-    </div>
-    <div class="help" id="tool-help">${t(m.help_fret)}</div>
-    <div class="paper"><svg id="grid" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif"></svg></div>
-    <div class="row" style="margin-top:8px">
-      <label for="base-fret">${t(m.baseFret)}</label>
-      <button class="chip" id="base-down" aria-label="-1">−</button>
-      <input type="number" id="base-fret" min="1" max="20">
-      <button class="chip" id="base-up" aria-label="+1">+</button>
-    </div>
-  </section>
-
-  <section class="side">
-    <h2>${t(m.name)}</h2>
-    <div class="row"><label for="chord-name">${t(m.name)}</label><input type="text" id="chord-name" size="10" spellcheck="false"></div>
-    <div class="row"><label for="chord-label">${t(m.label)}</label><input type="text" id="chord-label" size="10" spellcheck="false" placeholder="${t(m.labelPlaceholder)}"></div>
-    <div class="row"><label>${t(m.detected)}</label><div id="candidates"></div></div>
-    <h2>${t(m.preview)}</h2>
-    <div class="paper" id="preview"></div>
-    <h2>${t(m.dslLine)}</h2>
-    <code id="dsl-line"></code>
-    <div id="error" role="alert"></div>
-    <div class="actions">
-      <button class="primary" id="btn-save">${t(m.save)}</button>
-      <button class="secondary" id="btn-save-new">${t(m.saveAsNew)}</button>
-      <button class="secondary" id="btn-close">${t(m.close)}</button>
-    </div>
-    <div class="status" id="status" role="status"></div>
-  </section>
-</div>
-<script src="${scriptUri}"></script>
-</body>
-</html>`;
-}

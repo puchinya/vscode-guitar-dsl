@@ -8,6 +8,7 @@
 - Related Issue: [Issue #133](https://github.com/puchinya/vscode-guitar-dsl/issues/133)
 - Related Issue: [Issue #135](https://github.com/puchinya/vscode-guitar-dsl/issues/135)
 - Related Issue: [Issue #164](https://github.com/puchinya/vscode-guitar-dsl/issues/164)
+- Related Issue: [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203)
 - Related specification: [Extension specification](../specs/extension.md), [GuitarDSL syntax specification](../specs/guitardsl-syntax.md)
 
 ## Context and goals
@@ -24,6 +25,7 @@
 | プレビュー、レンダリング、ページ構成、PDF、再生 | [Preview, rendering, and export](preview-rendering-and-export.md) |
 | コード図・楽譜設定・カポ・初心者モード・移調・伴奏編集 | [Score editing](score-editing.md) |
 | Inspector の文書・進行・設定コンテキストと Preview lease 境界 | [VS Code editor experience](vscode-editor-experience.md), [Score editing](score-editing.md), [Preview, rendering, and export](preview-rendering-and-export.md) |
+| Web / VS Code 共通 Vue surface と型付き host protocol | `packages/ui/`, Web Controller adapters, Extension Host Webview adapters |
 | 音声採譜と結果のDSL化 | [Audio transcription](audio-transcription.md) |
 | VS Code の言語機能、コマンド、診断、UI、Help、ローカライズ | [VS Code editor experience](vscode-editor-experience.md) |
 | VS Code Agent / Chat 連携 | [AI integration](ai-integration.md) |
@@ -37,7 +39,9 @@ flowchart LR
     Editor["VS Code editor / commands"] --> Core["Extension Core"]
     Core --> Compiler["Compiler: text to ParsedScore"]
     Compiler --> Render["Layout and SVG Renderer"]
-    Render --> Webview["Preview Webview"]
+    Render --> SharedUI["packages/ui: shared Vue surfaces"]
+    SharedUI --> Webview["Preview / Inspector Webviews"]
+    WebController["Web Controller"] --> SharedUI
     Render --> Pdf["PDF exporter"]
     Core --> Symbols["Document symbols"]
     Core --> Editors["Feature editors and commands"]
@@ -73,7 +77,8 @@ TAB もこの境界に従う。`tab:` の弦・相対フレット・効果は Co
 | `InterchangeScore` | 純粋な `src/interchange/` 変換境界 | 将来の #97/#98/#99 アダプター。Compiler の `ParsedScore` と採譜 `TranscribedSong` から独立した値スナップショット |
 | GP7/8 archive bytes と GPIF | 純粋な `src/gp78/` adapter | container/XML validation、明示的ID解決、`InterchangeScore` 変換。VS Code file I/O は `src/gp78Commands.ts` が所有 |
 | `TabVoiceMeasure` / `TabBeat` / `TabNote` | Compiler と共有 `InstrumentModel` | layout / TAB SVG helper / 安全な変換判定 |
-| ページ / SVG / HTML | layout・Renderer | Preview Webview、PDF exporter |
+| ページ SVG / Preview model | layout・Renderer と shared UI model adapter | 共通 Vue Preview、PDF exporter |
+| UI snapshot / host command | Web Controller または Extension Host | `packages/ui/` Vue surfaces。UI は文書・保存 owner にならない |
 | Inspector progression audition | Extension Core session と canonical `PlaybackTimeline` events | Inspector Webview は一時再生のみを実行。Extension Core が Preview 停止確認付きの exclusive audio lease を管理する |
 | Preview playback / Practice | `ParsedScore.playOrder` と `PlaybackTimeline` | Preview Webview が通常再生と Practice を実行。Inspector lease 中は Host が開始操作をロックする |
 | Music IR (`TranscribedSong`) | ローカル Audio MIR adapter | strict validator、serializer、新規未保存文書の作成 |

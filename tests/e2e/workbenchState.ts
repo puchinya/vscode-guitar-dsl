@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import * as vscode from 'vscode';
 import { evaluatePreviewWebview, inspectWorkbenchLayout, resizeActiveEditorGroupToWidth, waitForPreviewDocument } from './screenshotCapture';
-import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, recordFocusTrace } from './workbenchFocus';
+import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
 
 type TabState = {
   key: string;
@@ -74,6 +74,11 @@ async function restorePreviewPracticeState(expected: boolean): Promise<void> {
 
 function tabInventory(tabs: TabState[]): string[] {
   return tabs.map(tab => `${tab.group}:${tab.position}:${tab.key}`);
+}
+
+function snapshotHasActiveTextTab(snapshot: WorkbenchSnapshot): boolean {
+  const activeTab = snapshot.tabs.find(tab => tab.active);
+  return activeTab?.key.includes(':text:') ?? false;
 }
 
 function describeTab(tab: TabState): string {
@@ -260,11 +265,83 @@ async function restorePreview(snapshot: WorkbenchSnapshot): Promise<void> {
   if (!snapshot.previewUri || snapshot.previewColumn === undefined) return;
   const probe = getPreviewProbe();
   const findPreviewTabs = () => vscode.window.tabGroups.all.flatMap(group => group.tabs
-    .filter(tab => tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('guitardslPreview'))
-    .map(tab => ({ tab, column: group.viewColumn })));
+    .map((tab, position) => ({ tab, column: group.viewColumn, position }))
+    .filter(item => item.tab.input instanceof vscode.TabInputWebview && item.tab.input.viewType.includes('guitardslPreview')));
+  const restorePreviewTabPosition = async (): Promise<void> => {
+    const snapshotTab = snapshot.tabs.find(tab => tab.previewUri === snapshot.previewUri);
+    if (!snapshotTab) return;
+    const expectedKey = snapshotTab.key;
+    const findCapturedPreview = () => findPreviewTabs().find(item => item.column === snapshot.previewColumn
+      && tabKey(item.tab, vscode.window.tabGroups.all.find(group => group.viewColumn === item.column)!) === expectedKey);
+    let current = findCapturedPreview();
+    if (!current) throw new Error(`Could not find the captured Preview tab in editor group ${snapshot.previewColumn}`);
+    if (current.position === snapshotTab.position) return;
+
+    const adjacentColumn = snapshot.previewColumn === vscode.ViewColumn.One
+      ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
+    if (vscode.window.tabGroups.all.some(group => group.viewColumn === adjacentColumn)) {
+      await focusEditorGroup(adjacentColumn);
+      await vscode.commands.executeCommand('guitardsl.showPreview', vscode.Uri.parse(snapshot.previewUri!));
+    } else {
+      await focusEditorGroup(snapshot.previewColumn!);
+    }
+    for (let attempt = 0; attempt < 100; attempt++) {
+      current = findCapturedPreview();
+      if (current && vscode.window.tabGroups.activeTabGroup.viewColumn === snapshot.previewColumn
+        && vscode.window.tabGroups.activeTabGroup.activeTab === current.tab) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    if (!current || vscode.window.tabGroups.activeTabGroup.viewColumn !== snapshot.previewColumn
+      || vscode.window.tabGroups.activeTabGroup.activeTab !== current.tab) {
+      throw new Error(`Could not activate the captured Preview tab in editor group ${snapshot.previewColumn}`);
+    }
+
+    for (let attempt = 0; attempt < 20; attempt++) {
+      current = findCapturedPreview();
+      if (!current) throw new Error(`The captured Preview tab disappeared from editor group ${snapshot.previewColumn}`);
+      if (current.position === snapshotTab.position) return;
+      const previousPosition = current.position;
+      await vscode.commands.executeCommand(previousPosition > snapshotTab.position
+        ? 'workbench.action.moveEditorLeftInGroup' : 'workbench.action.moveEditorRightInGroup');
+      for (let wait = 0; wait < 100; wait++) {
+        current = findCapturedPreview();
+        if (!current || current.position !== previousPosition) break;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      if (!current || current.position === previousPosition) {
+        throw new Error(`Could not restore the Preview tab position ${snapshotTab.position} in editor group ${snapshot.previewColumn}`);
+      }
+    }
+    throw new Error(`Could not restore the Preview tab position ${snapshotTab.position} in editor group ${snapshot.previewColumn}`);
+  };
   const currentTabs = findPreviewTabs();
   if (probe.currentDocumentUri === snapshot.previewUri
-    && currentTabs.some(item => item.column === snapshot.previewColumn)) return;
+    && currentTabs.some(item => item.column === snapshot.previewColumn)) {
+    await restorePreviewTabPosition();
+    return;
+  }
+
+  // If the existing Preview panel is already in the captured group, switch its
+  // document in place. Closing and recreating a WebviewPanel appends its tab to
+  // the group and changes the order of every pre-existing tab around it.
+  const existingPreview = currentTabs.length === 1 && currentTabs[0].column === snapshot.previewColumn
+    ? currentTabs[0] : undefined;
+  const adjacentColumn = snapshot.previewColumn === vscode.ViewColumn.One
+    ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
+  if (existingPreview && vscode.window.tabGroups.all.some(group => group.viewColumn === adjacentColumn)) {
+    await focusEditorGroup(adjacentColumn);
+    await vscode.commands.executeCommand('guitardsl.showPreview', vscode.Uri.parse(snapshot.previewUri), undefined,
+      { explicitUriOnly: true, preserveTabPositionForTests: true });
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const tabs = findPreviewTabs();
+      if (probe.currentDocumentUri === snapshot.previewUri
+        && tabs.some(item => item.tab === existingPreview.tab && item.column === snapshot.previewColumn)) {
+        await restorePreviewTabPosition();
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  }
 
   if (currentTabs.length > 0) {
     const closed = await vscode.window.tabGroups.close(currentTabs.map(item => item.tab), true);
@@ -281,7 +358,8 @@ async function restorePreview(snapshot: WorkbenchSnapshot): Promise<void> {
   recordFocusTrace('workbench-snapshot-preview-restore-requested');
   probe.nextPanelViewColumnForTests = snapshot.previewColumn;
   try {
-    await vscode.commands.executeCommand('guitardsl.showPreview', vscode.Uri.parse(snapshot.previewUri));
+    await vscode.commands.executeCommand('guitardsl.showPreview', vscode.Uri.parse(snapshot.previewUri), undefined,
+      { explicitUriOnly: true, preserveTabPositionForTests: true });
   } finally {
     probe.nextPanelViewColumnForTests = undefined;
   }
@@ -295,6 +373,7 @@ async function restorePreview(snapshot: WorkbenchSnapshot): Promise<void> {
     || !restoredTabs.some(item => item.column === snapshot.previewColumn)) {
     throw new Error(`Could not restore the Preview to its captured editor group ${snapshot.previewColumn}`);
   }
+  await restorePreviewTabPosition();
 }
 
 async function restoreActiveEditor(snapshot: WorkbenchSnapshot): Promise<void> {
@@ -305,12 +384,10 @@ async function restoreActiveEditor(snapshot: WorkbenchSnapshot): Promise<void> {
     const uri = vscode.Uri.parse(snapshot.activeTextEditor.uri);
     const document = vscode.workspace.textDocuments.find(item => item.uri.toString() === snapshot.activeTextEditor!.uri)
       ?? await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document, {
-      viewColumn: snapshot.activeTextEditor.column,
-      preview: false,
-      preserveFocus: false
-    });
-    await focusEditorGroup(snapshot.activeTextEditor.column);
+    await showAndFocusDocument(document, snapshot.activeTextEditor.column);
+    if (snapshot.previewUri && snapshot.tabs.some(tab => tab.active && tab.previewUri === snapshot.previewUri)) {
+      await focusEditorGroup(snapshot.previewColumn!);
+    }
     return;
   }
   if (snapshot.previewUri && snapshot.tabs.some(tab => tab.active && tab.previewUri === snapshot.previewUri)) {
@@ -355,7 +432,6 @@ export async function restoreWorkbenchSnapshot(snapshot: WorkbenchSnapshot): Pro
     await restorePreviewPracticeState(snapshot.previewPracticeEnabled);
   }
   await restoreSecondGroupWidth(snapshot);
-  await restoreActiveEditor(snapshot);
 
   const actualGroups = [...vscode.window.tabGroups.all].map(group => group.viewColumn).sort((a, b) => a - b);
   const expectedGroups = [...snapshot.groupColumns].sort((a, b) => a - b);
@@ -389,13 +465,17 @@ export async function restoreWorkbenchSnapshot(snapshot: WorkbenchSnapshot): Pro
   if (visible.length !== expectedVisible.length || visible.some((item, index) => item !== expectedVisible[index])) {
     throw new Error('Visible text editors differ from their initial state after P136');
   }
+  // Run focus restoration after every asynchronous workbench/Webview check so
+  // those checks cannot leave a late focus change behind the cleanup.
+  await restoreActiveEditor(snapshot);
   const activeGroup = vscode.window.tabGroups.activeTabGroup;
   const activeTabKey = activeGroup.activeTab ? tabKey(activeGroup.activeTab, activeGroup) : undefined;
   const activeTextEditor = vscode.window.activeTextEditor;
   if (activeGroup.viewColumn !== snapshot.activeGroup
     || activeTabKey !== snapshot.activeTabKey
-    || (activeTextEditor?.document.uri.toString() !== snapshot.activeTextEditor?.uri)
-    || (activeTextEditor?.viewColumn !== snapshot.activeTextEditor?.column)) {
+    || (snapshotHasActiveTextTab(snapshot)
+      && (activeTextEditor?.document.uri.toString() !== snapshot.activeTextEditor?.uri
+        || activeTextEditor?.viewColumn !== snapshot.activeTextEditor?.column))) {
     throw new Error('Active editor state differs from its initial state after P136');
   }
 }
@@ -434,8 +514,9 @@ export async function matchesWorkbenchSnapshot(snapshot: WorkbenchSnapshot): Pro
     && current.groupColumns.join(',') === snapshot.groupColumns.join(',')
     && current.activeGroup === snapshot.activeGroup
     && current.activeTabKey === snapshot.activeTabKey
-    && current.activeTextEditor?.uri === snapshot.activeTextEditor?.uri
-    && current.activeTextEditor?.column === snapshot.activeTextEditor?.column
+    && (!snapshotHasActiveTextTab(snapshot)
+      || current.activeTextEditor?.uri === snapshot.activeTextEditor?.uri
+        && current.activeTextEditor?.column === snapshot.activeTextEditor?.column)
     && current.visibleEditors.map(editor => `${editor.column}:${editor.uri}`).sort().join('|')
       === snapshot.visibleEditors.map(editor => `${editor.column}:${editor.uri}`).sort().join('|')
     && (current.secondGroupWidth === undefined && snapshot.secondGroupWidth === undefined

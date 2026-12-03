@@ -1,7 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { buildProgressionAuditionPlaybackData, compileGuitarDslToHtml, isPreviewFocusControl, isPreviewLayoutFocusControl, type PreviewFocusControl } from './adapters/previewHtml';
+import { buildPreviewModel, buildProgressionAuditionPlaybackData, compileGuitarDslToHtml, isPreviewFocusControl, isPreviewLayoutFocusControl, type PreviewFocusControl } from './adapters/previewHtml';
+import { renderSurfaceShell, VSCodeSurfaceHost } from './adapters/vscodeSurface';
+import type { PreviewIdentity, SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
+import type { SurfaceContent } from './adapters/vscodeSurface';
+import type { CapoPreviewUiModel } from '@guitardsl/core/capo';
+import type { BeginnerPreviewUiModel } from '@guitardsl/core/beginnerMode';
+import type { VisualSourceBinding } from '@guitardsl/core/compiler';
 import { PageSize, PageOrientation, isPageSize, isPageOrientation } from './render/layout';
 import { GuitarDslDocumentSymbolProvider } from './symbols';
 import { resolveLocale, getMessages, formatDiagnostic, SupportedLocale, getChordEditorMessages } from './i18n';
@@ -227,6 +233,8 @@ export function activate(context: vscode.ExtensionContext) {
   const stopAudioForEdit = async (uri: string): Promise<boolean> => {
     if (!await audioLeaseCoordinator.stopForSession(uri)) return false;
     if (!currentPanel || previewLifecycleProbe.currentDocumentUri !== uri) return true;
+    const panel = currentPanel;
+    const surfaceHost = previewSurfaceHost;
     const activeDocument = lastActiveGuitarDslDoc;
     if (!activeDocument || activeDocument.uri.toString() !== uri) return false;
     const identity = {
@@ -234,6 +242,17 @@ export function activate(context: vscode.ExtensionContext) {
       documentVersion: activeDocument.version,
       previewGeneration: previewLifecycleProbe.generation
     };
+    const deadline = Date.now() + 3200;
+    while (!surfaceHost?.isApplied({ surface: 'preview', ...identity })) {
+      if (Date.now() >= deadline || currentPanel !== panel || previewSurfaceHost !== surfaceHost
+        || previewLifecycleProbe.currentDocumentUri !== identity.documentUri
+        || previewLifecycleProbe.generation !== identity.previewGeneration) return false;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    if (currentPanel !== panel || previewSurfaceHost !== surfaceHost
+      || lastActiveGuitarDslDoc?.uri.toString() !== identity.documentUri
+      || lastActiveGuitarDslDoc.version !== identity.documentVersion
+      || previewLifecycleProbe.generation !== identity.previewGeneration) return false;
     const requestId = randomBytes(12).toString('hex');
     let resolveStop: (stopped: boolean) => void = () => {};
     const acknowledgement = new Promise<boolean>(resolve => { resolveStop = resolve; });
@@ -436,6 +455,9 @@ export function activate(context: vscode.ExtensionContext) {
   vscode.workspace.onDidCloseTextDocument(doc => diagnosticCollection.delete(doc.uri), null, context.subscriptions);
 
   const fontsRoot = vscode.Uri.joinPath(context.extensionUri, 'media', 'fonts');
+  let previewSurfaceHost: VSCodeSurfaceHost | undefined;
+  let acceptedPreviewSurfaceActions: { readonly action: SurfaceAction; readonly identity: PreviewIdentity }[] = [];
+  let previewSnapshotRevision = 0;
   // One-shot focus target for a Preview control that initiated a valid host render.
   let previewPageSize: PageSize = 'A4';
   let previewOrientation: PageOrientation = 'portrait';
@@ -466,6 +488,61 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(settingsController);
   const effectiveText = (doc: vscode.TextDocument) => resolvePreviewEffectiveDsl(doc, previewBeginner, previewCapo).text;
 
+  const publishPreviewSnapshot = (source: string, identity: PreviewIdentity, options: {
+    previewEditAvailable?: boolean;
+    previewUiMode?: PreviewUiMode;
+    visualBindings?: readonly VisualSourceBinding[];
+    capo?: CapoPreviewUiModel;
+    beginner?: BeginnerPreviewUiModel;
+    progressionAudioLeaseId?: string;
+    progressionPresentation?: {
+      sessionGeneration: number;
+      candidateId: string;
+      side: 'A' | 'B';
+      mode: 'normal';
+      canEdit: false;
+    };
+    restoreHints?: { scoreScrollTop?: number; visualElementId?: string; visualEditFocusId?: string; focusControl?: string };
+  } = {}) => {
+    if (!previewSurfaceHost) return;
+    previewLifecycleProbe.progressionPresentation = options.progressionPresentation;
+    previewSurfaceHost.invalidate(identity);
+    const config = vscode.workspace.getConfiguration('guitardsl');
+    const model = buildPreviewModel(source, {
+      locale: currentLocale,
+      pageSize: previewPageSize,
+      orientation: previewOrientation,
+      documentUri: identity.documentUri,
+      documentVersion: identity.documentVersion,
+      previewGeneration: identity.previewGeneration,
+      previewEditMode: options.previewUiMode === 'edit',
+      previewUiMode: options.previewUiMode,
+      previewEditAvailable: options.previewEditAvailable,
+      visualBindings: options.visualBindings,
+      expandPageBreakRepeats: config.get<boolean>('expandPageBreakRepeats', true),
+      capo: options.capo,
+      beginner: options.beginner,
+      progressionAudioLeaseId: options.progressionAudioLeaseId,
+      restoreScoreScrollTop: options.restoreHints?.scoreScrollTop,
+      restoreVisualElementId: options.restoreHints?.visualElementId,
+      restoreVisualEditFocusId: options.restoreHints?.visualEditFocusId,
+      restoreFocusControl: options.restoreHints?.focusControl as PreviewFocusControl | undefined
+    });
+    const content = {
+      surface: 'preview', identity: model.identity, locale: model.locale, title: model.title,
+      pages: model.pages, continuousSvg: model.continuousSvg, labels: model.labels,
+      pageSize: model.pageSize, orientation: model.orientation, mode: model.mode,
+      canEdit: model.canEdit, visualBindings: model.visualBindings as unknown as readonly Record<string, unknown>[],
+      dimensions: model.dimensions, capo: model.capo as unknown as Readonly<Record<string, unknown>> | undefined,
+      beginner: model.beginner as unknown as Readonly<Record<string, unknown>>,
+      playback: model.playback as unknown as Readonly<Record<string, unknown>>,
+      practiceGuide: model.practiceGuide as unknown as Readonly<Record<string, unknown>>,
+      restoreHints: model.restoreHints,
+      ...(options.progressionPresentation ? { progressionPresentation: options.progressionPresentation } : {}),
+      revision: ++previewSnapshotRevision
+    } as const;
+    previewSurfaceHost.set({ surface: 'preview', identity: model.identity, content } as SurfaceContent);
+  };
   const updateWebview = (doc: vscode.TextDocument) => {
     if (currentPanel && isGuitarDslDocument(doc)) {
       previewCapo.switchDocument(doc);
@@ -497,37 +574,20 @@ export function activate(context: vscode.ExtensionContext) {
         ? pendingPreviewFocusRestore
         : undefined;
       pendingPreviewFocusRestore = undefined;
-      const htmlContent = compileGuitarDslToHtml(effective.text, {
-        locale: currentLocale,
-        cspSource: webview.cspSource,
-        nonce: randomBytes(16).toString('base64'),
-        pageSize: previewPageSize,
-        orientation: previewOrientation,
-        documentUri: doc.uri.toString(),
-        documentVersion: doc.version,
-        previewGeneration: previewLifecycleProbe.generation + 1,
-        previewEditMode,
-        previewUiMode: documentPreviewUiMode,
-        previewEditAvailable,
-        visualBindings,
-        ...(editRestore ? {
-          restoreScoreScrollTop: editRestore.scrollTop,
-          restoreVisualElementId: editRestore.visualElementId,
-          ...(editRestore.focusControlId ? { restoreVisualEditFocusId: editRestore.focusControlId } : {})
-        } : {}),
-        ...(focusRestore ? { restoreFocusControl: focusRestore.control } : {}),
-        expandPageBreakRepeats,
-        capo: effective.capo,
-        beginner: effective.beginner,
-        ...(audioLeaseCoordinator.activeLeaseId ? { progressionAudioLeaseId: audioLeaseCoordinator.activeLeaseId } : {}),
-        fontUris: {
-          regular: webview.asWebviewUri(vscode.Uri.joinPath(fontsRoot, 'NotoSansJP-Regular.ttf')).toString(),
-          bold: webview.asWebviewUri(vscode.Uri.joinPath(fontsRoot, 'NotoSansJP-Bold.ttf')).toString()
-        }
-      });
-      webview.html = htmlContent;
       previewLifecycleProbe.generation++;
       previewLifecycleProbe.currentDocumentUri = doc.uri.toString();
+      const previewIdentity: PreviewIdentity = {
+        surface: 'preview', documentUri: doc.uri.toString(), documentVersion: doc.version,
+        previewGeneration: previewLifecycleProbe.generation
+      };
+      publishPreviewSnapshot(effective.text, previewIdentity, {
+        previewEditAvailable, previewUiMode: documentPreviewUiMode, visualBindings,
+        capo: effective.capo, beginner: effective.beginner,
+        ...(editRestore ? { restoreHints: { scoreScrollTop: editRestore.scrollTop,
+          visualElementId: editRestore.visualElementId, visualEditFocusId: editRestore.focusControlId } } : {}),
+        ...(focusRestore ? { restoreHints: { focusControl: focusRestore.control } } : {}),
+        ...(audioLeaseCoordinator.activeLeaseId ? { progressionAudioLeaseId: audioLeaseCoordinator.activeLeaseId } : {})
+      });
       if (previewEditMode && previewEditAvailable) {
         visualEditingHost.begin('preview', doc.uri.toString(), doc.version, previewLifecycleProbe.generation);
       } else visualEditingHost.cancel('preview');
@@ -815,12 +875,95 @@ export function activate(context: vscode.ExtensionContext) {
         {
           enableScripts: true,
           retainContextWhenHidden: true,
-          localResourceRoots: [fontsRoot]
+          localResourceRoots: [fontsRoot, vscode.Uri.joinPath(context.extensionUri, 'media', 'ui')]
         }
       );
+      previewSurfaceHost = new VSCodeSurfaceHost('preview', currentPanel.webview, message => {
+        acceptedPreviewSurfaceActions.push({ action: message.action, identity: message.identity as PreviewIdentity });
+      });
+      previewLifecycleProbe.isCurrentSnapshotApplied = () => {
+        const uri = previewLifecycleProbe.currentDocumentUri;
+        const document = lastActiveGuitarDslDoc;
+        if (!uri || !document || document.uri.toString() !== uri) return false;
+        return previewSurfaceHost?.isApplied({ surface: 'preview', documentUri: uri,
+          documentVersion: document.version, previewGeneration: previewLifecycleProbe.generation }) ?? false;
+      };
 
       currentPanel.webview.onDidReceiveMessage(
         async (message) => {
+          if (message?.type === 'surfaceReady' || message?.type === 'snapshotApplied' || message?.type === 'action') {
+            acceptedPreviewSurfaceActions = [];
+            if (!previewSurfaceHost?.handle(message)) return;
+            const accepted = acceptedPreviewSurfaceActions.pop();
+            if (!accepted) return;
+            const action = accepted.action;
+            const identity = accepted.identity as PreviewIdentity;
+            const payload = action.payload ?? {};
+            if (action.command === 'preview.mode' && (payload.mode === 'normal' || payload.mode === 'edit' || payload.mode === 'practice')) {
+              message = { command: 'previewUiModeRequest', mode: payload.mode, documentUri: identity.documentUri,
+                documentVersion: identity.documentVersion, previewGeneration: identity.previewGeneration,
+                focusedControlId: `preview-mode-${payload.mode}` };
+            } else if (action.command === 'score.pageSize' && isPageSize(payload.value)) {
+              message = { command: 'layoutChanged', pageSize: payload.value, orientation: previewOrientation,
+                documentUri: identity.documentUri, documentVersion: identity.documentVersion,
+                previewGeneration: identity.previewGeneration, focusControl: 'select-page-size' };
+            } else if (action.command === 'score.orientation' && isPageOrientation(payload.value)) {
+              message = { command: 'layoutChanged', pageSize: previewPageSize, orientation: payload.value,
+                documentUri: identity.documentUri, documentVersion: identity.documentVersion,
+                previewGeneration: identity.previewGeneration,
+                focusControl: payload.value === 'portrait' ? 'orientation-portrait' : 'orientation-landscape' };
+            } else if (action.command === 'preview.savePdf') {
+              message = { command: 'savePdf', pageSize: previewPageSize, orientation: previewOrientation,
+                documentUri: identity.documentUri, documentVersion: identity.documentVersion,
+                previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'preview.openHelp') {
+              message = { command: 'openHelp', documentUri: identity.documentUri,
+                documentVersion: identity.documentVersion, previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'preview.capo' && Number.isSafeInteger(payload.value)) {
+              message = { command: 'temporarySettingsChanged', action: 'capoChanged',
+                value: { capo: payload.value, focusControl: 'preview-capo-select' }, documentUri: identity.documentUri,
+                documentVersion: identity.documentVersion, previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'preview.beginner' && typeof payload.value === 'boolean') {
+              message = { command: 'temporarySettingsChanged', action: 'beginnerToggled',
+                value: { enabled: payload.value, focusControl: 'toggle-preview-beginner' }, documentUri: identity.documentUri,
+                documentVersion: identity.documentVersion, previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'preview.barrePolicy' && (payload.value === 'allow' || payload.value === 'forbid')) {
+              message = { command: 'temporarySettingsChanged', action: 'barrePolicyChanged',
+                value: { policy: payload.value, focusControl: 'select-preview-barre-policy' }, documentUri: identity.documentUri,
+                documentVersion: identity.documentVersion, previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'preview.beginnerCapoMode' && (payload.value === 'auto' || payload.value === 'fixed')) {
+              message = { command: 'temporarySettingsChanged', action: 'beginnerCapoModeChanged',
+                value: { mode: payload.value, capo: payload.capo, focusControl: 'select-preview-beginner-capo-mode' },
+                documentUri: identity.documentUri, documentVersion: identity.documentVersion,
+                previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'preview.openSettings'
+              && (payload.section === 'capo' || payload.section === 'beginner' || payload.section === 'transpose')) {
+              message = { command: 'openScoreSettingsFromPreview', section: payload.section,
+                documentUri: identity.documentUri, documentVersion: identity.documentVersion,
+                previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'preview.editChord' && typeof payload.key === 'string') {
+              message = { command: 'editChord', key: payload.key, documentUri: identity.documentUri,
+                documentVersion: identity.documentVersion, previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'preview.editReference' && typeof payload.visualElementId === 'string') {
+              message = { command: 'previewEditReference', visualElementId: payload.visualElementId,
+                documentUri: identity.documentUri, documentVersion: identity.documentVersion,
+                previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'preview.openSource' && typeof payload.visualElementId === 'string') {
+              message = { command: 'previewOpenVisualSource', visualElementId: payload.visualElementId,
+                documentUri: identity.documentUri, documentVersion: identity.documentVersion,
+                previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'preview.visualEdit' && typeof payload.visualElementId === 'string'
+              && typeof payload.operation === 'string' && payload.data && typeof payload.data === 'object') {
+              message = { command: 'previewVisualEdit', visualElementId: payload.visualElementId,
+                operation: payload.operation, payload: payload.data,
+                scoreScrollTop: payload.scoreScrollTop, focusedVisualEditControlId: payload.focusedControlId,
+                selectedVisualElementId: payload.visualElementId, documentUri: identity.documentUri,
+                documentVersion: identity.documentVersion, previewGeneration: identity.previewGeneration };
+            } else if (action.command === 'practice.toggle') {
+              message = { command: 'previewUiModeRequest', mode: 'normal', documentUri: identity.documentUri,
+                documentVersion: identity.documentVersion, previewGeneration: identity.previewGeneration };
+            } else return;
+          }
           if (message.command === 'previewEditStopAcknowledged' && typeof message.requestId === 'string'
             && typeof message.stopped === 'boolean') {
             const pending = pendingPreviewEditStops.get(message.requestId);
@@ -1144,11 +1287,15 @@ export function activate(context: vscode.ExtensionContext) {
         for (const pending of pendingPreviewModeDraftChecks.values()) pending.resolve(undefined);
         pendingPreviewModeDraftChecks.clear();
         visualEditingHost.cancel('preview');
+        previewSurfaceHost?.dispose();
+        previewSurfaceHost = undefined;
+        acceptedPreviewSurfaceActions = [];
         previewLifecycleProbe.currentDocumentUri = undefined;
         currentPanel = undefined;
         previewCapo.clear();
         previewBeginner.clear();
       }, null, context.subscriptions);
+      currentPanel.webview.html = renderSurfaceShell(currentPanel.webview, context.extensionUri, 'preview');
     }
 
     updateWebview(doc);
@@ -1190,8 +1337,13 @@ export function activate(context: vscode.ExtensionContext) {
   progressionAssistantController = registerProgressionAssistant(context, currentLocale, {
     async render(session, renderOptions: ProgressionAssistantRenderOptions = {}) {
       const renderGeneration = ++progressionRenderGeneration;
+      const requestedSessionGeneration = session.sessionGeneration;
+      const requestedCandidateId = session.activeCandidateId;
+      const requestedSide = session.side;
       const isCurrentRender = () => renderGeneration === progressionRenderGeneration
-        && progressionAssistantController?.isCurrentSession(session) === true;
+        && progressionAssistantController?.isCurrentSession(session) === true
+        && session.sessionGeneration === requestedSessionGeneration
+        && session.activeCandidateId === requestedCandidateId && session.side === requestedSide;
       const uri = vscode.Uri.parse(session.uri);
       const doc = vscode.workspace.textDocuments.find(item => item.uri.toString() === session.uri)
         ?? await vscode.workspace.openTextDocument(uri);
@@ -1230,30 +1382,35 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
       if (renderOptions.openIfNeeded) currentPanel.reveal(vscode.ViewColumn.Beside);
-      currentPanel.webview.postMessage({ command: 'playbackAction', action: 'stop' });
+      const stopped = await stopAudioForEdit(session.uri);
+      if (!isCurrentRender()) return;
+      if (!currentPanel || previewLifecycleProbe.currentDocumentUri !== session.uri) return;
+      const currentDocument = vscode.workspace.textDocuments.find(item => item.uri.toString() === session.uri);
+      if (!stopped) {
+        vscode.window.showWarningMessage(msgs.uiPreviewEditStopFailed);
+        return;
+      }
+      if (!currentDocument || currentDocument.version !== session.version || currentDocument.getText() !== session.source) {
+        progressionAssistantController?.invalidate(session.uri);
+        return;
+      }
       const config = vscode.workspace.getConfiguration('guitardsl');
-      const expandPageBreakRepeats = config.get<boolean>('expandPageBreakRepeats', true);
-      const webview = currentPanel.webview;
       const displaySource = session.side === 'A' ? session.source : plan.previewSource;
       effectiveDslProbe.previewInput = displaySource;
-      webview.html = compileGuitarDslToHtml(displaySource, {
-        locale: currentLocale,
-        cspSource: webview.cspSource,
-        nonce: randomBytes(16).toString('base64'),
-        pageSize: previewPageSize,
-        orientation: previewOrientation,
-        documentUri: session.uri,
-        documentVersion: session.version,
-        previewGeneration: previewLifecycleProbe.generation + 1,
-        expandPageBreakRepeats,
-        ...(audioLeaseCoordinator.activeLeaseId ? { progressionAudioLeaseId: audioLeaseCoordinator.activeLeaseId } : {}),
-        fontUris: {
-          regular: webview.asWebviewUri(vscode.Uri.joinPath(fontsRoot, 'NotoSansJP-Regular.ttf')).toString(),
-          bold: webview.asWebviewUri(vscode.Uri.joinPath(fontsRoot, 'NotoSansJP-Bold.ttf')).toString()
-        }
-      });
       previewLifecycleProbe.generation++;
       previewLifecycleProbe.currentDocumentUri = session.uri;
+      publishPreviewSnapshot(displaySource, {
+        surface: 'preview', documentUri: session.uri, documentVersion: session.version,
+        previewGeneration: previewLifecycleProbe.generation
+      }, { previewUiMode: 'normal', previewEditAvailable: false,
+        progressionPresentation: {
+          sessionGeneration: session.sessionGeneration,
+          candidateId: candidate.id,
+          side: session.side,
+          mode: 'normal',
+          canEdit: false
+        },
+        ...(audioLeaseCoordinator.activeLeaseId ? { progressionAudioLeaseId: audioLeaseCoordinator.activeLeaseId } : {}) });
     },
     async playAudition(session, request) {
       const candidate = session.candidates.find(item => item.id === request.candidateId);

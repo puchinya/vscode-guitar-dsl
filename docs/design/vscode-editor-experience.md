@@ -14,6 +14,7 @@
 - Related Issue: [Issue #145](https://github.com/puchinya/vscode-guitar-dsl/issues/145)
 - Related Issue: [Issue #158](https://github.com/puchinya/vscode-guitar-dsl/issues/158)
 - Related Issue: [Issue #164](https://github.com/puchinya/vscode-guitar-dsl/issues/164)
+- Related Issue: [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203)
 - Related specification: [Extension specification](../specs/extension.md), [GuitarDSL syntax specification](../specs/guitardsl-syntax.md)
 - System context: [Architecture](architecture.md)
 
@@ -40,7 +41,7 @@ VS Code 上で GuitarDSL を識別・編集・診断・プレビューするホ�
 - `package.json` が VS Code の言語・コマンド・設定・表示の貢献を宣言し、`language-configuration.json` と `syntaxes/guitardsl.tmLanguage.json` が編集補助と TextMate grammar を提供する。
 - `src/extension.ts` はコマンド登録、文書イベント購読、Document resolver、Preview Panel 等を束ねる。Compiler 診断は `DiagnosticCollection` に反映される。Outline は `src/symbols.ts` の `DocumentSymbolProvider` が提供する。
 - サイドバーと初回利用導線は `src/sidebar.ts` / `src/onboarding.ts`、Help のローカル表示は `src/help.ts` と生成済み `media/help/` が担う。Help は仕様・package metadata 由来の生成物であり、仕様の正本ではない。
-- 共通 Inspector は `src/inspector/inspectorController.ts` が URI/version 付きの現在コンテキストと明示表示を管理し、`src/inspector/inspectorView.ts` が単一の `WebviewViewProvider` を登録する。HTML builder は `src/render/inspectorHtml.ts` にあり、空状態・文書・progression・settings を単一 View に描画する。progression / settings の状態と編集権限は各ホスト controller が所有し、Inspector controller は最新 snapshot を投影する。
+- 共通 Inspector は `src/inspector/inspectorController.ts` が URI/version 付きの現在コンテキストと明示表示を管理し、`src/inspector/inspectorView.ts` が単一の `WebviewViewProvider` を登録する。View の静的 shell はローカルに同梱した Vue client を nonce 付き CSP で起動し、`packages/ui/` の共通 Inspector SFC を一度 mount する。空状態・文書・variables・settings・progression は discriminated snapshot として送る。progression / settings の状態と編集権限は各ホスト controller が所有し、Inspector controller は最新 snapshot を投影する。
 - ローカライズは `src/i18n.ts` と VS Code の `package.nls*.json` / Webview locale message を通じて拡張機能ホストと UI に提供する。
 
 ### Preview score settings (Issue #145)
@@ -55,9 +56,9 @@ VS Code 上で GuitarDSL を識別・編集・診断・プレビューするホ�
 
 ### Common Inspector
 
-`guitardslInspector` Secondary Sidebar container は `guitardsl.inspector` Webview View を 1 つだけ持つ。明示的な `guitardsl.openInspector` は現在アクティブな GuitarDSL TextEditor だけを使い、該当文書がなければ空状態を表示する。通常の編集・選択移動・文書切替・extension activation は View を表示しない。ホスト Controller は `{kind:'empty'} | {kind:'document'; uri; version} | {kind:'progression'; uri; version; sessionGeneration; ...} | {kind:'settings'; uri; version; sessionGeneration; revision; activeSection; model}` の現在 snapshot を一つ所有し、切替・close 時に古い URI/version/session を無効化する。進行 CodeLens と楽譜設定コマンドはそれぞれの明示操作で Inspector を表示する。設定コマンドは §3.9 の解決済み URI を View reveal 前に渡す。非表示中は DOM 更新メッセージを送らず、状態変更ごとに generation を進める。View が再表示されたら最新 snapshot で HTML を作り直す。Webview は message listener を登録してから `ready` を送り、ホストは最新 snapshot を新しい generation で再送するため、非表示中または DOM 再生成中に失われたメッセージへ依存しない。古い generation のメッセージは拒否する。ユーザーが移動した View をコードから移動し直さない。
+`guitardslInspector` Secondary Sidebar container は `guitardsl.inspector` Webview View を 1 つだけ持つ。明示的な `guitardsl.openInspector` は現在アクティブな GuitarDSL TextEditor だけを使い、該当文書がなければ空状態を表示する。通常の編集・選択移動・文書切替・extension activation は View を表示しない。ホスト Controller は `{kind:'empty'} | {kind:'document'; uri; version} | {kind:'variables'; uri; version; sessionGeneration; revision; ...} | {kind:'progression'; uri; version; sessionGeneration; ...} | {kind:'settings'; uri; version; sessionGeneration; revision; activeSection; model}` の現在 snapshot を一つ所有し、切替・close 時に古い URI/version/session を無効化する。進行 CodeLens と楽譜設定コマンドはそれぞれの明示操作で Inspector を表示する。設定コマンドは §3.9 の解決済み URI を View reveal 前に渡す。非表示中は DOM 更新メッセージを送らず最新 snapshot を保持する。各 live Webview mount は surface epoch を払い出し、host challenge 付き Ready と attempt ID 付き snapshot/applied acknowledgement を照合する。View が新しい content lifetime で解決された場合だけ新しい Vue root を mount し、同じ lifetime の reveal/context update では HTML を再代入しない。Unrelated update は focus、input、scroll、selection と有効な draft を保ち、document/version/session 変更は従来の失効規則を適用する。`retainContextWhenHidden` は有効化せず、非表示・破棄からの再生成は新しい epoch と最新 snapshot で処理する。ユーザーが移動した View をコードから移動し直さない。
 
-Inspector はソースや Undo を所有しない。進行候補と設定の一時選択および Apply 操作を表示するが、適用時の再検証と単一 WorkspaceEdit は Extension Host が行う。通常再生と Practice は Preview Panel が所有し、コード進行の明示試聴は Inspector 内の一時 AudioContext / scheduler が行う。Extension Host は Preview の停止確認と排他 lease を調停し、同時再生を防ぐ。設定表示は host-owned models と操作 ID を使い、Webview が DSL や変換計画を生成しない。Webview は nonce 付き strict CSP、VS Code theme token、1 列 responsive layout、ARIA 状態表示を使い、外部 resource を読み込まない。
+Inspector はソースや Undo を所有しない。進行候補と設定の一時選択および Apply 操作を表示するが、適用時の再検証と単一 WorkspaceEdit は Extension Host が行う。通常再生と Practice は Preview Panel が所有し、コード進行の明示試聴は Inspector 内の一時 AudioContext / scheduler が行う。Extension Host は Preview の停止確認と排他 lease を調停し、同時再生を防ぐ。設定表示は host-owned models と操作 ID を使い、Webview が DSL や変換計画を生成しない。ローカルに build 済みの Vue bundle を nonce 付き strict CSP で読み込み、CDN・runtime compiler・`eval` は使わない。Webview は VS Code theme token、1 列 responsive layout、ARIA 状態表示を使い、外部 resource を読み込まない。
 
 ### Help とローカライズ
 

@@ -18,6 +18,8 @@ import { PageOrientation, PageSize, getSheetSize } from '@guitardsl/core/render/
 import { FONT_FAMILY_SANS, SCORE_FONT_FAMILY, escapeXml, renderContinuousSvg, renderScoreSheets } from '@guitardsl/core/render/svg';
 import { PRACTICE_GUIDE_COMPACT_MARK_HEIGHT, PRACTICE_GUIDE_COMPACT_MARK_WIDTH, PRACTICE_GUIDE_COMPACT_REFERENCE_LAYOUT, PRACTICE_GUIDE_COMPACT_WAVE_VARIANTS, practiceGuideCompactStrokeVisualWidth, practiceGuideStrokeVisualWidth, renderPracticeGuideCompactStrokeSvgElement, renderPracticeGuideStrokeSvg, renderPracticeGuideCompactWavePathSvg, renderPracticeGuideWaveSvg } from '@guitardsl/core/render/practiceGuideStrokeSvg';
 import type { PracticeGuideStrokeSpec } from '@guitardsl/core/render/practiceGuideStrokeSvg';
+import type { PreviewModel } from './vue/model/preview';
+import { stablePreviewPageKey } from './vue/model/preview';
 
 export interface ScoreFontUris {
   regular: string;
@@ -114,7 +116,7 @@ interface PlaybackHtmlOccurrence {
   countInClicks: { timeSeconds: number; accent: boolean }[];
 }
 
-interface PlaybackHtmlData {
+export interface PlaybackHtmlData {
   available: boolean;
   durationSeconds: number;
   events: PlaybackHtmlEvent[];
@@ -181,13 +183,24 @@ interface PracticeGuideMeasure {
   techniques: PracticeGuideItem[];
 }
 
-interface PracticeGuideData {
+export interface PracticeGuideData {
   automaticGrid: 4 | 8 | 16;
   automaticFill: boolean;
   pitchMinMidi: number;
   pitchMaxMidi: number;
   measures: PracticeGuideMeasure[];
   initialNextChord?: PracticeGuideDiagram;
+  compactOccurrences?: readonly {
+    occurrenceIndex: number;
+    measureIndex: number;
+    lyricVerse: number;
+    measureBeats: number;
+    startSeconds: number;
+    durationSeconds: number;
+    svg: string;
+  }[];
+  compactProjections?: Readonly<Record<string, unknown>>;
+  emptyMessage?: string;
 }
 
 export type ProgressionAuditionMode = 'chord' | 'bars' | 'melody' | 'song';
@@ -209,12 +222,183 @@ export type ProgressionAuditionPlaybackResult =
 
 const PX_PER_PT = 96 / 72;
 
-/** Builds the webview document: an HTML toolbar plus one SVG per sheet (and a continuous SVG for web mode). */
-export function compileGuitarDslToHtml(dslContent: string, options?: CompileHtmlOptions): string {
+/** Builds the serializable display model shared by Web and VS Code surfaces. */
+export function buildPreviewModel(dslContent: string, options?: CompileHtmlOptions): PreviewModel {
   const locale = resolveLocale(options?.locale);
   const msgs = getMessages(locale);
   const pageSize = options?.pageSize ?? 'A4';
   const orientation = options?.orientation ?? 'portrait';
+  const canEdit = options?.previewEditAvailable === true;
+  const mode = options?.previewUiMode ?? (options?.previewEditMode === true ? 'edit' : 'normal');
+  const score = parseGuitarDsl(dslContent, { expandPageBreakRepeats: options?.expandPageBreakRepeats });
+  const visualBindings = canEdit ? (options?.visualBindings ?? []) : [];
+  const playback = buildPlaybackHtmlData(score, msgs);
+  const practiceGuide = buildPracticeGuideVueModel(playback.practiceGuide, msgs, playback.occurrences);
+  if (options?.progressionAudioLeaseId) playback.progressionAudioLeaseId = options.progressionAudioLeaseId;
+  if (options?.requireProgressionAudioLeaseSync) playback.requireProgressionAudioLeaseSync = true;
+  const sheets = renderScoreSheets(score, pageSize, orientation, mode === 'edit' && canEdit);
+  const continuousSvg = renderContinuousSvg(score, pageSize, mode === 'edit' && canEdit);
+  const restoreScoreScrollTop = typeof options?.restoreScoreScrollTop === 'number'
+    && Number.isFinite(options.restoreScoreScrollTop) && options.restoreScoreScrollTop >= 0
+    ? Math.min(1_000_000, Math.floor(options.restoreScoreScrollTop)) : undefined;
+  return {
+    identity: {
+      surface: 'preview',
+      documentUri: options?.documentUri ?? '',
+      documentVersion: Number.isSafeInteger(options?.documentVersion) ? options!.documentVersion! : -1,
+      previewGeneration: Number.isSafeInteger(options?.previewGeneration) ? options!.previewGeneration! : 0
+    },
+    title: score.title,
+    locale,
+    labels: {
+      settings: msgs.uiScoreSettings,
+      pageSize: msgs.uiPaper,
+      orientation: msgs.uiOrientation,
+      paper: msgs.uiPaper,
+      paperTitle: msgs.uiPaperTitle,
+      paperA4: 'A4 (210×297mm)',
+      paperA3: 'A3 (297×420mm)',
+      paperA5: 'A5 (148×210mm)',
+      paperB4: 'B4 (250×353mm)',
+      paperB5: 'B5 (176×250mm)',
+      paperLetter: 'Letter (8.5×11")',
+      portrait: msgs.uiPortrait,
+      landscape: msgs.uiLandscape,
+      portraitTitle: msgs.uiPortraitTitle,
+      landscapeTitle: msgs.uiLandscapeTitle,
+      playback: msgs.uiPlaybackGroup,
+      transportGroup: msgs.uiPlaybackGroup,
+      play: msgs.uiPlay,
+      pause: msgs.uiPause,
+      stop: msgs.uiStop,
+      seek: msgs.uiSeek,
+      playbackTime: msgs.uiPlaybackTime,
+      modeGroup: msgs.uiPreviewModeGroup,
+      modeCompact: msgs.uiPreviewModeCompactLabel,
+      normal: msgs.uiPreviewModeNormal,
+      edit: msgs.uiPreviewModeEdit,
+      practice: msgs.uiPreviewModePractice,
+      playbackOptions: msgs.uiPlaybackOptions,
+      playbackOptionsTitle: msgs.uiPlaybackOptionsTitle,
+      countIn: msgs.uiCountIn,
+      metronome: msgs.uiMetronome,
+      viewAndExport: msgs.uiViewAndExport,
+      viewAndExportTitle: msgs.uiViewAndExportTitle,
+      view: msgs.uiView,
+      single: msgs.uiSinglePage,
+      singleTitle: msgs.uiSinglePageTitle,
+      spread: msgs.uiSpread,
+      spreadTitle: msgs.uiSpreadTitle,
+      web: msgs.uiWeb,
+      webTitle: msgs.uiWebTitle,
+      savePdf: msgs.uiSavePdf,
+      savePdfTitle: msgs.uiSavePdfTitle,
+      help: msgs.uiHelp,
+      helpTitle: msgs.uiHelpTitle,
+      capo: msgs.uiCapo,
+      capoTitle: msgs.uiCapoTitle,
+      playability: msgs.uiPlayability,
+      playabilityVeryEasy: msgs.playabilityLevels.veryEasy,
+      playabilityEasy: msgs.playabilityLevels.easy,
+      playabilityModerate: msgs.playabilityLevels.moderate,
+      playabilityHard: msgs.playabilityLevels.hard,
+      playabilityVeryHard: msgs.playabilityLevels.veryHard,
+      beginner: msgs.uiBeginnerMode,
+      beginnerTitle: msgs.uiBeginnerModeTitle,
+      beginnerShort: msgs.uiBeginnerShort,
+      beginnerOn: msgs.uiBeginnerOn,
+      beginnerOff: msgs.uiBeginnerOff,
+      moreSettings: msgs.uiMoreScoreSettings,
+      previewDetails: msgs.uiPreviewDetails,
+      closePreviewDetails: msgs.uiClosePreviewDetails,
+      barreChords: msgs.uiBarreChords,
+      barreTitle: msgs.uiBarreTitle,
+      barreAllow: msgs.uiBarreAllow,
+      barreForbid: msgs.uiBarreForbid,
+      capoMode: msgs.uiBeginnerCapoMode,
+      capoFixed: msgs.uiBeginnerFixed,
+      capoAuto: msgs.uiBeginnerAuto,
+      beginnerSubstitutions: msgs.uiBeginnerSubstitutions,
+      openCapoSettings: msgs.uiOpenScoreSettings,
+      openBeginnerSettings: msgs.uiOpenBeginnerSettings,
+      recommended: msgs.uiRecommended,
+      unavailable: msgs.uiPlayabilityUnavailable,
+      openSettings: msgs.uiScoreSettings,
+      editMode: msgs.uiPreviewEditMode,
+      editDisabled: msgs.uiPreviewEditDisabled,
+      editReferenceChoice: msgs.uiPreviewReferenceChoice,
+      tabChordHint: msgs.uiPreviewTabChordHint,
+      editReadOnly: msgs.uiPreviewEditReadOnly,
+      editTarget: msgs.uiPreviewEditTarget,
+      editValue: msgs.uiPreviewEditValue,
+      editInstruction: msgs.uiPreviewEditDockInstruction,
+      applyEdit: msgs.uiPreviewApplyEdit,
+      editApplied: msgs.uiPreviewEditApplied,
+      editPending: msgs.uiPreviewEditPending,
+      editStopFailed: msgs.uiPreviewEditStopFailed,
+      editStale: msgs.uiPreviewEditStale,
+      editFailed: msgs.uiPreviewEditFailed,
+      insertToken: msgs.uiPreviewInsertToken,
+      deleteToken: msgs.uiPreviewDeleteToken,
+      addTabNote: msgs.uiPreviewAddTabChordNote,
+      deleteTabNote: msgs.uiPreviewDeleteTabChordNote,
+      openSource: msgs.uiOpenVisualSource,
+      pitchDown: msgs.uiPreviewPitchDown,
+      pitchUp: msgs.uiPreviewPitchUp,
+      durationLonger: msgs.uiPreviewDurationLonger,
+      durationShorter: msgs.uiPreviewDurationShorter,
+      practiceStart: msgs.uiPractice,
+      practiceStop: msgs.uiStop,
+      practiceLoopStart: msgs.uiPracticeSetA,
+      practiceLoopEnd: msgs.uiPracticeSetB,
+      practiceLoopClear: msgs.uiPracticeClear,
+      practiceMeasure: msgs.uiPracticeMeasure,
+      practiceSpeed: msgs.uiPracticeSpeed,
+      practiceLoop: msgs.uiPracticeLoop,
+      practiceLoopOff: msgs.uiPracticeLoopOff,
+      practiceLoopMeasure: msgs.uiPracticeLoopMeasure,
+      practiceLoopSection: msgs.uiPracticeLoopSection,
+      practiceLoopAB: msgs.uiPracticeLoopAB,
+      practiceSetA: msgs.uiPracticeSetA,
+      practiceSetB: msgs.uiPracticeSetB,
+      practiceClear: msgs.uiPracticeClear,
+      practiceA: msgs.uiPracticeA,
+      practiceB: msgs.uiPracticeB,
+      practiceFollow: msgs.uiPracticeFollow,
+      practiceFollowTitle: msgs.uiPracticeFollowTitle
+    },
+    score,
+    pages: sheets.map((svg, index) => ({ key: stablePreviewPageKey(index), svg })),
+    continuousSvg,
+    dimensions: {
+      sheetMaxWidthPx: Math.round(getSheetSize(pageSize, orientation).width * PX_PER_PT),
+      continuousMaxWidthPx: Math.round(getSheetSize(pageSize, 'portrait').width * PX_PER_PT)
+    },
+    pageSize,
+    orientation,
+    visualBindings,
+    mode,
+    canEdit,
+    capo: options?.capo,
+    beginner: options?.beginner ?? { active: false, barrePolicy: 'forbid', autoCapo: true, substitutions: [] },
+    restoreHints: {
+      ...(restoreScoreScrollTop === undefined ? {} : { scoreScrollTop: restoreScoreScrollTop }),
+      ...(typeof options?.restoreVisualElementId === 'string' ? { visualElementId: options.restoreVisualElementId } : {}),
+      ...(typeof options?.restoreVisualEditFocusId === 'string' ? { visualEditFocusId: options.restoreVisualEditFocusId } : {}),
+      ...(isPreviewFocusControl(options?.restoreFocusControl) ? { focusControl: options.restoreFocusControl } : {})
+    },
+    playback,
+    practiceGuide
+  };
+}
+
+/** Builds the webview document: an HTML toolbar plus one SVG per sheet (and a continuous SVG for web mode). */
+export function compileGuitarDslToHtml(dslContent: string, options?: CompileHtmlOptions): string {
+  const model = buildPreviewModel(dslContent, options);
+  const locale = model.locale;
+  const msgs = getMessages(locale);
+  const pageSize = model.pageSize;
+  const orientation = model.orientation;
   const capoUi = options?.capo;
   const beginnerUi = options?.beginner ?? { active: false, barrePolicy: 'forbid' as const, autoCapo: true, substitutions: [] };
   const hasPreviewDetails = Boolean((beginnerUi.active && beginnerUi.substitutions.length > 0) || capoUi?.warning);
@@ -242,13 +426,11 @@ export function compileGuitarDslToHtml(dslContent: string, options?: CompileHtml
   const playabilityLevel = capoUi?.currentPlayability?.level ?? 'unavailable';
   const capoSelectDisabled = capoUi?.sourceCapo === null || capoUi?.sourceCapo === undefined
     || (beginnerUi.active && beginnerUi.autoCapo);
-  const score = parseGuitarDsl(dslContent, {
-    expandPageBreakRepeats: options?.expandPageBreakRepeats
-  });
-  const previewEditAvailable = options?.previewEditAvailable === true;
-  const previewUiMode = options?.previewUiMode ?? (options?.previewEditMode === true ? 'edit' : 'normal');
+  const score = model.score;
+  const previewEditAvailable = model.canEdit;
+  const previewUiMode = model.mode;
   const previewEditMode = previewUiMode === 'edit';
-  const visualBindings = previewEditAvailable ? (options?.visualBindings ?? []) : [];
+  const visualBindings = model.visualBindings;
   const visualBindingsJson = escapeJsonForHtml(JSON.stringify(visualBindings.map(binding => ({
     id: binding.id, kind: binding.kind, line: binding.line, startCol: binding.startCol,
     endCol: binding.endCol, expected: binding.expected, cellId: binding.cellId,
@@ -257,9 +439,7 @@ export function compileGuitarDslToHtml(dslContent: string, options?: CompileHtml
   const visualBindingOptions = visualBindings.map(binding =>
     `<option value="${escapeXml(binding.id)}">L${binding.line + 1}:${binding.startCol + 1} · ${escapeXml(binding.kind)} · ${escapeXml(binding.expected)}</option>`
   ).join('');
-  const restoreScoreScrollTop = typeof options?.restoreScoreScrollTop === 'number'
-    && Number.isFinite(options.restoreScoreScrollTop) && options.restoreScoreScrollTop >= 0
-    ? Math.min(1_000_000, Math.floor(options!.restoreScoreScrollTop!)) : null;
+  const restoreScoreScrollTop = model.restoreHints.scoreScrollTop ?? null;
   const restoreVisualElementIdJson = JSON.stringify(typeof options?.restoreVisualElementId === 'string'
     && options.restoreVisualElementId.length <= 256 ? options.restoreVisualElementId : null);
   const previewEditFocusControlIds = new Set([
@@ -270,23 +450,21 @@ export function compileGuitarDslToHtml(dslContent: string, options?: CompileHtml
   ]);
   const restoreVisualEditFocusIdJson = JSON.stringify(typeof options?.restoreVisualEditFocusId === 'string'
     && previewEditFocusControlIds.has(options.restoreVisualEditFocusId) ? options.restoreVisualEditFocusId : null);
-  const playback = buildPlaybackHtmlData(score, msgs);
-  if (options?.progressionAudioLeaseId) playback.progressionAudioLeaseId = options.progressionAudioLeaseId;
-  if (options?.requireProgressionAudioLeaseSync) playback.requireProgressionAudioLeaseSync = true;
+  const playback = model.playback;
   const playbackJson = escapeJsonForHtml(JSON.stringify(playback));
   const nonceAttribute = options?.nonce ? ` nonce="${escapeXml(options.nonce)}"` : '';
   const cspMeta = options?.cspSource && options.nonce
     ? renderCspMeta(options.cspSource, options.nonce)
     : '';
 
-  const sheets = renderScoreSheets(score, pageSize, orientation, previewEditMode && previewEditAvailable);
+  const sheets = model.pages.map(page => page.svg);
   const spreadGroups: string[] = [];
   for (let i = 0; i < sheets.length; i += 2) {
     spreadGroups.push(`<div class="spread-sheet">${sheets.slice(i, i + 2).join('\n')}</div>`);
   }
-  const continuousSvg = renderContinuousSvg(score, pageSize, previewEditMode && previewEditAvailable);
+  const continuousSvg = model.continuousSvg;
 
-  const sheetMaxWidthPx = Math.round(getSheetSize(pageSize, orientation).width * PX_PER_PT);
+  const sheetMaxWidthPx = model.dimensions.sheetMaxWidthPx;
   const previewIdentityJson = escapeJsonForHtml(JSON.stringify({
     documentUri: options?.documentUri ?? null,
     documentVersion: Number.isSafeInteger(options?.documentVersion) ? options?.documentVersion : null,
@@ -298,7 +476,7 @@ export function compileGuitarDslToHtml(dslContent: string, options?: CompileHtml
   const practiceSpeedOptions = Array.from({ length: 36 }, (_, index) => 25 + index * 5)
     .map(speed => `<option value="${speed}"${speed === 100 ? ' selected' : ''}>${speed}%</option>`)
     .join('');
-  const continuousMaxWidthPx = Math.round(getSheetSize(pageSize, 'portrait').width * PX_PER_PT);
+  const continuousMaxWidthPx = model.dimensions.continuousMaxWidthPx;
 
   const fontFaces = options?.fontUris ? `
   @font-face {
@@ -392,6 +570,7 @@ ${cspMeta}
     font: inherit;
     font-size: 11px;
   }
+  .score-settings-capo .score-settings-select { width: 92px; }
   .score-settings-playability {
     font-size: 11px;
     font-variant-numeric: tabular-nums;
@@ -792,7 +971,7 @@ ${cspMeta}
   .practice-guide-compact-pitch-bar.is-current { fill: var(--guide-playhead); stroke: var(--guide-playhead); }
   .practice-guide-compact-pitch-bar.is-past { fill: #7f95aa; stroke: #7f95aa; }
   .practice-guide-compact-lyric-event[hidden] { display: none !important; }
-  .practice-guide-compact-lyric { fill: #233449; font-size: 13px; dominant-baseline: alphabetic; }
+  .practice-guide-compact-lyric { fill: #233449; dominant-baseline: alphabetic; }
   .practice-guide-compact-lyric.is-current { fill: #006b4f; font-weight: 700; }
   .practice-guide-compact-lyric.is-past { fill: #52606d; }
   .practice-guide-compact-lyric-marker { fill: #233449; }
@@ -974,6 +1153,9 @@ ${cspMeta}
   body[data-display-mode="single"] .spread-sheet {
     display: contents;
   }
+  body[data-display-mode="single"] .spread-page {
+    display: contents;
+  }
   body[data-display-mode="single"] .sheet-svg {
     margin: 0 auto 28px auto;
   }
@@ -986,6 +1168,11 @@ ${cspMeta}
     align-items: flex-start;
     gap: 24px;
     margin: 0 auto 28px auto;
+  }
+  body[data-display-mode="spread"] .spread-page {
+    display: flex;
+    flex: 0 1 ${sheetMaxWidthPx}px;
+    min-width: 0;
   }
   body[data-display-mode="spread"] .sheet-svg {
     flex: 0 1 ${sheetMaxWidthPx}px;
@@ -1042,6 +1229,7 @@ ${cspMeta}
     .score-settings-primary { gap: 4px; }
     .score-settings-label, .score-settings-playability { font-size: 10px; }
     .score-settings-select { max-width: 64px; height: 26px; padding: 2px; font-size: 10px; }
+    .score-settings-capo .score-settings-select { width: 64px; }
     .score-settings-beginner { gap: 2px; font-size: 10px; }
     .score-settings-overflow-toggle { min-height: 26px; padding: 2px 5px; font-size: 10px; }
   }
@@ -4915,6 +5103,51 @@ export function renderPracticeGuidePanel(data: PracticeGuideData, msgs: Messages
   </aside>`;
 }
 
+function extractCompactGuideSvg(html: string): string | undefined {
+  const start = html.indexOf('<svg class="practice-guide-compact-svg"');
+  if (start < 0) return undefined;
+  const tags = /<\/?svg\b[^>]*>/giu;
+  tags.lastIndex = start;
+  let depth = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tags.exec(html))) {
+    if (match[0].startsWith('</')) depth--;
+    else if (!match[0].endsWith('/>')) depth++;
+    if (depth === 0) return html.slice(start, tags.lastIndex);
+  }
+  return undefined;
+}
+
+function buildPracticeGuideVueModel(
+  data: PracticeGuideData,
+  msgs: Messages,
+  occurrences: readonly PlaybackHtmlOccurrence[]
+): PracticeGuideData {
+  const html = renderPracticeGuidePanel(data, msgs, occurrences);
+  const projectionAttribute = html.match(/data-guide-projections="([^"]*)"/u)?.[1] ?? '{}';
+  const projectionJson = projectionAttribute.replace(/&quot;/gu, '"').replace(/&amp;/gu, '&')
+    .replace(/&lt;/gu, '<').replace(/&gt;/gu, '>').replace(/&#39;/gu, "'");
+  let compactProjections: Readonly<Record<string, unknown>> = {};
+  try { compactProjections = JSON.parse(projectionJson) as Readonly<Record<string, unknown>>; } catch { compactProjections = {}; }
+  const compactOccurrences = Array.from(html.matchAll(/<template data-guide-template-measure="(\d+)" data-guide-template-occurrence="(\d+)">([\s\S]*?)<\/template>/gu))
+    .flatMap(match => {
+      const article = match[3].match(/<article\b([^>]*)>([\s\S]*?)<\/article>/u);
+      if (!article) return [];
+      const attr = (name: string): string => article[1].match(new RegExp(`\\b${name}="([^"]*)"`, 'u'))?.[1] ?? '';
+      const occurrenceIndex = Number(match[2]);
+      const measureIndex = Number(match[1]);
+      const svg = extractCompactGuideSvg(article[2]);
+      const occurrence = occurrences[occurrenceIndex];
+      if (!svg || !occurrence || occurrence.measureIndex !== measureIndex) return [];
+      const beatCount = svg.match(/data-guide-measure-beats="([^"]+)"/u)?.[1];
+      return [{ occurrenceIndex, measureIndex, measureBeats: Number(beatCount) || 4,
+        lyricVerse: Math.max(1, Number(occurrence.lyricVerse) || 1),
+        startSeconds: occurrence.startSeconds, durationSeconds: occurrence.durationSeconds,
+        tempoBpm: occurrence.tempoBpm, svg }];
+    });
+  return { ...data, compactOccurrences, compactProjections, emptyMessage: msgs.uiPlaybackEmpty };
+}
+
 function buildPlaybackHtmlData(score: ParsedScore, msgs: Messages): PlaybackHtmlData {
   const practiceGuide = buildPracticeGuideData(score);
   const labels = {
@@ -4951,7 +5184,8 @@ function buildPlaybackHtmlData(score: ParsedScore, msgs: Messages): PlaybackHtml
     guideMelodyRow: msgs.uiPracticeGuideMelodyRow,
     guideAutoFill: msgs.uiPracticeGuideAutoFill,
     guideCollapse: msgs.uiPracticeGuideCollapse,
-    guideExpand: msgs.uiPracticeGuideExpand
+    guideExpand: msgs.uiPracticeGuideExpand,
+    guideNextChord: msgs.uiPracticeGuideNextChord
   };
   const result = buildPlaybackTimeline(score);
   if (!result.ok) {

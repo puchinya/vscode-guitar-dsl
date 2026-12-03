@@ -13,6 +13,7 @@
 - Related Issue: [Issue #158](https://github.com/puchinya/vscode-guitar-dsl/issues/158)
 - Related Issue: [Issue #160](https://github.com/puchinya/vscode-guitar-dsl/issues/160)
 - Related Issue: [Issue #164](https://github.com/puchinya/vscode-guitar-dsl/issues/164)
+- Related Issue: [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203)
 - Related specification: [Extension specification](../specs/extension.md), [GuitarDSL syntax specification](../specs/guitardsl-syntax.md)
 - System context: [Architecture](architecture.md)
 
@@ -27,6 +28,7 @@
 | 表示・レイアウト規則、調号・表示設定 | 言語構文仕様 §11、§14 |
 | 六線 TAB、TAB 歌詞、明示リズムとの同居 | 言語構文仕様 §19 / [TAB notation](tab-notation.md) |
 | プレビュー更新、UI、レンダリング、一時カポ・初心者設定 | 拡張機能仕様 §3.1、§4、§4.4–§4.5 |
+| 同一文書の差分表示、常駐 UI、stale snapshot と audio acknowledgement | Issue #203、拡張機能仕様 §4、Web application specification §3 |
 | TAB Preview、PDF 同一性、変換制限 | 拡張機能仕様 §4.7、§4B.6 |
 | PDF、Preview playback、Practice Mode | 拡張機能仕様 §3.2、§3.14、§4.6 |
 | コード進行の melody-aware audition と A/B | Issue #129、拡張機能仕様 §3.17、§4.8 |
@@ -73,7 +75,11 @@ The ornament group is inside the existing system transform and uses the same loc
 
 ### Preview 更新と PDF 出力
 
-文書変更時に Extension Core は対象文書を確認し、`resolvePreviewEffectiveDsl()` で有効 DSL と表示用モデルを解決する。これを `compileGuitarDslToHtml()` に渡し、Compiler → layout / SVG → Preview HTML の順で生成して Panel の HTML を置き換える。Webview の用紙サイズ・向き変更は `layoutChanged` メッセージでホストへ戻し、同じ pipeline を新しい設定で再実行する。
+文書変更時に各ホストは対象文書を再確認し、`resolvePreviewEffectiveDsl()` と shared core APIs で Preview model とページ SVG を準備する。Web と VS Code は `packages/ui/` の同じ Vue Preview SFC を常駐 root に一度 mount し、typed snapshot で更新する。Page list は安定したページ key を使い、SVG 文字列が一致するページは同じ DOM node を保ち、変更ページだけを patch する。モデル準備中は同一文書の直前の正常表示を残す。Webview の用紙サイズ・向き変更は host command として返し、対象 identity/revision の再検証後に同じ core pipeline を実行する。SVG renderer と PDF 出力はこの表示更新から独立して維持する。
+
+Issue #203 のコード進行 A/B 表示も同じ snapshot transport と Vue root を使う。snapshot は URI/version/render generation に加えて session generation、candidate ID、side、mode、編集可否、用紙レイアウトを持つ。候補切替前に Preview 停止を要求し、AudioContext の `suspend()` が完了した ACK だけを停止確認として扱う。ACK が失敗・欠落・timeout した場合は操作ゲートを閉じたまま snapshot を適用しない。side/candidate/document/session を await 後に再検証し、B を read-only にする。A/B 表示は source と Undo stack を変更せず、自動再生しない。
+
+Preview runtime は persisted `pagehide` で scheduler を止め、音源を解放して AudioContext を suspend するが、Vue root、message port、listeners、reusable observers を保持する。persisted `pageshow` は音声を再開せず、現在の Preview identity と fresh lease/lock state が確認されてから操作を開く。非永続 pagehide または Vue unmount は runtime を破棄する。lease ACK は停止確認後にのみ送るため、postMessage の成功だけで無音と判断しない。
 
 ### Preview toolbar composition (Issue #136)
 
