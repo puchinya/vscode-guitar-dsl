@@ -1,0 +1,17 @@
+{
+  "range": "1–4/32",
+  "grid": "4",
+  "panel": {
+    "x": 0,
+    "y": 270.8125,
+    "width": 589,
+    "height": 323.1875,
+    "top": 270.8125,
+    "right": 589,
+    "bottom": 594,
+    "left": 0
+  },
+  "currentMeasures": 1,
+  "visiblePlayheads": 1,
+  "playheadX": "19.887500000000003"
+}

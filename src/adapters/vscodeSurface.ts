@@ -24,6 +24,13 @@ export function renderSurfaceShell(webview: vscode.Webview, extensionUri: vscode
   const vscode = acquireVsCodeApi();
   const listeners = new Set();
   let state;
+  const preferenceState = () => {
+    try {
+      const stored = vscode.getState();
+      if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return undefined;
+      return stored.previewPreferences && typeof stored.previewPreferences === 'object' ? stored.previewPreferences : stored;
+    } catch (_) { return undefined; }
+  };
   const port = {
     owner: 'vscode',
     send: message => {
@@ -35,6 +42,8 @@ export function renderSurfaceShell(webview: vscode.Webview, extensionUri: vscode
     },
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     getState: () => state,
+    getPreferences: preferenceState,
+    setPreferences: value => { try { vscode.setState(value); } catch (_) {} },
     setState: value => {
       state = value;
       if ('${surface}' !== 'preview') return;

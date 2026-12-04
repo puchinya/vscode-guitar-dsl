@@ -1,8 +1,16 @@
 import type { SurfacePort, SurfaceSnapshot } from '../model/protocol';
 
+export type PlaybackTransport = 'stopped' | 'counting-in' | 'playing' | 'paused' | 'ended';
+
 export interface PlaybackControlState {
+  readonly transport: PlaybackTransport;
   readonly playing: boolean;
+  readonly countingIn: boolean;
   readonly available: boolean;
+  readonly overlayVisible: boolean;
+  readonly occurrenceIndex?: number;
+  readonly seekRevision: number;
+  readonly reprojectionRevision: number;
   readonly busy?: boolean;
   readonly locked?: boolean;
   readonly label: string;

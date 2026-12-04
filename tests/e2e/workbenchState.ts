@@ -72,6 +72,76 @@ async function restorePreviewPracticeState(expected: boolean): Promise<void> {
   throw new Error(`Preview Practice state did not restore to ${expected ? 'ON' : 'OFF'}`);
 }
 
+export async function restoreDefaultPreviewPreferencesForIsolatedTest(): Promise<void> {
+  if (!getPreviewProbe().currentDocumentUri) return;
+  await waitForPreviewDocument();
+  await evaluatePreviewWebview<void>(`(() => {
+    const toggle = document.getElementById('view-export-toggle');
+    const panel = document.getElementById('view-export-panel');
+    if (document.body.dataset.displayMode !== 'single' && toggle && panel) {
+      if (panel.hidden) toggle.click();
+      const single = panel.querySelector('button[data-mode="single"]');
+      if (single?.getAttribute('aria-pressed') !== 'true') single?.click();
+      if (!panel.hidden) toggle.click();
+    }
+    const optionsToggle = document.getElementById('playback-options-toggle');
+    const options = document.getElementById('playback-options-panel');
+    if (options?.hidden) optionsToggle?.click();
+    for (const [id, expected] of [['count-in-toggle', false], ['metronome-toggle', false]]) {
+      const checkbox = document.getElementById(id);
+      if (checkbox && checkbox.checked !== expected) checkbox.click();
+    }
+    if (options && !options.hidden) optionsToggle?.click();
+    const speed = document.getElementById('practice-speed');
+    if (speed && speed.value !== '100') {
+      speed.value = '100';
+      speed.dispatchEvent(new Event('input', { bubbles: true }));
+      speed.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  })()`);
+
+  let practiceEnabled = false;
+  try {
+    await restorePreviewPracticeState(true);
+    practiceEnabled = true;
+  } catch {
+    // Some fixtures intentionally cannot enter Practice; display and transport prefs above still reset.
+  }
+  if (practiceEnabled) {
+    await evaluatePreviewWebview<void>(`(() => {
+      const setPressed = (id, expected) => {
+        const button = document.getElementById(id);
+        if (button && (button.getAttribute('aria-pressed') === 'true') !== expected) button.click();
+      };
+      const follow = document.getElementById('practice-follow');
+      if (follow && follow.getAttribute('aria-pressed') !== 'true') follow.click();
+      const speed = document.getElementById('practice-speed');
+      if (speed && speed.value !== '100') {
+        speed.value = '100';
+        speed.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const grid = document.getElementById('practice-guide-grid');
+      if (grid && grid.value !== 'auto') {
+        grid.value = 'auto';
+        grid.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      setPressed('practice-guide-melody-toggle', true);
+      setPressed('practice-guide-diagrams-toggle', true);
+      if (document.body.classList.contains('guide-collapsed')) document.getElementById('practice-guide-collapse')?.click();
+    })()`);
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const previousDisabled = await evaluatePreviewWebview<boolean>(
+        `document.getElementById('practice-guide-compact-previous')?.disabled ?? true`
+      );
+      if (previousDisabled) break;
+      await evaluatePreviewWebview<void>(`document.getElementById('practice-guide-compact-previous').click()`);
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    await restorePreviewPracticeState(false).catch(() => undefined);
+  }
+  await new Promise(resolve => setTimeout(resolve, 600));
+}
+
 function tabInventory(tabs: TabState[]): string[] {
   return tabs.map(tab => `${tab.group}:${tab.position}:${tab.key}`);
 }
@@ -492,6 +562,7 @@ export async function withWorkbenchSnapshotRestored<T>(operation: () => Promise<
     throw error;
   } finally {
     try {
+      if (!snapshot.previewUri) await restoreDefaultPreviewPreferencesForIsolatedTest();
       await restoreWorkbenchSnapshot(snapshot);
     } catch (restoreError) {
       recordFocusTrace('workbench-state-restore-failed');

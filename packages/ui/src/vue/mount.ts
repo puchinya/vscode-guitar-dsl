@@ -3,6 +3,8 @@ import ChordEditor from './ChordEditor.vue';
 import Inspector from './Inspector.vue';
 import Preview from './Preview.vue';
 import { isSurfaceHostMessage, isSurfaceSnapshot, sameSurfaceIdentity, type SurfaceAction, type SurfaceClientMessage, type SurfaceKind, type SurfacePort, type SurfaceSnapshot } from './model/protocol';
+import type { PreviewPreferences } from './model/protocol';
+import { normalizePreviewPreferences } from './model/previewPreferences';
 
 const componentBySurface: Record<SurfaceKind, Component> = { preview: Preview, inspector: Inspector, chord: ChordEditor };
 
@@ -26,6 +28,8 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
   const applied = new Map<string, string>();
   const applying = new Map<string, { fingerprint: string; promise: Promise<boolean> }>();
   const invalidatedIdentity = shallowRef<SurfaceSnapshot['identity']>();
+  const previewPreferences = shallowRef<PreviewPreferences>(normalizePreviewPreferences(port.getPreferences?.()));
+  let previewPreferencesInitialized = false;
   let invalidationWatermark = -1;
   let disposed = false;
   const component = componentBySurface[kind];
@@ -59,6 +63,10 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
       if (beforeApplyHold) await beforeApplyHold;
       if (disposed || value.revision <= invalidationWatermark
         || snapshot.value && value.revision < snapshot.value.revision) return false;
+      if (kind === 'preview' && value.surface === 'preview' && !previewPreferencesInitialized) {
+        previewPreferences.value = normalizePreviewPreferences(port.getPreferences?.() ?? value.preferences);
+        previewPreferencesInitialized = true;
+      }
       snapshot.value = value;
       await nextTick();
       if (kind === 'preview') await componentRef.value?.whenSnapshotApplied?.(value.revision);
@@ -96,6 +104,20 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
         const previewDocumentInvalidated = kind === 'preview' && invalidatedIdentity.value !== undefined
           && value.identity.documentUri !== invalidatedIdentity.value.documentUri;
         return h(component, { ref: componentRef, snapshot: value, onAction, playbackOwner: port.owner ?? 'web',
+          ...(kind === 'preview' ? {
+            preferences: previewPreferences.value,
+            onPreferencesChange: (next: PreviewPreferences) => {
+              const normalized = normalizePreviewPreferences(next);
+              previewPreferences.value = normalized;
+              port.setPreferences?.(normalized);
+            const current = snapshot.value;
+            if (current?.surface === 'preview') send({
+              type: 'action', surface: 'preview', surfaceEpoch, attemptId: current.attemptId,
+              identity: current.identity,
+              action: { command: 'preview.preferencesChanged', payload: { ...normalized } }
+            });
+            }
+          } : {}),
           ...(kind === 'preview' ? { invalidated: previewDocumentInvalidated } : {}) });
       };
     }

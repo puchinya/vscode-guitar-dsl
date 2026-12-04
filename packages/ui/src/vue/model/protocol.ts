@@ -25,6 +25,20 @@ export interface ChordIdentity {
 
 export type SurfaceIdentity = PreviewIdentity | InspectorIdentity | ChordIdentity;
 
+/** Persisted Preview controls retained from the pre-Vue webview UI. */
+export interface PreviewPreferences {
+  readonly currentMode: 'single' | 'spread' | 'web';
+  readonly countInEnabled: boolean;
+  readonly metronomeEnabled: boolean;
+  readonly practiceSpeed: number;
+  readonly followEnabled: boolean;
+  readonly guideMelodyVisible: boolean;
+  readonly guideDiagramsVisible: boolean;
+  readonly guideCollapsed: boolean;
+  readonly guideGrid: 'auto' | '4' | '8' | '16';
+  readonly guideCompactStartOccurrence: number;
+}
+
 export interface SurfaceSnapshotBase {
   readonly surface: SurfaceKind;
   readonly surfaceEpoch: string;
@@ -68,6 +82,7 @@ export interface PreviewSnapshot extends SurfaceSnapshotBase {
   readonly practiceGuide?: Readonly<Record<string, unknown>>;
   readonly restoreHints?: Readonly<Record<string, unknown>>;
   readonly progressionPresentation?: ProgressionPreviewPresentation;
+  readonly preferences?: Partial<PreviewPreferences>;
 }
 
 export type InspectorContextSnapshot =
@@ -204,6 +219,8 @@ export interface SurfacePort {
   subscribe(listener: (message: SurfaceHostMessage) => void): () => void;
   getState(): SurfaceSnapshot | undefined;
   setState(snapshot: SurfaceSnapshot): void;
+  getPreferences?(): Partial<PreviewPreferences> | undefined;
+  setPreferences?(preferences: PreviewPreferences): void;
   invalidateState?(identity: SurfaceIdentity, revision: number): void;
 }
 
