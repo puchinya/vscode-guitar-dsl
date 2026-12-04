@@ -404,8 +404,11 @@ describe('PreviewPlaybackController restores legacy transport timing', () => {
       await controller.play();
       assert.strictEqual(states.at(-1)?.countingIn, true);
       const clickCount = RecordingAudioContext.instances[0]!.oscillators.length;
-      controller.stop();
+      const priorReprojectionRevision = states.at(-1)?.reprojectionRevision;
+      controller.stopAndReprojectGuide();
       assert.strictEqual(states.at(-1)?.countingIn, false, 'Stop cancels count-in and clears transport');
+      assert.strictEqual(states.at(-1)?.reprojectionRevision, (priorReprojectionRevision ?? 0) + 1,
+        'Stop publishes an explicit Guide reprojection intent while clearing the playback cursor');
       tick();
       assert.strictEqual(RecordingAudioContext.instances[0]!.oscillators.length, clickCount,
         'a stopped count-in does not schedule another click');

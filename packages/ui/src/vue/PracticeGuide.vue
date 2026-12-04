@@ -34,6 +34,10 @@ const props = defineProps<{
   speed: number;
   active: boolean;
   playing: boolean;
+  overlayVisible: boolean;
+  currentOccurrenceIndex?: number;
+  seekRevision: number;
+  reprojectionRevision: number;
 }>();
 const emit = defineEmits<{
   action: [command: string, payload?: Record<string, unknown>];
@@ -64,8 +68,7 @@ const projections = computed(() => props.model.compactProjections as Readonly<Re
 const automaticGrid = computed(() => Number(props.model.automaticGrid) || 4);
 const selectedGrid = computed(() => grid.value === 'auto' ? automaticGrid.value : Number(grid.value));
 const compactProjection = computed(() => projections.value?.['4'] ?? []);
-const playbackOccurrenceIndex = computed(() => occurrences.value.findIndex(item =>
-  props.position >= item.startSeconds && props.position < item.startSeconds + item.durationSeconds));
+const playbackOccurrenceIndex = computed(() => occurrences.value.findIndex(item => item.occurrenceIndex === props.currentOccurrenceIndex));
 const currentOccurrence = computed(() => occurrences.value[playbackOccurrenceIndex.value] ?? occurrences.value.at(-1));
 const projection = computed(() => {
   const index = Math.max(0, Math.min(compactProjection.value.length - 1,
@@ -222,7 +225,8 @@ function reconcileBanks(): void {
   lastProjection = { occurrencePosition, pageIndex: frame.pageIndex, currentBank: frame.currentBank };
 }
 function renderMeasure(item: CompactOccurrence): string {
-  return renderPracticeGuideOccurrenceSvg(layoutMetrics.value, item, slotWidth.value, 0, false);
+  return renderPracticeGuideOccurrenceSvg(layoutMetrics.value, item, slotWidth.value, props.position, props.active,
+    props.overlayVisible, props.currentOccurrenceIndex);
 }
 function updatePlaybackHighlights(): void {
   const root = panel.value;
@@ -230,7 +234,8 @@ function updatePlaybackHighlights(): void {
   for (const card of Array.from(root.querySelectorAll<HTMLElement>('.practice-guide-compact-measure'))) {
     const item = occurrenceById.value.get(Number(card.dataset.guideOccurrenceIndex));
     const svg = card.querySelector<SVGSVGElement>('.practice-guide-compact-svg');
-    if (item && svg) updatePracticeGuideOccurrencePlayback(svg, item, selectedGrid.value, props.position, props.active);
+    if (item && svg) updatePracticeGuideOccurrencePlayback(svg, item, selectedGrid.value, props.position, props.active,
+      props.overlayVisible, props.currentOccurrenceIndex);
   }
 }
 function setGuideState(): void {
@@ -323,12 +328,22 @@ watch(() => props.model.automaticGrid, () => { if (grid.value === 'auto') setGui
 watch([projection, playbackOccurrenceIndex, () => props.playing, () => props.active, occurrences, layoutMetrics], () => {
   void nextTick(reconcileBanks);
 }, { flush: 'post' });
-watch(() => props.position, value => {
-  if (!props.playing) return;
-  const index = occurrences.value.findIndex(item => value >= item.startSeconds && value < item.startSeconds + item.durationSeconds);
-  if (index >= 0) startOccurrence.value = Math.min(maxPairStart(), Math.max(0, Math.floor(index / 2) * 2));
+function reprojectCurrentOccurrence(): void {
+  if (playbackOccurrenceIndex.value < 0) return;
+  startOccurrence.value = Math.min(maxPairStart(), Math.max(0, Math.floor(playbackOccurrenceIndex.value / 2) * 2));
+}
+watch([() => props.position, () => props.currentOccurrenceIndex, () => props.playing,
+  () => props.overlayVisible, () => props.active], () => {
+  if (props.active && props.overlayVisible) reprojectCurrentOccurrence();
 });
-watch([() => props.position, () => props.active, currentOccurrence, selectedGrid, layoutMetrics], async () => {
+watch([() => props.seekRevision, () => props.overlayVisible], () => {
+  if (props.active && props.overlayVisible) reprojectCurrentOccurrence();
+});
+watch(() => props.reprojectionRevision, () => {
+  if (props.active) reprojectCurrentOccurrence();
+});
+watch([() => props.position, () => props.active, () => props.overlayVisible, () => props.currentOccurrenceIndex,
+  currentOccurrence, selectedGrid, layoutMetrics], async () => {
   await nextTick();
   updatePlaybackHighlights();
 }, { flush: 'post' });

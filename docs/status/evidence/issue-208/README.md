@@ -13,6 +13,8 @@ This directory records the approved baseline (`8815ffec81c861b05ba35e3712a01c875
 ## Practice Guide and settings
 
 - `preview-web-practice-guide-playing.png` and `preview-web-practice-guide-geometry.json` record the live Practice Guide range, compact grid, active measure, playhead, and panel bounds in Chromium.
+- `preview-web-practice-guide-natural-end.png` and `preview-web-practice-guide-natural-end-geometry.json` record the final `29–32/32` Guide page after natural end, including occurrence 31 and its visible final-beat cursor. The production E2E also checks stopped seek across Guide pages, exact-onset visibility, paused page/display changes, and Stop clearing the cursor and score overlay.
+- A matching VS Code natural-end screenshot/geometry was **NOT RUN**: the current-head full E2E run stopped at the Issue #164 Workbench focus setup, before PM04. The current-head PM04 runtime assertions are therefore also **NOT RUN**.
 - `preview-vscode-overlay-geometry.json` records the active overlay SVG attributes in the VS Code Webview. The Issue #164 guide E2E covers Compact layout, range browsing, grid, melody/diagram visibility, collapse, and unchanged source text.
 - The Issue #208 Web and VS Code tests reload or reopen Preview and verify persisted display mode, count-in, metronome, speed, Follow, and Guide preferences. They also verify that transport position, Practice UI mode, loop range, and transient overlay state reset.
 

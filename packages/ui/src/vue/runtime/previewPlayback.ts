@@ -29,6 +29,8 @@ export class PreviewPlaybackController {
   private cursorAudioTime = 0;
   private cursorScoreTime = 0;
   private startPending = false;
+  private seekRevision = 0;
+  private reprojectionRevision = 0;
   private playIntentGeneration = 0;
   private disposed = false;
   private pageCacheSuspended = false;
@@ -125,6 +127,14 @@ export class PreviewPlaybackController {
   }
 
   stop(): void {
+    this.resetTransport(false);
+  }
+
+  stopAndReprojectGuide(): void {
+    this.resetTransport(true);
+  }
+
+  private resetTransport(reprojectGuide: boolean): void {
     this.playIntentGeneration += 1;
     this.startPending = false;
     this.clearScheduler();
@@ -135,6 +145,7 @@ export class PreviewPlaybackController {
     this.cursorScoreTime = 0;
     this.transport = 'stopped';
     this.overlayVisible = false;
+    if (reprojectGuide) this.reprojectionRevision += 1;
     this.publish();
   }
 
@@ -310,6 +321,7 @@ export class PreviewPlaybackController {
     if (this.disposed) return;
     const next = this.normalizedSeekTarget(value);
     this.position = next;
+    this.seekRevision += 1;
     if (this.transport === 'ended' && next < (Number(this.data.durationSeconds) || 0)) this.transport = 'stopped';
     this.overlayVisible = true;
     if (this.isAdvancing() && this.context) {
@@ -336,17 +348,32 @@ export class PreviewPlaybackController {
   }
 
   private publish(): void {
+    const position = this.isAdvancing() ? this.currentScoreTime() : this.position;
     this.onChange({
+      transport: this.transport,
       playing: this.isAdvancing(),
       countingIn: this.transport === 'counting-in',
       available: this.data.available === true && this.synchronized && !this.locked,
       overlayVisible: this.overlayVisible,
+      occurrenceIndex: this.occurrenceIndexAt(position),
+      seekRevision: this.seekRevision,
+      reprojectionRevision: this.reprojectionRevision,
       busy: this.startPending,
       locked: this.locked || !this.synchronized,
       label: String(this.data.labels?.playback ?? 'Playback'),
-      position: this.isAdvancing() ? this.currentScoreTime() : this.position,
+      position,
       duration: Math.max(0, Number(this.data.durationSeconds) || 0)
     });
+  }
+
+  private occurrenceIndexAt(position: number): number | undefined {
+    const occurrences = this.data.occurrences ?? [];
+    const current = occurrences.find(item => position >= item.startSeconds
+      && position < item.startSeconds + item.durationSeconds);
+    if (current) return current.occurrenceIndex;
+    const last = occurrences.at(-1);
+    if (last && position >= last.startSeconds + last.durationSeconds - 0.000001) return last.occurrenceIndex;
+    return undefined;
   }
 
   private async ensureContext(playIntent: number, timeline: PlaybackHtmlData): Promise<AudioContext | undefined> {

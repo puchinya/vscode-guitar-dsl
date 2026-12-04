@@ -5595,7 +5595,17 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
     const editor = await showAndFocus(doc);
     await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
-    await settle(250);
+    await waitForPreviewDocument();
+    await setPreviewPracticeEnabled(true);
+    await evaluatePreviewWebview<void>(`(() => {
+      const seek = document.getElementById('playback-seek');
+      seek.value = '0';
+      seek.dispatchEvent(new Event('input', { bubbles: true }));
+      seek.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    assert.strictEqual(await evaluatePreviewWebview<number>(
+      `document.querySelectorAll('.practice-guide-compact-playhead:not([hidden])').length`), 1,
+    'the active Practice Guide cursor is visible before Inspector takes the Preview lease');
     await showAndFocus(doc);
     editor.selection = new vscode.Selection(new vscode.Position(3, 3), new vscode.Position(3, 3));
     await vscode.commands.executeCommand('guitardsl.suggestChordProgression');
@@ -5611,6 +5621,9 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     const audioLeaseCoordinator = require('../../extension').progressionAudioLeaseProbe.coordinator;
     assert.ok(audioLeaseCoordinator.activeLeaseId,
       'Inspector playback begins only after the open Preview acknowledges that it stopped and locked');
+    assert.strictEqual(await evaluatePreviewWebview<number>(
+      `document.querySelectorAll('.practice-guide-compact-playhead:not([hidden])').length`), 0,
+    'the Practice Guide cursor clears when Inspector audition locks Preview playback');
     const requestedLocale = (process.env.GUITARDSL_E2E_LOCALE ?? vscode.env.language).toLowerCase().split('-')[0];
     const requestedTheme = process.env.GUITARDSL_E2E_THEME ?? '';
     const theme = /light/i.test(requestedTheme) ? 'light' : 'dark';
@@ -7167,6 +7180,39 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     assert.ok(editorTab, `Chord editor tab should be open (tabs: ${tabs.map(t => t.label).join(', ')})`);
   });
 
+  test('Issue #208 VS Code Chord Editor preserves name, label, finger, barre, Save as new, and Close', async function () {
+    this.timeout(60000);
+    const source = 'title: Chord editor operations\nchord C = x32010\n\n[Verse]\n| C | G |\n';
+    const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+    await showAndFocus(doc);
+    await vscode.commands.executeCommand('guitardsl.editChordDiagram', doc.uri, 'C');
+    await evaluateChordWebview<void>(`(() => {
+      document.querySelector('#grid [data-action="cell"][data-s="0"][data-f="2"]').click();
+      document.querySelector('[data-tool="finger"]').click();
+      document.querySelector('#finger-picker [data-finger="2"]').click();
+      document.querySelector('#grid [data-action="cell"][data-s="0"][data-f="2"]').click();
+      document.querySelector('[data-tool="barre"]').click();
+      document.querySelector('#grid [data-action="cell"][data-s="1"][data-f="3"]').click();
+      document.querySelector('#grid [data-action="cell"][data-s="4"][data-f="3"]').click();
+      const name = document.getElementById('chord-name');
+      name.value = 'Dm'; name.dispatchEvent(new Event('input', { bubbles: true }));
+      const label = document.getElementById('chord-label');
+      label.value = 'review'; label.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('btn-save-new').click();
+    })()`);
+    for (let attempt = 0; attempt < 100 && !/^chord Dm@review\s*=/mu.test(doc.getText()); attempt++) await settle(50);
+    assert.match(doc.getText(), /^chord Dm@review\s*=.*fingers:.*2.*barre:3$/mu,
+      'the VS Code host saves the visible name, label, finger and barre state as a new definition');
+    const savedSource = doc.getText();
+    await evaluateChordWebview<void>(`document.getElementById('btn-close').click()`);
+    for (let attempt = 0; attempt < 50 && vscode.window.tabGroups.all.flatMap(group => group.tabs).some(tab =>
+      tab.input instanceof vscode.TabInputWebview && tab.label.endsWith(': C')); attempt++) await settle(100);
+    assert.strictEqual(vscode.window.tabGroups.all.flatMap(group => group.tabs).some(tab =>
+      tab.input instanceof vscode.TabInputWebview && tab.label.endsWith(': C')), false,
+    'Close disposes the production Chord Editor webview tab');
+    assert.strictEqual(doc.getText(), savedSource, 'Close after Save as new does not add another source edit');
+  });
+
   test('Document symbol provider should provide symbols for guitardsl document', async () => {
     const sampleDsl = [
       'title: E2E Test Score',
@@ -7404,6 +7450,24 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       const apply = async () => evaluateInspectorWebview<void>('document.getElementById("variables-apply").click()');
 
       await selectVariable('riff');
+      await evaluateInspectorWebview<void>('document.getElementById("variables-jump").click()');
+      let jumpedSelection = '';
+      for (let attempt = 0; attempt < 50 && jumpedSelection !== 'riff'; attempt++) {
+        const sourceEditor = vscode.window.visibleTextEditors.find(item => item.document.uri.toString() === doc.uri.toString());
+        if (sourceEditor) jumpedSelection = doc.getText(sourceEditor.selection);
+        if (jumpedSelection !== 'riff') await settle(100);
+      }
+      assert.strictEqual(jumpedSelection, 'riff',
+        'the production Variables Jump action selects the definition name in the source editor');
+      await evaluateInspectorWebview<void>('document.querySelector("#variables-usages button")?.click()');
+      let jumpedReference = '';
+      for (let attempt = 0; attempt < 50 && jumpedReference !== '$riff'; attempt++) {
+        const sourceEditor = vscode.window.visibleTextEditors.find(item => item.document.uri.toString() === doc.uri.toString());
+        if (sourceEditor) jumpedReference = doc.getText(sourceEditor.selection);
+        if (jumpedReference !== '$riff') await settle(100);
+      }
+      assert.strictEqual(jumpedReference, '$riff',
+        'selecting a Variables usage jumps to that exact reference token');
       await setOperation('editGlobal', undefined, '8.d 8.d');
       await apply();
       for (let attempt = 0; attempt < 100 && doc.getText() === source; attempt++) await settle(20);
@@ -9129,7 +9193,8 @@ suite('Practice Mode host commands (Issue #93)', () => {
         close() { this.state = 'closed'; return Promise.resolve(); }
       }
       Object.defineProperty(window, 'AudioContext', { configurable: true, value: TestAudioContext });
-      window.__issue208AdvanceAudioClock = currentTime => { if (activeContext) activeContext.currentTime = currentTime; };
+      window.__issue208AdvanceAudioClock = currentTime => { if (activeContext) activeContext.currentTime = currentTime; return activeContext?.currentTime ?? null; };
+      window.__issue208ReadAudioClock = () => activeContext?.currentTime ?? null;
     })()`);
     await evaluatePreviewWebview<void>(`(() => {
       const trace = { sampling: true, frames: [] };
@@ -9263,6 +9328,154 @@ suite('Practice Mode host commands (Issue #93)', () => {
       seek: '0', paused: true, loop: 'off', overlayCount: 0 },
     'host persistence restores Preview preferences but excludes transport position, loop, and overlay state');
     await restoreDefaultPreviewPreferencesForIsolatedTest();
+    await closeAllEditors();
+  });
+
+  test('E2E-PM04 transport controls and Guide seek boundaries follow explicit state in the VS Code Preview', async function () {
+    this.timeout(90000);
+    const waitForPreviewWebview = async (expression: string, message: string): Promise<void> => {
+      for (let attempt = 0; attempt < 50; attempt++) {
+        if (await evaluatePreviewWebview<boolean>(expression)) return;
+        await settle(100);
+      }
+      const state = await evaluatePreviewWebview<string>(`JSON.stringify({
+        transport: document.querySelector('.toolbar-transport')?.dataset.playbackTransport,
+        countingIn: document.querySelector('.toolbar-transport')?.dataset.countingIn,
+        playDisabled: document.getElementById('btn-play')?.disabled,
+        pauseDisabled: document.getElementById('btn-pause')?.disabled,
+        stopDisabled: document.getElementById('btn-stop')?.disabled,
+        seek: document.getElementById('playback-seek')?.value,
+        duration: document.getElementById('playback-seek')?.max,
+        overlayCount: document.querySelectorAll('.playback-highlight, .playback-playhead').length
+      })`);
+      assert.fail(`${message}; state=${state}`);
+    };
+    await closeAllEditors();
+    const source = ['title: Issue 208 Guide transport', '', '[Verse]', ...Array.from({ length: 8 }, () => 'C | G | Am | F |')].join('\n');
+    const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+    await showAndFocus(doc, vscode.ViewColumn.One);
+    const probe = previewCapo().previewLifecycleProbe;
+    const previousGeneration = probe.generation;
+    await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+    await waitFor(() => probe.generation > previousGeneration && probe.currentDocumentUri === doc.uri.toString(),
+      'Preview should show the Guide transport fixture');
+    await waitForPreviewDocument();
+    await setPreviewPracticeEnabled(true);
+    const playback = JSON.parse(await evaluatePreviewWebview<string>(`document.getElementById('playback-data').textContent`)) as {
+      durationSeconds: number;
+      labels: Record<string, string>;
+      occurrences: Array<{ occurrenceIndex: number; startSeconds: number }>;
+    };
+    assert.strictEqual(playback.occurrences.length, 32);
+    await evaluatePreviewWebview<void>(`(() => {
+      const data = JSON.parse(document.getElementById('playback-data').textContent);
+      const input = document.getElementById('playback-seek');
+      input.value = String(data.occurrences[6].startSeconds);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitForPreviewWebview(`document.getElementById('practice-guide-compact-range').textContent.trim() === '7–10/32'`,
+      'a stopped seek should reproject the Guide to its selected occurrence page');
+    assert.strictEqual(await evaluatePreviewWebview<number>(`document.querySelectorAll('.practice-guide-compact-playhead:not([hidden])').length`), 1,
+      'an exact-onset seek keeps the Guide playhead visible');
+    assert.strictEqual(await evaluatePreviewWebview<string>(`document.querySelector('.practice-guide-compact-measure.is-current')?.dataset.guideOccurrenceIndex`), '6');
+
+    await evaluatePreviewWebview<void>(`(() => {
+      document.getElementById('playback-options-toggle').click();
+      const countIn = document.getElementById('count-in-toggle');
+      if (!countIn.checked) countIn.click();
+    })()`);
+    await clickPreviewElement('#btn-play');
+    await waitForPreviewWebview(`document.querySelector('.toolbar-transport')?.dataset.countingIn === 'true'
+      && document.getElementById('btn-pause').disabled === false`, 'count-in enters the explicit active transport state');
+    assert.strictEqual(await evaluatePreviewWebview<boolean>(`document.getElementById('btn-play').disabled`), true,
+      'Play is disabled during count-in');
+    assert.strictEqual(await evaluatePreviewWebview<boolean>(`document.getElementById('btn-stop').disabled`), false,
+      'Stop remains available during count-in');
+    await waitForPreviewWebview(`document.querySelector('.toolbar-transport')?.dataset.countingIn === 'false'
+      && document.getElementById('btn-play').disabled`, 'Play remains disabled after count-in while playing');
+
+    await clickPreviewElement('#btn-pause');
+    await waitForPreviewWebview(`document.getElementById('btn-pause').disabled`, 'Pause should settle before checking paused controls');
+    assert.strictEqual(await evaluatePreviewWebview<boolean>(`document.getElementById('btn-stop').disabled`), false,
+      'Stop stays enabled while paused');
+    assert.strictEqual(await evaluatePreviewWebview<string>(`document.getElementById('btn-play').getAttribute('aria-label')`), playback.labels.resume,
+      'paused Play exposes the localized Resume label');
+    await evaluatePreviewWebview<void>(`(() => {
+      const data = JSON.parse(document.getElementById('playback-data').textContent);
+      const input = document.getElementById('playback-seek');
+      input.value = String(data.occurrences[4].startSeconds);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      const grid = document.getElementById('practice-guide-grid'); grid.value = '8';
+      grid.dispatchEvent(new Event('change', { bubbles: true }));
+      document.getElementById('view-export-toggle').click();
+      document.querySelector('#view-export-panel [data-mode="web"]').click();
+    })()`);
+    await waitForPreviewWebview(`document.getElementById('practice-guide-compact-range').textContent.trim() === '5–8/32'
+      && document.body.dataset.displayMode === 'web'
+      && document.querySelectorAll('.practice-guide-compact-playhead:not([hidden])').length === 1`,
+    'a paused seek and display mode change retain the playhead on the reprojected Guide page');
+
+    await clickPreviewElement('#btn-stop');
+    await waitForPreviewWebview(`document.querySelector('.toolbar-transport')?.dataset.playbackTransport === 'stopped'
+      && document.getElementById('btn-stop').disabled
+      && document.querySelectorAll('.practice-guide-compact-playhead:not([hidden])').length === 0
+      && document.querySelectorAll('.playback-highlight, .playback-playhead').length === 0`,
+    'Stop clears the paused Guide and score playheads');
+    await evaluatePreviewWebview<void>(`(() => {
+      const countIn = document.getElementById('count-in-toggle');
+      if (countIn.checked) countIn.click();
+    })()`);
+
+    await evaluatePreviewWebview<void>(`(() => {
+      const data = JSON.parse(document.getElementById('playback-data').textContent);
+      const input = document.getElementById('playback-seek');
+      input.value = String(data.durationSeconds - 0.2);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitForPreviewWebview(`document.getElementById('btn-pause').disabled
+      && Math.abs(Number(document.getElementById('playback-seek').value) - (${playback.durationSeconds} - 0.2)) < 0.02`,
+    'a stopped seek positions transport immediately before the natural end');
+
+    await clickPreviewElement('#btn-play');
+    await waitForPreviewWebview(`document.getElementById('btn-pause').disabled === false
+      && document.querySelector('.toolbar-transport')?.dataset.countingIn === 'false'
+      && document.getElementById('btn-play').disabled`, 'Resume continues without restarting count-in');
+    await waitForPreviewWebview(`document.querySelector('.toolbar-transport')?.dataset.playbackTransport === 'ended'
+      && document.getElementById('btn-pause').disabled
+      && document.getElementById('btn-stop').disabled === false
+      && Math.abs(Number(document.getElementById('playback-seek').value) - ${playback.durationSeconds}) < 0.01`,
+    'natural end retains the final transport position and enables Stop');
+    assert.strictEqual(await evaluatePreviewWebview<boolean>(`document.getElementById('btn-play').disabled`), false,
+      'Play becomes available after natural end');
+    assert.strictEqual(await evaluatePreviewWebview<string>(`document.getElementById('btn-play').getAttribute('aria-label')`), playback.labels.play,
+      'natural end uses the Play label rather than Resume');
+    assert.strictEqual(await evaluatePreviewWebview<string>(`document.getElementById('practice-guide-compact-range').textContent.trim()`), '29–32/32');
+    assert.strictEqual(await evaluatePreviewWebview<string>(`document.querySelector('.practice-guide-compact-measure.is-current')?.dataset.guideOccurrenceIndex`), '31',
+      'the final endpoint remains associated with the last occurrence');
+    assert.strictEqual(await evaluatePreviewWebview<number>(`document.querySelectorAll('.practice-guide-compact-playhead:not([hidden])').length`), 1,
+      'the final-beat Guide playhead remains visible after natural end');
+    if (process.env.GUITARDSL_E2E_CAPTURE_SCREENSHOTS === '1') {
+      const screenshotName = 'preview-vscode-practice-guide-natural-end.png';
+      await capturePreviewWebviewScreenshot(screenshotName, 208);
+      const geometry = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
+        const guide = document.getElementById('practice-guide-panel');
+        return { range: guide.querySelector('#practice-guide-compact-range')?.textContent.trim(),
+          currentOccurrence: guide.querySelector('.practice-guide-compact-measure.is-current')?.dataset.guideOccurrenceIndex,
+          playheadX: guide.querySelector('.practice-guide-compact-playhead:not([hidden])')?.getAttribute('x1'),
+          playheadCount: guide.querySelectorAll('.practice-guide-compact-playhead:not([hidden])').length };
+      })())`));
+      const evidenceDirectory = path.resolve(__dirname, '../../../docs/status/evidence/issue-208');
+      await fs.writeFile(path.join(evidenceDirectory, 'preview-vscode-practice-guide-natural-end-geometry.json'), JSON.stringify(geometry, null, 2) + '\n');
+    }
+    await clickPreviewElement('#btn-stop');
+    await waitForPreviewWebview(`document.getElementById('btn-stop').disabled
+      && document.querySelectorAll('.practice-guide-compact-playhead:not([hidden])').length === 0
+      && document.querySelector('.practice-guide-compact-measure.is-current')?.dataset.guideOccurrenceIndex === '0'
+      && document.querySelectorAll('.playback-highlight, .playback-playhead').length === 0`,
+    'Stop clears the Guide and score playheads');
     await closeAllEditors();
   });
 

@@ -2896,10 +2896,14 @@ function dispatchInspectorActionCurrent(action: SurfaceAction, identity: Inspect
       return;
     case 'variables.jump': {
       const line = Number(payload.line);
-      if (!Number.isInteger(line) || line < 0) return;
+      const startCol = Number(payload.startCol);
+      const endCol = Number(payload.endCol);
+      if (!Number.isSafeInteger(line) || line < 0 || !Number.isSafeInteger(startCol) || !Number.isSafeInteger(endCol)) return;
       const lines = sourceEditor.getText().split('\n');
+      const targetLine = lines[line];
+      if (targetLine === undefined || startCol < 0 || endCol <= startCol || endCol > targetLine.length) return;
       const offset = lines.slice(0, line).reduce((total, value) => total + value.length + 1, 0);
-      sourceEditor.setSelection(offset, offset + (lines[line]?.length ?? 0));
+      sourceEditor.setSelection(offset + startCol, offset + endCol);
       return;
     }
     case 'settings.pageSize':

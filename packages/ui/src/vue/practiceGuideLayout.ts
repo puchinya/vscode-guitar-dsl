@@ -560,14 +560,15 @@ export function updatePracticeGuideOccurrencePlayback(
   occurrence: PracticeGuideLayoutOccurrence,
   grid: number,
   position: number,
-  active: boolean
+  active: boolean,
+  overlayVisible: boolean,
+  currentOccurrenceIndex?: number
 ): void {
   const beats = Math.max(0.000001, Number(svg.getAttribute('data-guide-measure-beats')) || 4);
   const progress = occurrence.durationSeconds > 0
     ? Math.max(0, Math.min(1, (position - occurrence.startSeconds) / occurrence.durationSeconds)) : 0;
   const currentBeat = progress * beats;
-  const currentOccurrence = position >= occurrence.startSeconds
-    && position < occurrence.startSeconds + occurrence.durationSeconds;
+  const currentOccurrence = occurrence.occurrenceIndex === currentOccurrenceIndex;
   const step = beats / Math.max(1, Number(grid) || 4);
   for (const item of Array.from(svg.querySelectorAll<SVGElement>('[data-guide-layout-item="true"]'))) {
     const lane = item.getAttribute('data-guide-layout-lane') ?? '';
@@ -639,7 +640,7 @@ export function updatePracticeGuideOccurrencePlayback(
   const x = reference ? (reference.trackInset + currentBeat / beats * reference.trackWidth) * scale : compactGuideX(currentBeat, beats, width);
   playhead.setAttribute('x1', String(x)); playhead.setAttribute('x2', String(x));
   playhead.setAttribute('y1', '24'); playhead.setAttribute('y2', String(Number(svg.getAttribute('height')) || 0));
-  playhead.toggleAttribute('hidden', !active || !currentOccurrence || progress <= 0 || progress >= 1);
+  playhead.toggleAttribute('hidden', !active || !overlayVisible || !currentOccurrence);
 }
 
 export function renderPracticeGuideOccurrenceSvg(
@@ -647,7 +648,9 @@ export function renderPracticeGuideOccurrenceSvg(
   occurrence: PracticeGuideLayoutOccurrence,
   slotWidth: number,
   position: number,
-  active: boolean
+  active: boolean,
+  overlayVisible: boolean,
+  currentOccurrenceIndex?: number
 ): string {
   const source = layout.svgs.get(occurrence.occurrenceIndex) ?? occurrence.svg;
   const svg = parseSvg(source);
@@ -674,7 +677,7 @@ export function renderPracticeGuideOccurrenceSvg(
     ? Math.max(0, Math.min(1, (position - occurrence.startSeconds) / occurrence.durationSeconds)) : 0;
   const currentBeat = progress * beats;
   const step = beats / Math.max(1, Number(svg.getAttribute('data-guide-grid')) || 4);
-  const currentOccurrence = position >= occurrence.startSeconds && position < occurrence.startSeconds + occurrence.durationSeconds;
+  const currentOccurrence = occurrence.occurrenceIndex === currentOccurrenceIndex;
   for (const item of Array.from(svg.querySelectorAll<SVGElement>('[data-guide-layout-item="true"]'))) {
     const lane = item.getAttribute('data-guide-layout-lane') ?? '';
     const beat = Number(item.getAttribute('data-guide-at-beat')) || 0;
@@ -809,7 +812,7 @@ export function renderPracticeGuideOccurrenceSvg(
     const x = reference ? (reference.trackInset + currentBeat / beats * reference.trackWidth) * scale : compactGuideX(currentBeat, beats, width);
     playhead.setAttribute('x1', String(x)); playhead.setAttribute('x2', String(x));
     playhead.setAttribute('y1', '24'); playhead.setAttribute('y2', String(height));
-    playhead.toggleAttribute('hidden', !active || !currentOccurrence || progress <= 0 || progress >= 1);
+    playhead.toggleAttribute('hidden', !active || !overlayVisible || !currentOccurrence);
   }
   return new XMLSerializer().serializeToString(svg);
 }

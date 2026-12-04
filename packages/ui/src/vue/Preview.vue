@@ -25,8 +25,9 @@ interface PracticeLoopState {
 
 const props = defineProps<{ snapshot: PreviewSnapshot; playbackOwner: 'vscode' | 'web'; invalidated?: boolean; preferences?: PreviewPreferences }>();
 const emit = defineEmits<{ action: [value: SurfaceAction]; preferencesChange: [value: PreviewPreferences] }>();
-const playbackControls = ref<PlaybackControlState>({ playing: false, countingIn: false, available: false, locked: true,
-  overlayVisible: false, label: props.snapshot.labels.playback ?? 'Playback', position: 0, duration: 0 });
+const playbackControls = ref<PlaybackControlState>({ transport: 'stopped', playing: false, countingIn: false, available: false, locked: true,
+  overlayVisible: false, seekRevision: 0, reprojectionRevision: 0,
+  label: props.snapshot.labels.playback ?? 'Playback', position: 0, duration: 0 });
 const playbackData = computed(() => (props.snapshot.playback ?? {}) as unknown as PlaybackHtmlData);
 const playbackDataJson = computed(() => JSON.stringify(playbackData.value));
 const hasDocument = computed(() => props.snapshot.identity.documentUri.length > 0);
@@ -75,7 +76,7 @@ const guideState = ref({ collapsed: preferenceDefaults.guideCollapsed,
   grid: preferenceDefaults.guideGrid, startOccurrence: preferenceDefaults.guideCompactStartOccurrence });
 const practiceNotice = ref('');
 const selectedBinding = computed(() => (props.snapshot.visualBindings ?? []).find(item => item.id === selectedBindingId.value) as Record<string, unknown> | undefined);
-const labels = computed(() => props.snapshot.labels);
+const labels = computed(() => ({ ...props.snapshot.labels, resume: playbackData.value.labels?.resume ?? props.snapshot.labels.resume }));
 const playTime = computed(() => formatPlaybackTime(playbackControls.value.position ?? 0));
 const durationTime = computed(() => formatPlaybackTime(playbackControls.value.duration ?? 0));
 const editBindings = computed(() => props.snapshot.visualBindings ?? []);
@@ -217,7 +218,7 @@ function action(command: string, payload?: Record<string, unknown>): void {
     return;
   }
   if (command === 'playback.pause') { playback.pause(); return; }
-  if (command === 'playback.stop') { playback.stop(); announcePractice(''); return; }
+  if (command === 'playback.stop') { playback.stopAndReprojectGuide(); announcePractice(''); return; }
   if (command === 'practice.setLoopStart') {
     if (!requirePractice()) return;
     const point = { occurrenceIndex: currentOccurrence()?.occurrenceIndex ?? -1, scoreSeconds: playback.currentPosition() };
@@ -958,7 +959,7 @@ onBeforeUnmount(() => {
       <button class="practice-button" id="practice-follow" type="button" :aria-pressed="String(followEnabled)" :title="labels.practiceFollowTitle" :aria-label="labels.practiceFollowTitle" :disabled="!playbackControls.available || snapshot.mode !== 'practice'" @click="action('practice.follow', { value: !followEnabled })">{{ labels.practiceFollow }}</button>
       <span class="practice-status" id="practice-status" role="status" aria-live="polite">{{ practiceNotice || playbackData.error || '' }}</span>
     </div>
-    <PracticeGuide v-if="snapshot.practiceGuide" :model="snapshot.practiceGuide" :labels="playbackData.labels" :initial-state="guideState" :position="playbackControls.position ?? 0" :speed="practiceSpeed / 100" :active="snapshot.mode === 'practice'" :playing="playbackControls.playing" @state-change="onGuideState" @action="action" />
+    <PracticeGuide v-if="snapshot.practiceGuide" :model="snapshot.practiceGuide" :labels="playbackData.labels" :initial-state="guideState" :position="playbackControls.position ?? 0" :speed="practiceSpeed / 100" :active="snapshot.mode === 'practice'" :playing="playbackControls.playing" :overlay-visible="playbackControls.overlayVisible" :current-occurrence-index="playbackControls.occurrenceIndex" :seek-revision="playbackControls.seekRevision" :reprojection-revision="playbackControls.reprojectionRevision" @state-change="onGuideState" @action="action" />
     <div class="playback-error" id="playback-error" role="status" aria-live="polite" aria-atomic="true">{{ playbackData.error ?? '' }}</div>
     <ScorePages :pages="snapshot.pages" :continuous-svg="snapshot.continuousSvg" @action="onPagesAction" />
     </template>
