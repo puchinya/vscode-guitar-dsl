@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue';
 import type { InspectorContextSnapshot, InspectorSnapshot, SurfaceAction } from './model/protocol';
 import VariableEditor from './VariableEditor.vue';
 import ScoreSettings from './ScoreSettings.vue';
 import ProgressionPanel from './ProgressionPanel.vue';
 
-const props = withDefaults(defineProps<{ snapshot: InspectorSnapshot; showHeading?: boolean }>(), { showHeading: true });
+const props = withDefaults(defineProps<{ snapshot: InspectorSnapshot; showHeading?: boolean; playbackOwner?: 'vscode' | 'web' }>(), { showHeading: true, playbackOwner: 'web' });
 const emit = defineEmits<{ action: [value: SurfaceAction] }>();
 type VariablesContext = Extract<InspectorContextSnapshot, { kind: 'variables' }>;
 type SettingsContext = Extract<InspectorContextSnapshot, { kind: 'settings' }>;
@@ -13,13 +13,288 @@ type ProgressionContext = Extract<InspectorContextSnapshot, { kind: 'progression
 const variablesModel = shallowRef<VariablesContext>();
 const settingsModel = shallowRef<SettingsContext>();
 const progressionModel = shallowRef<ProgressionContext>();
+const audioState = shallowRef<'idle' | 'starting' | 'playing'>('idle');
+const audioStatus = shallowRef('');
 const context = computed(() => props.snapshot.context);
 const activeTab = computed(() => props.snapshot.activeTab);
-watch(context, value => {
+type ProgressionAuditionContext = {
+  readonly uri: string;
+  readonly version: number;
+  readonly sessionGeneration: number | undefined;
+  readonly selectedCandidateId?: string;
+  readonly side?: string;
+  readonly auditionMode?: string;
+  readonly auditionSpeed?: number;
+};
+let auditionContext: ProgressionAuditionContext | undefined;
+let audioContext: AudioContext | undefined;
+let masterGain: GainNode | undefined;
+let pendingRequestId = '';
+let pendingLeaseId = '';
+let activeLeaseId = '';
+let activeRequestId = '';
+let pendingResume: Promise<boolean> = Promise.resolve(false);
+let completionTimer: ReturnType<typeof setTimeout> | undefined;
+const activeNodes = new Set<{ oscillator: OscillatorNode; gain: GainNode }>();
+const audioContextConstructor = (): typeof AudioContext | undefined => {
+  const browserWindow = window as Window & {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
+  return browserWindow.AudioContext || browserWindow.webkitAudioContext;
+};
+const audioLabels = computed(() => props.snapshot.labels ?? {});
+
+function setAudioState(state: 'idle' | 'starting' | 'playing', status = ''): void {
+  audioState.value = state;
+  audioStatus.value = status;
+}
+
+function sendAudioAcknowledgement(command: string, leaseId: string, requestId: string): void {
+  if (!leaseId || !requestId) return;
+  const message = { command, leaseId, requestId };
+  if (props.playbackOwner === 'vscode') {
+    (window as Window & { guitarDslPostHostMessage?: (value: unknown) => unknown })
+      .guitarDslPostHostMessage?.(message);
+    return;
+  }
+  emit('action', { command: 'progression.audioAck', payload: message });
+}
+
+function prepareAudioFromGesture(): Promise<boolean> {
+  const AudioContextConstructor = audioContextConstructor();
+  if (!AudioContextConstructor) return Promise.resolve(false);
+  try {
+    if (!audioContext) {
+      audioContext = new AudioContextConstructor();
+      masterGain = audioContext.createGain();
+      masterGain.gain.value = 0.5;
+      masterGain.connect(audioContext.destination);
+    }
+    return audioContext.resume().then(() => audioContext?.state === 'running');
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+function clearAudioNodes(): void {
+  if (completionTimer !== undefined) {
+    clearTimeout(completionTimer);
+    completionTimer = undefined;
+  }
+  if (!audioContext) {
+    activeNodes.clear();
+    return;
+  }
+  const now = audioContext.currentTime;
+  for (const node of activeNodes) {
+    try {
+      node.gain.gain.cancelScheduledValues(now);
+      node.gain.gain.setValueAtTime(Math.max(0, node.gain.gain.value), now);
+      node.gain.gain.linearRampToValueAtTime(0, now + 0.02);
+      node.oscillator.stop(now + 0.025);
+    } catch {
+      try { node.oscillator.stop(now); } catch { /* already stopped */ }
+    }
+  }
+  activeNodes.clear();
+}
+
+function stopLocalAudio(status = audioLabels.value.audioStopped ?? ''): void {
+  clearAudioNodes();
+  const leaseId = activeLeaseId || pendingLeaseId;
+  const requestId = activeLeaseId ? activeRequestId : pendingRequestId;
+  activeLeaseId = '';
+  activeRequestId = '';
+  pendingLeaseId = '';
+  pendingRequestId = '';
+  pendingResume = Promise.resolve(false);
+  setAudioState('idle', status);
+  sendAudioAcknowledgement('progressionAudioStopped', leaseId, requestId);
+}
+
+function scheduleTone(ctx: AudioContext, when: number, duration: number, frequency: number, waveform: OscillatorType, volume: number): void {
+  if (!masterGain || !(duration > 0) || when < ctx.currentTime - 0.005) return;
+  const oscillator = ctx.createOscillator();
+  const gain = ctx.createGain();
+  oscillator.type = waveform;
+  oscillator.frequency.setValueAtTime(frequency, when);
+  const attack = Math.min(0.008, duration / 3);
+  const release = Math.min(0.04, duration / 3);
+  const releaseStart = Math.max(when + attack, when + duration - release);
+  gain.gain.setValueAtTime(0, when);
+  gain.gain.linearRampToValueAtTime(volume, when + attack);
+  gain.gain.setValueAtTime(volume, releaseStart);
+  gain.gain.linearRampToValueAtTime(0, when + duration);
+  oscillator.connect(gain);
+  gain.connect(masterGain);
+  const node = { oscillator, gain };
+  activeNodes.add(node);
+  oscillator.onended = () => {
+    activeNodes.delete(node);
+    try { oscillator.disconnect(); gain.disconnect(); } catch { /* already disconnected */ }
+  };
+  try {
+    oscillator.start(when);
+    oscillator.stop(when + duration + 0.002);
+  } catch {
+    activeNodes.delete(node);
+    try { oscillator.stop(ctx.currentTime); } catch { /* already stopped */ }
+  }
+}
+
+function failAudioStart(leaseId: string, requestId: string): void {
+  const matchesPending = pendingRequestId === requestId && (!pendingLeaseId || pendingLeaseId === leaseId);
+  const matchesActive = activeLeaseId === leaseId && activeRequestId === requestId;
+  if (matchesPending || matchesActive) {
+    clearAudioNodes();
+    activeLeaseId = '';
+    activeRequestId = '';
+    pendingLeaseId = '';
+    pendingRequestId = '';
+    pendingResume = Promise.resolve(false);
+    setAudioState('idle', audioLabels.value.audioUnavailable ?? '');
+  }
+  sendAudioAcknowledgement('progressionAudioFailed', leaseId, requestId);
+}
+
+async function startAudioMessage(message: Record<string, unknown>): Promise<void> {
+  const current = progressionModel.value;
+  const identity = props.snapshot.identity;
+  const playback = message.playback as { events?: unknown[]; durationSeconds?: unknown } | undefined;
+  const requestId = typeof message.requestId === 'string' ? message.requestId : '';
+  const leaseId = typeof message.leaseId === 'string' ? message.leaseId : '';
+  const matches = pendingRequestId === requestId && current
+    && message.generation === identity.inspectorGeneration
+    && message.sessionUri === identity.documentUri && message.sessionVersion === identity.documentVersion
+    && message.sessionGeneration === identity.sessionGeneration && message.candidateId === current.selectedCandidateId
+    && message.side === current.side && message.mode === current.auditionMode && message.speed === current.speed;
+  if (!leaseId || !matches || !playback || !Array.isArray(playback.events) || playback.events.length === 0) {
+    sendAudioAcknowledgement('progressionAudioFailed', leaseId, requestId);
+    return;
+  }
+  pendingLeaseId = leaseId;
+  try {
+    const ready = await pendingResume;
+    const latest = progressionModel.value;
+    const latestIdentity = props.snapshot.identity;
+    const stillMatches = pendingRequestId === requestId && pendingLeaseId === leaseId && latest
+      && message.generation === latestIdentity.inspectorGeneration
+      && message.sessionUri === latestIdentity.documentUri && message.sessionVersion === latestIdentity.documentVersion
+      && message.sessionGeneration === latestIdentity.sessionGeneration && message.candidateId === latest.selectedCandidateId
+      && message.side === latest.side && message.mode === latest.auditionMode && message.speed === latest.speed;
+    if (!ready || !audioContext || audioContext.state !== 'running' || !stillMatches) {
+      if (pendingRequestId === requestId && pendingLeaseId === leaseId) failAudioStart(leaseId, requestId);
+      return;
+    }
+    activeLeaseId = leaseId;
+    activeRequestId = requestId;
+    pendingLeaseId = '';
+    pendingRequestId = '';
+    const multiplier = Number(message.speed) / 100;
+    const audioStart = audioContext.currentTime + 0.04;
+    for (const event of playback.events) {
+      if (!event || typeof event !== 'object') continue;
+      const noteEvent = event as { midiNotes?: unknown; kind?: unknown; timeSeconds?: unknown; durationSeconds?: unknown };
+      if (!Array.isArray(noteEvent.midiNotes) || noteEvent.midiNotes.length === 0) continue;
+      const isChord = noteEvent.kind === 'rhythmAttack';
+      const volume = (isChord ? 0.34 : 0.24) / noteEvent.midiNotes.length;
+      const when = audioStart + Math.max(0, Number(noteEvent.timeSeconds) || 0) / multiplier;
+      const duration = Math.max(0, Number(noteEvent.durationSeconds) || 0) / multiplier;
+      for (const midi of noteEvent.midiNotes) {
+        if (!Number.isFinite(midi)) continue;
+        const frequency = 440 * Math.pow(2, (Number(midi) - 69) / 12);
+        scheduleTone(audioContext, when, duration, frequency, isChord ? 'triangle' : 'sine', volume);
+      }
+    }
+    setAudioState('playing', audioLabels.value.audioPlaying ?? '');
+    sendAudioAcknowledgement('progressionAudioStarted', leaseId, requestId);
+    completionTimer = setTimeout(() => stopLocalAudio(), Math.max(1, Number(playback.durationSeconds) * 1000 / multiplier + 100));
+  } catch {
+    failAudioStart(leaseId, requestId);
+  }
+}
+
+function handleAudioMessage(event: Event): void {
+  if (props.playbackOwner !== 'vscode') return;
+  const message = (event as CustomEvent<Record<string, unknown>>).detail;
+  if (!message || typeof message.command !== 'string') return;
+  if (message.command === 'progressionAudioStart') {
+    void startAudioMessage(message);
+  } else if (message.command === 'progressionAudioStop') {
+    if ((message.leaseId === activeLeaseId && message.requestId === activeRequestId)
+      || (message.leaseId === pendingLeaseId && message.requestId === pendingRequestId)) stopLocalAudio();
+  } else if (message.command === 'progressionAudioError' && message.requestId === pendingRequestId) {
+    pendingLeaseId = '';
+    pendingRequestId = '';
+    pendingResume = Promise.resolve(false);
+    setAudioState('idle', typeof message.message === 'string' ? message.message : audioLabels.value.audioUnavailable ?? '');
+  }
+}
+
+function handleProgressionAction(command: string, payload?: Record<string, unknown>): void {
+  if (command === 'progression.play') {
+    const current = progressionModel.value;
+    if (props.playbackOwner !== 'vscode') {
+      send(command, payload);
+      return;
+    }
+    if (!current || !current.selectedCandidateId || current.busy || audioState.value === 'starting' || audioState.value === 'playing') return;
+    const requestId = `audition-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    pendingRequestId = requestId;
+    pendingLeaseId = '';
+    setAudioState('starting', audioLabels.value.audioStarting ?? '');
+    pendingResume = prepareAudioFromGesture();
+    send(command, { requestId, userGesture: true, audioReady: !!audioContextConstructor() });
+    return;
+  }
+  if (props.playbackOwner === 'vscode' && command === 'progression.stop') stopLocalAudio();
+  else if (props.playbackOwner === 'vscode' && (pendingRequestId || activeLeaseId)) stopLocalAudio();
+  send(command, payload);
+}
+
+function onPageHide(): void {
+  if (props.playbackOwner === 'vscode') stopLocalAudio();
+}
+
+if (props.playbackOwner === 'vscode') {
+  window.addEventListener('guitardsl-vscode-host-message', handleAudioMessage);
+  window.addEventListener('pagehide', onPageHide);
+}
+
+onBeforeUnmount(() => {
+  if (props.playbackOwner === 'vscode') {
+    stopLocalAudio();
+    window.removeEventListener('guitardsl-vscode-host-message', handleAudioMessage);
+    window.removeEventListener('pagehide', onPageHide);
+    void audioContext?.close();
+  }
+});
+
+watch(() => [props.snapshot.context, props.snapshot.identity] as const, ([value, identity]) => {
+  const previous = auditionContext;
+  const next = value.kind === 'progression' ? {
+    uri: identity.documentUri, version: identity.documentVersion, sessionGeneration: identity.sessionGeneration,
+    selectedCandidateId: value.selectedCandidateId, side: value.side,
+    auditionMode: value.auditionMode, auditionSpeed: value.speed
+  } : undefined;
+  const sameAudition = previous && next && previous.uri === next.uri && previous.version === next.version
+    && previous.sessionGeneration === next.sessionGeneration && previous.selectedCandidateId === next.selectedCandidateId
+    && previous.side === next.side && previous.auditionMode === next.auditionMode && previous.auditionSpeed === next.auditionSpeed;
+  if (props.playbackOwner === 'vscode' && (pendingRequestId || activeLeaseId) && !sameAudition) stopLocalAudio();
+  auditionContext = next;
   if (value.kind === 'variables') variablesModel.value = value;
   else if (value.kind === 'settings') settingsModel.value = value;
-  else if (value.kind === 'progression') progressionModel.value = value;
+  else if (value.kind === 'progression') {
+    progressionModel.value = value;
+    if (audioState.value === 'idle') audioStatus.value = value.audioStatus ?? '';
+  }
 }, { immediate: true });
+const progressionPanelModel = computed(() => {
+  const model = progressionModel.value;
+  if (!model || props.playbackOwner !== 'vscode') return model;
+  return { ...model, busy: Boolean(model.busy || audioState.value !== 'idle'), audioStatus: audioStatus.value || model.audioStatus };
+});
 
 const tabLabels: Readonly<Record<string, string>> = { document: 'Document', variables: 'Variables', settings: 'Settings', progression: 'Progression' };
 const compactTabLabels: Readonly<Record<string, string>> = { document: 'Doc', variables: 'Vars', settings: 'Set', progression: 'Progress' };
@@ -53,7 +328,7 @@ function navigateTabs(event: KeyboardEvent): void {
 <template>
   <main id="inspector-state" :data-generation="snapshot.identity.inspectorGeneration" :data-context-kind="context.kind"
     :data-document-uri="snapshot.identity.documentUri" :data-document-version="snapshot.identity.documentVersion"
-    :data-session-generation="snapshot.identity.sessionGeneration ?? ''" :aria-label="snapshot.labels?.region ?? 'Inspector'"
+    :data-session-generation="snapshot.identity.sessionGeneration ?? ''" :data-audio-state="playbackOwner === 'vscode' ? audioState : undefined" :aria-label="snapshot.labels?.region ?? 'Inspector'"
     :aria-labelledby="showHeading ? 'inspector-heading' : undefined">
     <h1 v-if="showHeading" id="inspector-heading">{{ snapshot.labels?.heading ?? 'Inspector' }}</h1>
     <div id="inspector-tabs-host">
@@ -80,7 +355,7 @@ function navigateTabs(event: KeyboardEvent): void {
       </div>
       <VariableEditor v-if="variablesModel" v-show="activeTab === 'variables'" :model="variablesModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'variables'" @action="emit('action', $event)" />
       <ScoreSettings v-if="settingsModel" v-show="activeTab === 'settings'" :model="settingsModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'settings'" @action="emit('action', $event)" />
-      <ProgressionPanel v-if="progressionModel" v-show="activeTab === 'progression'" :model="progressionModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'progression'" @action="send" />
+      <ProgressionPanel v-if="progressionPanelModel" v-show="activeTab === 'progression'" :model="progressionPanelModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'progression'" @action="handleProgressionAction" />
     </div>
   </main>
 </template>

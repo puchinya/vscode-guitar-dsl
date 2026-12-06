@@ -15,6 +15,7 @@
 - Related Issue: [Issue #158](https://github.com/puchinya/vscode-guitar-dsl/issues/158)
 - Related Issue: [Issue #164](https://github.com/puchinya/vscode-guitar-dsl/issues/164)
 - Related Issue: [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203)
+- Related Issue: [Issue #208](https://github.com/puchinya/vscode-guitar-dsl/issues/208)
 - Related specification: [Extension specification](../specs/extension.md), [GuitarDSL syntax specification](../specs/guitardsl-syntax.md)
 - System context: [Architecture](architecture.md)
 
@@ -129,6 +130,12 @@ Issue #145 adds a 44 px Score Settings row immediately below playback. Capo, col
 Paper and orientation retain the existing host `layoutChanged` and render path. The Webview includes its current URI, document version, and Preview render generation in layout requests. The host allowlists the target focus ID and binds it to that identity; a pending restore is consumed only by an accepted valid settings update and corresponding HTML render. Invalid or stale messages leave it intact; source updates, document switches, newer user actions, and panel disposal make it stale. The rebuilt page focuses the changed control once. Mode changes, disclosure state, and PDF save do not rebuild HTML or touch the playback source time. Inspector retains detailed Capo/Beginner comparisons and the only source Apply surface; Preview/PDF continue to use the same host-resolved effective DSL.
 
 Issue #136 verification checks rendered DOM/CSS, keyboard and pointer disclosure behavior, 600 px layouts, layout rebuild focus, unchanged playback/Practice behavior, Inspector effective DSL and PDF equivalence, lease ownership, CSP/SVG isolation, and real Extension Development Host screenshots. Screen-reader testing is reported separately from automated accessibility-tree checks.
+
+### Preview playback compatibility (Issue #208)
+
+Registered Preview playback commands continue to target the live singleton Preview and carry their action through `previewCapo.ts` to the shared `Preview.vue` handler. Toggle Play/Pause and Stop work in Normal and Practice; A/B, Clear, and speed actions require Practice and report localized status when rejected. A missing Preview warns without opening or revealing a panel. The existing command-to-action E2E remains the host transport check; controller timing and visual overlay checks exercise the shared production UI.
+
+The shared surface port restores only the legacy display and Guide preferences through `vscode.getState()/setState()`. It accepts the earlier flat stored object and the new `previewPreferences` field during migration; Practice mode, transport, seek, loop points, and AudioContext are transient. The extension remains the persistence owner, while Preview remains the playback/audio owner.
 
 ## Sidebar navigation and local WAV transcription (Issues #137, #164)
 

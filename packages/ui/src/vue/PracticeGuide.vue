@@ -28,21 +28,28 @@ interface GuideProjection {
 const props = defineProps<{
   model: Readonly<Record<string, unknown>>;
   labels: Readonly<Record<string, string>>;
+  initialState: { collapsed: boolean; melodyVisible: boolean; diagramsVisible: boolean;
+    grid: 'auto' | '4' | '8' | '16'; startOccurrence: number };
   position: number;
   speed: number;
   active: boolean;
   playing: boolean;
+  overlayVisible: boolean;
+  currentOccurrenceIndex?: number;
+  seekRevision: number;
+  reprojectionRevision: number;
 }>();
 const emit = defineEmits<{
   action: [command: string, payload?: Record<string, unknown>];
-  stateChange: [state: { collapsed: boolean; melodyVisible: boolean; diagramsVisible: boolean }];
+  stateChange: [state: { collapsed: boolean; melodyVisible: boolean; diagramsVisible: boolean;
+    grid: 'auto' | '4' | '8' | '16'; startOccurrence: number }];
 }>();
 
-const collapsed = ref(false);
-const grid = ref('auto');
-const melodyVisible = ref(true);
-const diagramsVisible = ref(true);
-const startOccurrence = ref(0);
+const collapsed = ref(props.initialState.collapsed);
+const grid = ref(props.initialState.grid);
+const melodyVisible = ref(props.initialState.melodyVisible);
+const diagramsVisible = ref(props.initialState.diagramsVisible);
+const startOccurrence = ref(Math.max(0, props.initialState.startOccurrence));
 const viewportWidth = ref(0);
 const panel = ref<HTMLElement>();
 const leftLayers = ref<BankLayer[]>([]);
@@ -51,18 +58,19 @@ let resizeObserver: ResizeObserver | undefined;
 let layoutFrame = 0;
 let bankLayerSequence = 0;
 let pageHidden = false;
+let instantProjectionPending = false;
 let lastProjection: { occurrencePosition: number; pageIndex: number; currentBank: BankId } | undefined;
 const fadeFrames: Partial<Record<BankId, number>> = {};
 const fadeTimers: Partial<Record<BankId, number>> = {};
 const fadeIds: Partial<Record<BankId, number>> = {};
+const staticSvgCache = new WeakMap<object, Map<string, string>>();
 const occurrences = computed(() => Array.isArray(props.model.compactOccurrences)
   ? props.model.compactOccurrences as readonly CompactOccurrence[] : []);
 const projections = computed(() => props.model.compactProjections as Readonly<Record<string, readonly GuideProjection[]>> | undefined);
 const automaticGrid = computed(() => Number(props.model.automaticGrid) || 4);
 const selectedGrid = computed(() => grid.value === 'auto' ? automaticGrid.value : Number(grid.value));
 const compactProjection = computed(() => projections.value?.['4'] ?? []);
-const playbackOccurrenceIndex = computed(() => occurrences.value.findIndex(item =>
-  props.position >= item.startSeconds && props.position < item.startSeconds + item.durationSeconds));
+const playbackOccurrenceIndex = computed(() => occurrences.value.findIndex(item => item.occurrenceIndex === props.currentOccurrenceIndex));
 const currentOccurrence = computed(() => occurrences.value[playbackOccurrenceIndex.value] ?? occurrences.value.at(-1));
 const projection = computed(() => {
   const index = Math.max(0, Math.min(compactProjection.value.length - 1,
@@ -186,18 +194,21 @@ function reconcileBanks(): void {
   if (pageHidden) {
     cancelFades(true);
     lastProjection = undefined;
+    instantProjectionPending = false;
     return;
   }
   const frame = projection.value;
   if (!frame || occurrences.value.length === 0) {
     cancelFades(true);
     lastProjection = undefined;
+    instantProjectionPending = false;
     return;
   }
   const occurrencePosition = props.playing ? playbackOccurrenceIndex.value : startOccurrence.value;
   const previous = lastProjection;
+  const forceInstant = instantProjectionPending;
   const fadeRunning = fadeIds.left !== undefined || fadeIds.right !== undefined;
-  if (fadeRunning && previous && frame.pageIndex === previous.pageIndex && frame.currentBank === previous.currentBank) {
+  if (!forceInstant && fadeRunning && previous && frame.pageIndex === previous.pageIndex && frame.currentBank === previous.currentBank) {
     lastProjection = { occurrencePosition, pageIndex: frame.pageIndex, currentBank: frame.currentBank };
     return;
   }
@@ -205,7 +216,7 @@ function reconcileBanks(): void {
     && occurrencePosition === previous.occurrencePosition + 1 && frame.pageIndex === previous.pageIndex + 1);
   const reducedMotion = typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const animate = sequentialBoundary && !reducedMotion;
+  const animate = sequentialBoundary && !reducedMotion && !forceInstant;
   const occurrence = occurrences.value[occurrencePosition];
   const effectiveBpm = Number(occurrence?.tempoBpm) * Math.max(0.25, Math.min(2, props.speed || 1));
   const duration = animate
@@ -217,9 +228,22 @@ function reconcileBanks(): void {
   setBank('left', leftItems.value, outgoingBank === 'left', duration);
   setBank('right', rightItems.value, outgoingBank === 'right', duration);
   lastProjection = { occurrencePosition, pageIndex: frame.pageIndex, currentBank: frame.currentBank };
+  instantProjectionPending = false;
 }
 function renderMeasure(item: CompactOccurrence): string {
-  return renderPracticeGuideOccurrenceSvg(layoutMetrics.value, item, slotWidth.value, 0, false);
+  const layout = layoutMetrics.value;
+  let cache = staticSvgCache.get(layout);
+  if (!cache) {
+    cache = new Map<string, string>();
+    staticSvgCache.set(layout, cache);
+  }
+  const key = `${item.occurrenceIndex}:${slotWidth.value}`;
+  let rendered = cache.get(key);
+  if (rendered === undefined) {
+    rendered = renderPracticeGuideOccurrenceSvg(layout, item, slotWidth.value, 0, false, false, undefined);
+    cache.set(key, rendered);
+  }
+  return rendered;
 }
 function updatePlaybackHighlights(): void {
   const root = panel.value;
@@ -227,19 +251,41 @@ function updatePlaybackHighlights(): void {
   for (const card of Array.from(root.querySelectorAll<HTMLElement>('.practice-guide-compact-measure'))) {
     const item = occurrenceById.value.get(Number(card.dataset.guideOccurrenceIndex));
     const svg = card.querySelector<SVGSVGElement>('.practice-guide-compact-svg');
-    if (item && svg) updatePracticeGuideOccurrencePlayback(svg, item, selectedGrid.value, props.position, props.active);
+    if (item && svg) updatePracticeGuideOccurrencePlayback(svg, item, selectedGrid.value, props.position, props.active,
+      props.overlayVisible, props.currentOccurrenceIndex);
   }
 }
+function hidePlaybackCursors(): void {
+  panel.value?.querySelectorAll<SVGLineElement>('.practice-guide-compact-playhead')
+    .forEach(playhead => playhead.setAttribute('hidden', ''));
+}
 function setGuideState(): void {
-  emit('stateChange', { collapsed: collapsed.value, melodyVisible: melodyVisible.value, diagramsVisible: diagramsVisible.value });
+  emit('stateChange', { collapsed: collapsed.value, melodyVisible: melodyVisible.value,
+    diagramsVisible: diagramsVisible.value, grid: grid.value as 'auto' | '4' | '8' | '16', startOccurrence: startOccurrence.value });
 }
 function toggleCollapsed(): void { collapsed.value = !collapsed.value; setGuideState(); }
 function toggleMelody(): void { melodyVisible.value = !melodyVisible.value; setGuideState(); }
 function toggleDiagrams(): void { diagramsVisible.value = !diagramsVisible.value; setGuideState(); }
 function maxPairStart(): number { return Math.max(0, Math.floor(Math.max(0, occurrences.value.length - 3) / 2) * 2); }
-function previous(): void { startOccurrence.value = Math.max(0, startOccurrence.value - 2); }
-function next(): void { startOccurrence.value = Math.min(maxPairStart(), startOccurrence.value + 2); }
-function selectMeasure(item: CompactOccurrence): void { emit('action', 'preview.measureSelect', { measureIndex: item.measureIndex }); }
+function previous(): void { startOccurrence.value = Math.max(0, startOccurrence.value - 2); setGuideState(); }
+function next(): void { startOccurrence.value = Math.min(maxPairStart(), startOccurrence.value + 2); setGuideState(); }
+function changeGrid(value: string): void {
+  if (value !== 'auto' && value !== '4' && value !== '8' && value !== '16') return;
+  grid.value = value;
+  setGuideState();
+}
+function selectMeasure(item: CompactOccurrence): void {
+  emit('action', 'preview.measureSelect', { occurrenceIndex: item.occurrenceIndex,
+    measureIndex: item.measureIndex, scoreSeconds: item.startSeconds });
+}
+watch(() => props.initialState, value => {
+  collapsed.value = value.collapsed;
+  melodyVisible.value = value.melodyVisible;
+  diagramsVisible.value = value.diagramsVisible;
+  grid.value = value.grid;
+  startOccurrence.value = Math.min(maxPairStart(), Math.max(0, value.startOccurrence));
+}, { deep: true });
+watch(occurrences, () => { startOccurrence.value = Math.min(maxPairStart(), startOccurrence.value); }, { flush: 'sync' });
 function onResize(): void {
   const width = panel.value?.clientWidth || document.documentElement.clientWidth;
   if (width !== viewportWidth.value) {
@@ -303,12 +349,30 @@ watch(() => props.model.automaticGrid, () => { if (grid.value === 'auto') setGui
 watch([projection, playbackOccurrenceIndex, () => props.playing, () => props.active, occurrences, layoutMetrics], () => {
   void nextTick(reconcileBanks);
 }, { flush: 'post' });
-watch(() => props.position, value => {
-  if (!props.playing) return;
-  const index = occurrences.value.findIndex(item => value >= item.startSeconds && value < item.startSeconds + item.durationSeconds);
-  if (index >= 0) startOccurrence.value = Math.min(maxPairStart(), Math.max(0, Math.floor(index / 2) * 2));
+function reprojectCurrentOccurrence(): void {
+  if (playbackOccurrenceIndex.value < 0) return;
+  startOccurrence.value = Math.min(maxPairStart(), Math.max(0, Math.floor(playbackOccurrenceIndex.value / 2) * 2));
+}
+watch([() => props.position, () => props.currentOccurrenceIndex, () => props.playing,
+  () => props.overlayVisible, () => props.active], () => {
+  if (props.active && props.overlayVisible) reprojectCurrentOccurrence();
 });
-watch([() => props.position, () => props.active, currentOccurrence, selectedGrid, layoutMetrics], async () => {
+function requestInstantProjection(reprojectHiddenOverlay = false): void {
+  cancelFades();
+  instantProjectionPending = true;
+  if (props.active && (props.overlayVisible || reprojectHiddenOverlay)) reprojectCurrentOccurrence();
+  void nextTick(() => { reconcileBanks(); updatePlaybackHighlights(); });
+}
+watch(() => props.seekRevision, () => requestInstantProjection(), { flush: 'sync' });
+watch(() => props.reprojectionRevision, () => requestInstantProjection(true), { flush: 'sync' });
+watch(() => props.position, (value, previous) => {
+  if (value < previous - 0.000001) requestInstantProjection();
+}, { flush: 'sync' });
+watch([() => props.active, () => props.overlayVisible], ([active, overlayVisible]) => {
+  if (!active || !overlayVisible) hidePlaybackCursors();
+}, { flush: 'sync' });
+watch([() => props.position, () => props.active, () => props.overlayVisible, () => props.currentOccurrenceIndex,
+  currentOccurrence, selectedGrid, layoutMetrics, leftLayers, rightLayers], async () => {
   await nextTick();
   updatePlaybackHighlights();
 }, { flush: 'post' });
@@ -327,7 +391,6 @@ onMounted(() => {
   window.addEventListener('resize', onResize, { passive: true });
   window.addEventListener('pagehide', onPageHide);
   window.addEventListener('pageshow', onPageShow);
-  setGuideState();
   void nextTick(() => { reconcileBanks(); updatePlaybackHighlights(); });
 });
 function onPageHide(): void { pageHidden = true; cancelFades(true); lastProjection = undefined; }
@@ -355,7 +418,7 @@ onBeforeUnmount(() => {
       <strong>{{ label('guideTitle', 'Practice guide') }}</strong>
         <span class="practice-guide-auto-fill" id="practice-guide-auto-fill" :hidden="!automaticFill">{{ label('guideAutoFill', 'Auto rhythm') }}</span>
       <div class="practice-guide-controls">
-        <label>{{ label('guideGrid', 'Grid') }} <select class="practice-select" id="practice-guide-grid" :value="grid" @change="grid = ($event.target as HTMLSelectElement).value"><option value="auto">{{ label('guideAuto', 'Auto') }} ({{ automaticGrid }})</option><option value="4">{{ label('guideGrid4', '4') }}</option><option value="8">{{ label('guideGrid8', '8') }}</option><option value="16">{{ label('guideGrid16', '16') }}</option></select></label>
+        <label>{{ label('guideGrid', 'Grid') }} <select class="practice-select" id="practice-guide-grid" :value="grid" @change="changeGrid(($event.target as HTMLSelectElement).value)"><option value="auto">{{ label('guideAuto', 'Auto') }} ({{ automaticGrid }})</option><option value="4">{{ label('guideGrid4', '4') }}</option><option value="8">{{ label('guideGrid8', '8') }}</option><option value="16">{{ label('guideGrid16', '16') }}</option></select></label>
         <button class="practice-button practice-guide-compact-page-control" id="practice-guide-compact-previous" type="button" aria-controls="practice-guide-pair-page" :aria-label="label('guidePrevious', 'Previous')" :title="label('guidePrevious', 'Previous')" :disabled="!canBrowse || startOccurrence <= 0" @click="previous">‹</button>
         <span class="practice-guide-compact-range" id="practice-guide-compact-range" aria-live="polite" :aria-label="occurrences.length ? `${visibleLabel} ${start}–${end} / ${occurrences.length}` : `${visibleLabel} 0/0`">{{ range }}</span>
         <button class="practice-button practice-guide-compact-page-control" id="practice-guide-compact-next" type="button" aria-controls="practice-guide-pair-page" :aria-label="label('guideNext', 'Next')" :title="label('guideNext', 'Next')" :disabled="!canBrowse || startOccurrence + 4 >= occurrences.length" @click="next">›</button>

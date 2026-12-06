@@ -3,7 +3,8 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { buildPreviewModel, buildProgressionAuditionPlaybackData, compileGuitarDslToHtml, isPreviewFocusControl, isPreviewLayoutFocusControl, type PreviewFocusControl } from './adapters/previewHtml';
 import { renderSurfaceShell, VSCodeSurfaceHost } from './adapters/vscodeSurface';
-import type { PreviewIdentity, SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
+import type { PreviewIdentity, PreviewPreferences, SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
+import { DEFAULT_PREVIEW_PREFERENCES, isPreviewPreferences, normalizePreviewPreferences } from '@guitardsl/ui/vue/model/previewPreferences';
 import type { SurfaceContent } from './adapters/vscodeSurface';
 import type { CapoPreviewUiModel } from '@guitardsl/core/capo';
 import type { BeginnerPreviewUiModel } from '@guitardsl/core/beginnerMode';
@@ -147,6 +148,8 @@ export function activate(context: vscode.ExtensionContext) {
   let progressionRenderGeneration = 0;
   const currentLocale = resolveLocale(vscode.env.language);
   const msgs = getMessages(currentLocale);
+  let previewPreferences: PreviewPreferences = normalizePreviewPreferences(context.globalState.get<unknown>('guitardsl.previewPreferences.v1'));
+  let previewPreferencesWriteQueue: Promise<void> = Promise.resolve();
   const inspector = registerGuitarDslInspector(context, currentLocale);
   const visualEditingHost = new VisualEditingHostController();
   let variableSelectionName: string | undefined;
@@ -537,6 +540,7 @@ export function activate(context: vscode.ExtensionContext) {
       beginner: model.beginner as unknown as Readonly<Record<string, unknown>>,
       playback: model.playback as unknown as Readonly<Record<string, unknown>>,
       practiceGuide: model.practiceGuide as unknown as Readonly<Record<string, unknown>>,
+      preferences: { ...previewPreferences },
       restoreHints: model.restoreHints,
       ...(options.progressionPresentation ? { progressionPresentation: options.progressionPresentation } : {}),
       revision: ++previewSnapshotRevision
@@ -899,6 +903,14 @@ export function activate(context: vscode.ExtensionContext) {
             const action = accepted.action;
             const identity = accepted.identity as PreviewIdentity;
             const payload = action.payload ?? {};
+            if (action.command === 'preview.preferencesChanged' && isPreviewPreferences(payload)) {
+              previewPreferences = { ...payload };
+              const nextPreferences = { ...previewPreferences };
+              previewPreferencesWriteQueue = previewPreferencesWriteQueue.catch(() => undefined)
+                .then(() => context.globalState.update('guitardsl.previewPreferences.v1', nextPreferences));
+              await previewPreferencesWriteQueue;
+              return;
+            }
             if (action.command === 'preview.mode' && (payload.mode === 'normal' || payload.mode === 'edit' || payload.mode === 'practice')) {
               message = { command: 'previewUiModeRequest', mode: payload.mode, documentUri: identity.documentUri,
                 documentVersion: identity.documentVersion, previewGeneration: identity.previewGeneration,

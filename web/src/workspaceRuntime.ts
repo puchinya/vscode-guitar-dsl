@@ -15,7 +15,7 @@ import type { ProgressionBars, ProgressionCandidate, ProgressionTarget } from '@
 import { planProgressionEdit, type ProgressionEditOperation } from '@guitardsl/core/progressionSourceEdits';
 import { buildPreviewModel, buildProgressionAuditionPlaybackData } from '@guitardsl/ui/previewHtml';
 import { ProgressionAudioLeaseCoordinator, type ProgressionAudioStartMessage } from '@guitardsl/ui/progressionAudioLease';
-import type { InspectorTabId } from '@guitardsl/ui/vue/model/protocol';
+import type { InspectorTabId, PreviewPreferences } from '@guitardsl/ui/vue/model/protocol';
 import type { PageOrientation, PageSize } from '@guitardsl/pdf';
 import type { DocumentIdentity, DocumentSnapshot, StorageKind } from '@guitardsl/document';
 import { SourceEditorSurface } from './editor/sourceEditor';
@@ -38,6 +38,7 @@ import type { InspectorContextSnapshot, InspectorIdentity, InspectorSnapshot, Su
 import type { PreviewSnapshot } from '@guitardsl/ui/vue/model/protocol';
 import { getWorkspaceLogger } from './logging/workspaceLogger';
 import { createCorrelationId, type LogOperationContext, type SafeErrorCode, type SafeLogInput, type SafeOperation } from '@guitardsl/logging';
+import { DEFAULT_PREVIEW_PREFERENCES, isPreviewPreferences, normalizePreviewPreferences } from '@guitardsl/ui/vue/model/previewPreferences';
 
 type PreviewMode = 'normal' | 'edit' | 'practice';
 type InspectorTab = InspectorTabId;
@@ -123,6 +124,7 @@ interface AppState {
   progressionAuditionMode: 'chord' | 'bars' | 'melody' | 'song';
   progressionSide: 'A' | 'B';
   progressionSpeed: 50 | 75 | 100 | 125 | 150;
+  previewPreferences: PreviewPreferences;
   scoreSettingsSection: ScoreSettingsSectionId;
   audioCandidateId?: string;
   audioStatus: string;
@@ -369,6 +371,7 @@ const state: AppState = {
     rightDockPane: 'inspector', tutorialStepIndex: 0, tutorialChordOnlyCompleted: false, tutorialMelodyCompleted: false, aboutOpen: false,
     previewGeneration: 0,
     progressionBars: 4, progressionOperation: 'append', progressionAuditionMode: 'bars', progressionSide: 'B', progressionSpeed: 100,
+    previewPreferences: DEFAULT_PREVIEW_PREFERENCES,
   scoreSettingsSection: 'capo',
     audioStatus: '',
     splitRatio: 0.4, viewMode: 'split', explorerOpen: true, inspectorOpen: true,
@@ -1977,7 +1980,8 @@ function previewSnapshot(tab: OpenTab, score: ParsedScore): Omit<PreviewSnapshot
     continuousSvg: model.continuousSvg, labels: model.labels, pageSize: model.pageSize, orientation: model.orientation,
     mode: model.mode, canEdit: model.canEdit,
     visualBindings: model.visualBindings.map(binding => ({ ...binding })),
-    dimensions: { ...model.dimensions }, playback: { ...model.playback }, practiceGuide: { ...model.practiceGuide }
+    dimensions: { ...model.dimensions }, playback: { ...model.playback }, practiceGuide: { ...model.practiceGuide },
+    preferences: { ...state.previewPreferences }
   };
 }
 
@@ -1989,7 +1993,8 @@ function emptyPreviewSnapshot(generation: number): Omit<PreviewSnapshot, 'surfac
     labels: { settings: message.settings, pageSize: message.pageSize, orientation: message.orientation,
       portrait: message.portrait, landscape: message.landscape, playback: state.locale === 'ja' ? '再生' : 'Playback' },
     pageSize: state.pageSize, orientation: state.orientation, mode: 'normal', canEdit: false,
-    dimensions: {}, playback: { available: false, playing: false, locked: true }, practiceGuide: {}
+    dimensions: {}, playback: { available: false, playing: false, locked: true }, practiceGuide: {},
+    preferences: { ...state.previewPreferences }
   };
 }
 
@@ -2890,11 +2895,32 @@ function dispatchInspectorActionCurrent(action: SurfaceAction, identity: Inspect
       inspectorVariableError = undefined; renderInspector();
       return;
     case 'variables.jump': {
-      const line = Number(payload.line);
-      if (!Number.isInteger(line) || line < 0) return;
+      const name = typeof payload.name === 'string' ? payload.name : undefined;
+      const score = currentScore(tab.source, tab);
+      const definition = score?.letDefinitions?.find(item => item.name === name);
+      if (!definition) return;
+      let line = definition.line;
+      let startCol = definition.nameStartCol;
+      let endCol = definition.nameEndCol;
+      if (payload.line !== undefined || payload.startCol !== undefined || payload.endCol !== undefined) {
+        const requestedLine = Number(payload.line);
+        const requestedStartCol = Number(payload.startCol);
+        const requestedEndCol = Number(payload.endCol);
+        if (!Number.isSafeInteger(requestedLine) || !Number.isSafeInteger(requestedStartCol)
+          || !Number.isSafeInteger(requestedEndCol)) return;
+        const reference = definition.usageLocations.find(item => item.line === requestedLine
+          && item.startCol === requestedStartCol && item.endCol === requestedEndCol);
+        if (!reference) return;
+        line = reference.line;
+        startCol = reference.startCol;
+        endCol = reference.endCol;
+      }
+      if (!Number.isSafeInteger(line) || !Number.isSafeInteger(startCol) || !Number.isSafeInteger(endCol)) return;
       const lines = sourceEditor.getText().split('\n');
+      const targetLine = lines[line];
+      if (targetLine === undefined || startCol < 0 || endCol <= startCol || endCol > targetLine.length) return;
       const offset = lines.slice(0, line).reduce((total, value) => total + value.length + 1, 0);
-      sourceEditor.setSelection(offset, offset + (lines[line]?.length ?? 0));
+      sourceEditor.setSelection(offset + startCol, offset + endCol);
       return;
     }
     case 'settings.pageSize':
@@ -5661,9 +5687,16 @@ async function moveToDrive(tab = activeTab()): Promise<void> {
   if (resultMessage) showMessage(resultMessage.text, resultMessage.kind);
 }
 
-async function savePreferences(): Promise<void> {
-  try { await indexedDb.setValue('settings', 'web-preferences', { pageSize: state.pageSize, orientation: state.orientation, expandPageBreakRepeats: state.expandPageBreakRepeats, locale: state.locale, theme: state.theme, splitRatio: state.splitRatio }); }
-  catch { state.storageReady = false; renderStorageStatus(); }
+let preferenceSaveQueue: Promise<void> = Promise.resolve();
+function savePreferences(): Promise<void> {
+  const snapshot = { pageSize: state.pageSize, orientation: state.orientation,
+    expandPageBreakRepeats: state.expandPageBreakRepeats, locale: state.locale, theme: state.theme,
+    splitRatio: state.splitRatio, previewPreferences: { ...state.previewPreferences } };
+  preferenceSaveQueue = preferenceSaveQueue.catch(() => undefined).then(async () => {
+    try { await indexedDb.setValue('settings', 'web-preferences', snapshot); }
+    catch { state.storageReady = false; renderStorageStatus(); }
+  });
+  return preferenceSaveQueue;
 }
 
 async function loadPreferences(): Promise<void> {
@@ -5675,6 +5708,7 @@ async function loadPreferences(): Promise<void> {
     if (preferences.locale === 'en' || preferences.locale === 'ja') state.locale = preferences.locale;
     if (preferences.theme === 'system' || preferences.theme === 'light' || preferences.theme === 'dark') state.theme = preferences.theme;
     if (typeof preferences.splitRatio === 'number' && preferences.splitRatio >= 0.25 && preferences.splitRatio <= 0.75) state.splitRatio = preferences.splitRatio;
+    state.previewPreferences = normalizePreviewPreferences(preferences.previewPreferences);
   }
   const showDeveloperLog = await indexedDb.getValue<boolean>('settings', 'web-show-developer-log-v1').catch(() => undefined);
   if (typeof showDeveloperLog === 'boolean') state.showDeveloperLog = showDeveloperLog;
@@ -5891,6 +5925,12 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
     if (!inFlightLayoutAction && !settledAction) return;
     const tab = activeTab();
     if (!tab || !isCurrentPreviewIdentity(tab, identity)) return;
+    if (action.command === 'preview.preferencesChanged') {
+      if (!isPreviewPreferences(payload)) return;
+      state.previewPreferences = { ...payload };
+      void savePreferences();
+      return;
+    }
     if (action.command === 'preview.mode' && ['normal', 'edit', 'practice'].includes(String(payload.mode))) {
       void transitionPreviewUiMode(tab, payload.mode as PreviewMode, identity, postToFrame);
       return;

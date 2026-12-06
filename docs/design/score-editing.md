@@ -10,6 +10,7 @@
 - Related Issue: [Issue #135](https://github.com/puchinya/vscode-guitar-dsl/issues/135)
 - Related Issue: [Issue #158](https://github.com/puchinya/vscode-guitar-dsl/issues/158)
 - Related Issue: [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203)
+- Related Issue: [Issue #208](https://github.com/puchinya/vscode-guitar-dsl/issues/208)
 - Related specification: [Extension specification](../specs/extension.md), [GuitarDSL syntax specification](../specs/guitardsl-syntax.md)
 - System context: [Architecture](architecture.md)
 
@@ -40,6 +41,8 @@
 ### Shared editor presentation (Issue #203)
 
 The Web and VS Code hosts mount the same `packages/ui/` Vue SFC for the Chord Editor and shared Inspector sections. The component receives a discriminated session snapshot and emits typed commands; it owns only selection and draft presentation state. The Web Controller or Extension Host remains the single owner of document identity, revision, session generation, source edits, and persistence. An unrelated snapshot must patch the existing component tree without losing valid focus, scroll, input, or draft state. A changed target or revision invalidates the relevant draft under the existing contract. Apply remains one host-revalidated source edit and one undo step.
+
+Issue #208 also restores Preview and Practice Guide state in the same shared Vue boundary. Guide controls report only presentation preferences; they do not write the DSL or alter the source revision. Inspector settings/progression sessions and Chord Editor draft/save ownership stay in their existing Host controllers. Compatibility verification must exercise those production surfaces in Web and VS Code so Preview preference restoration cannot bypass their identity, draft, focus, or one-undo boundaries.
 
 ### エディターとの保存境界
 

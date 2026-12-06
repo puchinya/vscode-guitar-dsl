@@ -86,12 +86,7 @@ function cancel(): void {
 }
 
 function jump(): void {
-  const item = selectedReference.value;
-  if (item && selected.value) emit('action', { command: 'variables.jump', payload: { name: selected.value.name,
-    line: item.line, startCol: item.startCol, endCol: item.endCol } });
-  else if (selected.value) emit('action', { command: 'variables.jump', payload: {
-    line: selected.value.line, startCol: selected.value.nameStartCol, endCol: selected.value.nameEndCol
-  } });
+  if (selected.value) emit('action', { command: 'variables.jump', payload: { name: selected.value.name } });
 }
 
 function selectDefinition(item: VariableDefinitionSnapshot): void {

@@ -55,6 +55,11 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
       send,
       subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       getState() { return currentSnapshot; },
+      getPreferences() { return currentSnapshot?.preferences; },
+      setPreferences(preferences) {
+        if (!currentSnapshot) return;
+        currentSnapshot = { ...currentSnapshot, preferences };
+      },
       setState(snapshot) {
         currentSnapshot = snapshot;
         currentSurfaceEpoch = snapshot.surfaceEpoch;
