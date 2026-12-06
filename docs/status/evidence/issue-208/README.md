@@ -20,6 +20,11 @@ This directory records the approved baseline (`8815ffec81c861b05ba35e3712a01c875
 - The Issue #208 Web and VS Code tests reload or reopen Preview and verify persisted display mode, count-in, metronome, speed, Follow, and Guide preferences. They also verify that transport position, Practice UI mode, loop range, and transient overlay state reset.
 - `preview-vscode-inspector-audio-playing.png` is the 800 × 900 capture from `ED-08 Inspector Play starts local audio after locking Preview and Stop releases the lease`. That capture-enabled VS Code run passed (1/1); the full `npm test` run leaves this capture-gated test pending by design. The targeted run verified local playback, Preview lock/cursor clearing, and lease release after Stop.
 
+## Full-suite verification (2026-12-06)
+
+- The latest local `npm test` run completed Help/AI/legal checks, root unit tests (1,152/1,152), VS Code E2E (142 passed / 6 capture-gated pending), and Web unit tests (117/117). Web E2E finished with 379 passing and one WebKit timeout in the existing Google Picker delayed-account-switch test: the `Connect to Google Drive` menu item did not appear within 30 seconds. Running that exact WebKit test alone passed (1/1). The full `npm test` command therefore exited nonzero; this record does not treat it as a full-suite pass.
+- The Browser `AudioContext` type fix passed `npm run typecheck --workspace web`. On pushed commit `104c5f1`, GitHub `agent-required-check`, Chromium E2E (190/190), production PWA E2E (3/3), WebKit E2E (190/190), and Safari smoke passed. Cloudflare artifact validation passed; deployment jobs were skipped for this PR.
+
 ## Limits and interpretation
 
 The Web full-frame raster comparison reports 20.01% non-identical pixels (mean absolute RGB difference 9.55/255) after cropping to 589 × 594. Its two host templates rasterize score content at slightly different CSS widths. The VS Code full-frame raster comparison reports 13.23% non-identical pixels (mean absolute RGB difference 2.45/255) at matching 423 × 699 dimensions. Neither raster comparison is a pixel-equality pass; the exact SVG attributes and measured bounds are the geometry evidence. Audio uses a deterministic fake clock for rendering and scheduling assertions. Physical audio output, speaker latency, and device behavior are not verified.
