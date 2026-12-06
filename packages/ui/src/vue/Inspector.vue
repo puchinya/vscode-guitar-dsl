@@ -37,7 +37,10 @@ let pendingResume: Promise<boolean> = Promise.resolve(false);
 let completionTimer: ReturnType<typeof setTimeout> | undefined;
 const activeNodes = new Set<{ oscillator: OscillatorNode; gain: GainNode }>();
 const audioContextConstructor = (): typeof AudioContext | undefined => {
-  const browserWindow = window as Window & { webkitAudioContext?: typeof AudioContext };
+  const browserWindow = window as Window & {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
   return browserWindow.AudioContext || browserWindow.webkitAudioContext;
 };
 const audioLabels = computed(() => props.snapshot.labels ?? {});
