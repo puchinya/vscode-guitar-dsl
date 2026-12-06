@@ -189,6 +189,16 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
     const base = { generation: this.generation, documentUri: uri, documentVersion: version,
       sessionUri: uri, sessionVersion: version, ...(sessionGeneration === undefined ? {} : { sessionGeneration }) };
     const payload = action.payload ?? {};
+    if (action.command === 'progression.audioAck') {
+      const command = payload.command;
+      const leaseId = payload.leaseId;
+      const requestId = payload.requestId;
+      if ((command === 'progressionAudioStarted' || command === 'progressionAudioStopped' || command === 'progressionAudioFailed')
+        && typeof leaseId === 'string' && leaseId.length > 0 && typeof requestId === 'string' && requestId.length > 0) {
+        await this.handleMessage({ command, leaseId, requestId });
+      }
+      return;
+    }
     if (action.command === 'variables.apply' && context.kind === 'variables') {
       const draft = variablesDraftFromOperation(payload.operation);
       if (!draft) return;
@@ -235,6 +245,9 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
       const command = commands[action.command.slice('progression.'.length)];
       if (command) message = { ...base, sessionGeneration, command,
         selectedCandidateId: context.selectedCandidateId,
+        ...(action.command === 'progression.play' ? {
+          requestId: payload.requestId, userGesture: payload.userGesture, audioReady: payload.audioReady
+        } : {}),
         ...(action.command.endsWith('.bars') ? { bars: payload.value } : {}),
         ...(action.command.endsWith('.operation') ? { operation: payload.value } : {}),
         ...(action.command.endsWith('.select') ? { candidateId: payload.id, selectedCandidateId: payload.id } : {}),
@@ -396,6 +409,8 @@ function inspectorLabels(messages: ReturnType<typeof getMessages>, locale: Suppo
     auditionMode: messages.uiProgressionAuditionMode, speed: messages.uiProgressionSpeed,
     side: locale === 'ja' ? '比較' : 'Side', audition: messages.uiProgressionAudition,
     play: messages.uiProgressionAudition, stop: messages.uiStop,
+    audioStarting: messages.uiProgressionAudioStarting, audioPlaying: messages.uiProgressionAudioPlaying,
+    audioStopped: messages.uiProgressionAudioStopped, audioUnavailable: messages.uiProgressionAudioUnavailable,
     settingsApply: settings.apply, settingsClose: settings.close,
     settingsCurrentCapo: settings.currentCapo, settingsSelectedCapo: settings.selectedCapo,
     settingsRecommendedCapo: settings.recommendedCapo, settingsCurrentVocabulary: settings.currentVocabulary,

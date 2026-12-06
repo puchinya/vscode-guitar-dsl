@@ -2895,10 +2895,27 @@ function dispatchInspectorActionCurrent(action: SurfaceAction, identity: Inspect
       inspectorVariableError = undefined; renderInspector();
       return;
     case 'variables.jump': {
-      const line = Number(payload.line);
-      const startCol = Number(payload.startCol);
-      const endCol = Number(payload.endCol);
-      if (!Number.isSafeInteger(line) || line < 0 || !Number.isSafeInteger(startCol) || !Number.isSafeInteger(endCol)) return;
+      const name = typeof payload.name === 'string' ? payload.name : undefined;
+      const score = currentScore(tab.source, tab);
+      const definition = score?.letDefinitions?.find(item => item.name === name);
+      if (!definition) return;
+      let line = definition.line;
+      let startCol = definition.nameStartCol;
+      let endCol = definition.nameEndCol;
+      if (payload.line !== undefined || payload.startCol !== undefined || payload.endCol !== undefined) {
+        const requestedLine = Number(payload.line);
+        const requestedStartCol = Number(payload.startCol);
+        const requestedEndCol = Number(payload.endCol);
+        if (!Number.isSafeInteger(requestedLine) || !Number.isSafeInteger(requestedStartCol)
+          || !Number.isSafeInteger(requestedEndCol)) return;
+        const reference = definition.usageLocations.find(item => item.line === requestedLine
+          && item.startCol === requestedStartCol && item.endCol === requestedEndCol);
+        if (!reference) return;
+        line = reference.line;
+        startCol = reference.startCol;
+        endCol = reference.endCol;
+      }
+      if (!Number.isSafeInteger(line) || !Number.isSafeInteger(startCol) || !Number.isSafeInteger(endCol)) return;
       const lines = sourceEditor.getText().split('\n');
       const targetLine = lines[line];
       if (targetLine === undefined || startCol < 0 || endCol <= startCol || endCol > targetLine.length) return;

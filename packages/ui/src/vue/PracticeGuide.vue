@@ -58,10 +58,12 @@ let resizeObserver: ResizeObserver | undefined;
 let layoutFrame = 0;
 let bankLayerSequence = 0;
 let pageHidden = false;
+let instantProjectionPending = false;
 let lastProjection: { occurrencePosition: number; pageIndex: number; currentBank: BankId } | undefined;
 const fadeFrames: Partial<Record<BankId, number>> = {};
 const fadeTimers: Partial<Record<BankId, number>> = {};
 const fadeIds: Partial<Record<BankId, number>> = {};
+const staticSvgCache = new WeakMap<object, Map<string, string>>();
 const occurrences = computed(() => Array.isArray(props.model.compactOccurrences)
   ? props.model.compactOccurrences as readonly CompactOccurrence[] : []);
 const projections = computed(() => props.model.compactProjections as Readonly<Record<string, readonly GuideProjection[]>> | undefined);
@@ -192,18 +194,21 @@ function reconcileBanks(): void {
   if (pageHidden) {
     cancelFades(true);
     lastProjection = undefined;
+    instantProjectionPending = false;
     return;
   }
   const frame = projection.value;
   if (!frame || occurrences.value.length === 0) {
     cancelFades(true);
     lastProjection = undefined;
+    instantProjectionPending = false;
     return;
   }
   const occurrencePosition = props.playing ? playbackOccurrenceIndex.value : startOccurrence.value;
   const previous = lastProjection;
+  const forceInstant = instantProjectionPending;
   const fadeRunning = fadeIds.left !== undefined || fadeIds.right !== undefined;
-  if (fadeRunning && previous && frame.pageIndex === previous.pageIndex && frame.currentBank === previous.currentBank) {
+  if (!forceInstant && fadeRunning && previous && frame.pageIndex === previous.pageIndex && frame.currentBank === previous.currentBank) {
     lastProjection = { occurrencePosition, pageIndex: frame.pageIndex, currentBank: frame.currentBank };
     return;
   }
@@ -211,7 +216,7 @@ function reconcileBanks(): void {
     && occurrencePosition === previous.occurrencePosition + 1 && frame.pageIndex === previous.pageIndex + 1);
   const reducedMotion = typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const animate = sequentialBoundary && !reducedMotion;
+  const animate = sequentialBoundary && !reducedMotion && !forceInstant;
   const occurrence = occurrences.value[occurrencePosition];
   const effectiveBpm = Number(occurrence?.tempoBpm) * Math.max(0.25, Math.min(2, props.speed || 1));
   const duration = animate
@@ -223,10 +228,22 @@ function reconcileBanks(): void {
   setBank('left', leftItems.value, outgoingBank === 'left', duration);
   setBank('right', rightItems.value, outgoingBank === 'right', duration);
   lastProjection = { occurrencePosition, pageIndex: frame.pageIndex, currentBank: frame.currentBank };
+  instantProjectionPending = false;
 }
 function renderMeasure(item: CompactOccurrence): string {
-  return renderPracticeGuideOccurrenceSvg(layoutMetrics.value, item, slotWidth.value, props.position, props.active,
-    props.overlayVisible, props.currentOccurrenceIndex);
+  const layout = layoutMetrics.value;
+  let cache = staticSvgCache.get(layout);
+  if (!cache) {
+    cache = new Map<string, string>();
+    staticSvgCache.set(layout, cache);
+  }
+  const key = `${item.occurrenceIndex}:${slotWidth.value}`;
+  let rendered = cache.get(key);
+  if (rendered === undefined) {
+    rendered = renderPracticeGuideOccurrenceSvg(layout, item, slotWidth.value, 0, false, false, undefined);
+    cache.set(key, rendered);
+  }
+  return rendered;
 }
 function updatePlaybackHighlights(): void {
   const root = panel.value;
@@ -237,6 +254,10 @@ function updatePlaybackHighlights(): void {
     if (item && svg) updatePracticeGuideOccurrencePlayback(svg, item, selectedGrid.value, props.position, props.active,
       props.overlayVisible, props.currentOccurrenceIndex);
   }
+}
+function hidePlaybackCursors(): void {
+  panel.value?.querySelectorAll<SVGLineElement>('.practice-guide-compact-playhead')
+    .forEach(playhead => playhead.setAttribute('hidden', ''));
 }
 function setGuideState(): void {
   emit('stateChange', { collapsed: collapsed.value, melodyVisible: melodyVisible.value,
@@ -336,14 +357,22 @@ watch([() => props.position, () => props.currentOccurrenceIndex, () => props.pla
   () => props.overlayVisible, () => props.active], () => {
   if (props.active && props.overlayVisible) reprojectCurrentOccurrence();
 });
-watch([() => props.seekRevision, () => props.overlayVisible], () => {
-  if (props.active && props.overlayVisible) reprojectCurrentOccurrence();
-});
-watch(() => props.reprojectionRevision, () => {
-  if (props.active) reprojectCurrentOccurrence();
-});
+function requestInstantProjection(reprojectHiddenOverlay = false): void {
+  cancelFades();
+  instantProjectionPending = true;
+  if (props.active && (props.overlayVisible || reprojectHiddenOverlay)) reprojectCurrentOccurrence();
+  void nextTick(() => { reconcileBanks(); updatePlaybackHighlights(); });
+}
+watch(() => props.seekRevision, () => requestInstantProjection(), { flush: 'sync' });
+watch(() => props.reprojectionRevision, () => requestInstantProjection(true), { flush: 'sync' });
+watch(() => props.position, (value, previous) => {
+  if (value < previous - 0.000001) requestInstantProjection();
+}, { flush: 'sync' });
+watch([() => props.active, () => props.overlayVisible], ([active, overlayVisible]) => {
+  if (!active || !overlayVisible) hidePlaybackCursors();
+}, { flush: 'sync' });
 watch([() => props.position, () => props.active, () => props.overlayVisible, () => props.currentOccurrenceIndex,
-  currentOccurrence, selectedGrid, layoutMetrics], async () => {
+  currentOccurrence, selectedGrid, layoutMetrics, leftLayers, rightLayers], async () => {
   await nextTick();
   updatePlaybackHighlights();
 }, { flush: 'post' });

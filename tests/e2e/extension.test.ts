@@ -618,6 +618,133 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     });
   });
 
+  test('Issue #208 Practice Guide preserves live SVG nodes and cancels bank fades on Seek in VS Code Preview', async function () {
+    this.timeout(90000);
+    await withWorkbenchSnapshotRestored(async () => {
+      const source = ['title: Issue 208 stable Guide SVG', 'time: 4/4', 'bpm: 120', '[Verse]',
+        ...Array.from({ length: 8 }, () => 'C | G | Am | F |')].join('\n');
+      const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+      await showAndFocus(doc);
+      await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+      await waitForPreviewDocument();
+      await setPreviewPracticeEnabled(true);
+      await settle(150);
+      const waitForPreviewWebview = async (expression: string, message: string): Promise<void> => {
+        for (let attempt = 0; attempt < 80; attempt++) {
+          if (await evaluatePreviewWebview<boolean>(expression)) return;
+          await settle(20);
+        }
+        assert.fail(message);
+      };
+      const playback = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify(JSON.parse(document.getElementById('playback-data').textContent || '{}'))`)) as {
+        occurrences: Array<{ occurrenceIndex: number; startSeconds: number }>;
+      };
+      assert.strictEqual(playback.occurrences.length, 32);
+      await evaluatePreviewWebview<void>(`(() => {
+        let activeContext;
+        class Parameter { value = 0; setValueAtTime(value) { this.value = value; } linearRampToValueAtTime(value) { this.value = value; } cancelScheduledValues() {} }
+        class AudioNode { onended = null; frequency = new Parameter(); gain = new Parameter(); connect() {} disconnect() {} start() {} stop() { this.onended?.(); } }
+        class TestAudioContext {
+          currentTime = 0; state = 'running'; sampleRate = 44100; destination = {};
+          constructor() { activeContext = this; }
+          createGain() { return new AudioNode(); } createOscillator() { return new AudioNode(); }
+          createBufferSource() { return new AudioNode(); } createBuffer(_channels, length) { return { getChannelData: () => new Float32Array(length) }; }
+          resume() { this.state = 'running'; return Promise.resolve(); } close() { this.state = 'closed'; return Promise.resolve(); }
+        }
+        Object.defineProperty(window, 'AudioContext', { configurable: true, value: TestAudioContext });
+        window.__issue208AdvanceGuideClock = currentTime => { if (activeContext) activeContext.currentTime = currentTime; return activeContext?.currentTime ?? null; };
+      })()`);
+      const seekTo = async (position: number): Promise<void> => evaluatePreviewWebview<void>(`(() => {
+        const input = document.getElementById('playback-seek');
+        input.value = ${JSON.stringify(String(position))};
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      const advanceClock = async (currentTime: number): Promise<void> => {
+        await evaluatePreviewWebview<void>(`window.__issue208AdvanceGuideClock(${currentTime})`);
+        await settle(24);
+      };
+      const pairOccurrence = async (): Promise<number> => evaluatePreviewWebview<number>(
+        `Number(document.getElementById('practice-guide-pair-page').dataset.guideOccurrenceIndex)`);
+      const waitForOccurrence = async (expected: number): Promise<void> => {
+        for (let attempt = 0; attempt < 80; attempt++) {
+          if (await pairOccurrence() === expected) return;
+          await settle(20);
+        }
+        assert.strictEqual(await pairOccurrence(), expected, `Guide reaches playback occurrence ${expected}`);
+      };
+      const waitForFade = async (expected: number): Promise<void> => {
+        await waitForOccurrence(expected);
+        for (let attempt = 0; attempt < 80; attempt++) {
+          if (await evaluatePreviewWebview<number>(`document.querySelectorAll('.practice-guide-bank-content[aria-hidden="true"]').length`) > 0) return;
+          await settle(10);
+        }
+        assert.fail(`normal sequential playback should start a bank fade at occurrence ${expected}`);
+      };
+      const assertNoOutgoing = async (expected: number): Promise<void> => {
+        await waitForOccurrence(expected);
+        await settle(40);
+        assert.strictEqual(await evaluatePreviewWebview<number>(`document.querySelectorAll('.practice-guide-bank-content[aria-hidden="true"]').length`), 0,
+          `explicit seek to occurrence ${expected} removes every outgoing bank layer`);
+        assert.strictEqual(await evaluatePreviewWebview<number>(`document.querySelectorAll('.practice-guide-bank-content').length`), 2,
+          'the two target banks commit synchronously with one visible layer each');
+      };
+
+      await seekTo(playback.occurrences[0]!.startSeconds + 0.05);
+      await clickPreviewElement('#btn-play');
+      await waitForPreviewWebview(`document.getElementById('btn-pause').disabled === false`, 'Guide transport starts');
+      await evaluatePreviewWebview<void>(`(() => {
+        const card = document.querySelector('.practice-guide-compact-measure.is-current');
+        const svg = card.querySelector('.practice-guide-compact-svg');
+        const playhead = svg.querySelector('.practice-guide-compact-playhead');
+        window.__issue208GuideNodes = { card, svg, playhead, x: playhead.getAttribute('x1') };
+      })()`);
+      const initialX = Number(await evaluatePreviewWebview<string>(`window.__issue208GuideNodes.x`));
+      const positions: number[] = [];
+      for (const audioTime of [0.1, 0.25, 0.4]) {
+        await advanceClock(audioTime);
+        const state = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
+          const refs = window.__issue208GuideNodes;
+          const card = document.querySelector('.practice-guide-compact-measure.is-current');
+          const svg = card?.querySelector('.practice-guide-compact-svg');
+          const playhead = svg?.querySelector('.practice-guide-compact-playhead');
+          return { sameCard: card === refs.card, sameSvg: svg === refs.svg, samePlayhead: playhead === refs.playhead,
+            x: Number(playhead?.getAttribute('x1')) };
+        })())`));
+        assert.deepStrictEqual([state.sameCard, state.sameSvg, state.samePlayhead], [true, true, true],
+          'playback ticks preserve the same Guide card, SVG and playhead nodes');
+        positions.push(state.x);
+      }
+      assert.ok(new Set([initialX, ...positions]).size > 2, `playhead geometry advances in place: ${JSON.stringify([initialX, ...positions])}`);
+
+      let audioTime = 0.4;
+      for (const target of [1, 2]) {
+        const targetTime = playback.occurrences[target]!.startSeconds + 0.05 - playback.occurrences[0]!.startSeconds;
+        while (audioTime < targetTime) {
+          audioTime = Math.min(targetTime, audioTime + 0.08);
+          await advanceClock(audioTime);
+        }
+        if (target === 2) await waitForFade(target);
+        else await waitForOccurrence(target);
+      }
+      await seekTo(playback.occurrences[3]!.startSeconds + 0.05);
+      await assertNoOutgoing(3);
+      assert.strictEqual(await evaluatePreviewWebview<string>(`document.querySelector('.practice-guide-compact-measure.is-current').dataset.guideOccurrenceIndex`), '3');
+
+      const nextTime = audioTime + playback.occurrences[4]!.startSeconds + 0.05 - (playback.occurrences[3]!.startSeconds + 0.05);
+      audioTime = playback.occurrences[2]!.startSeconds + 0.05 - playback.occurrences[0]!.startSeconds;
+      while (audioTime < nextTime) {
+        audioTime = Math.min(nextTime, audioTime + 0.08);
+        await advanceClock(audioTime);
+      }
+      await waitForFade(4);
+      await seekTo(playback.occurrences[6]!.startSeconds + 0.05);
+      await assertNoOutgoing(6);
+      assert.strictEqual(await evaluatePreviewWebview<string>(`document.getElementById('practice-guide-compact-range').textContent.trim()`), '7–10/32');
+      assert.strictEqual(doc.getText(), source, 'Guide playback and Seek do not edit the GuitarDSL source');
+    });
+  });
+
   test('Issue #164 compact SVG lanes fit four measure slots, continuation waves follow the guide grid, and pages navigate without seeking', async function () {
     this.timeout(120000);
     await withWorkbenchSnapshotRestored(async () => {
@@ -2893,6 +3020,18 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         await waitForPreviewDocument();
         await setPreviewPracticeEnabled(true);
         await setPreviewWebviewViewportWidth(400);
+        // The compact Guide start occurrence is a persisted preference shared by this test host.
+        // Return this new score to its first page so the assertions are independent of prior cases.
+        for (let attempt = 0; attempt < 100; attempt++) {
+          const previousDisabled = await evaluatePreviewWebview<boolean>(
+            "document.getElementById('practice-guide-compact-previous').disabled");
+          if (previousDisabled) break;
+          await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-previous').click()");
+          await settle(55);
+        }
+        assert.match(await evaluatePreviewWebview<string>(
+          "document.getElementById('practice-guide-compact-range').textContent.trim()"), /^1–4\//u,
+        'the test fixture starts from its first Guide page regardless of the persisted page preference');
         await settle(150);
       };
       const readPage = async () => {
@@ -2911,6 +3050,8 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           return { range: document.getElementById('practice-guide-compact-range').textContent.trim(),
             nextDisabled: document.getElementById('practice-guide-compact-next').disabled,
             previousDisabled: document.getElementById('practice-guide-compact-previous').disabled,
+            playDisabled: document.getElementById('btn-play')?.disabled ?? null,
+            stopDisabled: document.getElementById('btn-stop')?.disabled ?? null,
             seek: document.getElementById('playback-seek').value, slotWidth: stage.clientWidth / 4,
             occurrences, cards: cards.map(item => ({ order: Number(item.dataset.guidePlaybackPosition),
               measure: Number(item.dataset.guideMeasureIndex), verse: Number(item.dataset.guideLyricVerse) }))
@@ -3055,8 +3196,9 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         'the size check includes hidden source events from both lyric verses');
       await evaluatePreviewWebview<void>("document.getElementById('practice-guide-compact-previous').click()");
       await settle(120);
-      assert.strictEqual(await evaluatePreviewWebview<string>("document.getElementById('practice-guide-compact-range').textContent.trim()"), '1–4/8',
-        'the test restores the initial playback page after the lyric verse comparison');
+      const versePrevious = await readPage();
+      assert.strictEqual(versePrevious.range, '1–4/8',
+        `the test restores the initial playback page after the lyric verse comparison: ${JSON.stringify(versePrevious)}`);
     });
   });
 
@@ -7187,13 +7329,18 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     await showAndFocus(doc);
     await vscode.commands.executeCommand('guitardsl.editChordDiagram', doc.uri, 'C');
     await evaluateChordWebview<void>(`(() => {
-      document.querySelector('#grid [data-action="cell"][data-s="0"][data-f="2"]').click();
+      const click = selector => {
+        const target = document.querySelector(selector);
+        if (!target) throw new Error('Missing Chord Editor target: ' + selector);
+        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      };
+      click('#grid [data-action="cell"][data-s="0"][data-f="2"]');
       document.querySelector('[data-tool="finger"]').click();
       document.querySelector('#finger-picker [data-finger="2"]').click();
-      document.querySelector('#grid [data-action="cell"][data-s="0"][data-f="2"]').click();
+      click('#grid [data-action="cell"][data-s="0"][data-f="2"]');
       document.querySelector('[data-tool="barre"]').click();
-      document.querySelector('#grid [data-action="cell"][data-s="1"][data-f="3"]').click();
-      document.querySelector('#grid [data-action="cell"][data-s="4"][data-f="3"]').click();
+      click('#grid [data-action="cell"][data-s="1"][data-f="3"]');
+      click('#grid [data-action="cell"][data-s="4"][data-f="3"]');
       const name = document.getElementById('chord-name');
       name.value = 'Dm'; name.dispatchEvent(new Event('input', { bubbles: true }));
       const label = document.getElementById('chord-label');

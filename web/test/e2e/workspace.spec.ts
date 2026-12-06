@@ -1013,6 +1013,109 @@ test('Issue #208 transport controls and Guide reprojection follow explicit state
   await expect(preview.locator('.playback-highlight, .playback-playhead')).toHaveCount(0);
 });
 
+test('Issue #208 Practice Guide keeps SVG nodes stable and projects seeks without a bank fade in Web Preview', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?welcome=1');
+  await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+  await waitForInitialPreviewToSettle(page);
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const source = ['title: Issue 208 stable Guide SVG', '', '[Verse]', ...Array.from({ length: 8 }, () => 'C | G | Am | F |')].join('\n') + '\n';
+  await editor.fill(source);
+  await waitForInitialPreviewToSettle(page);
+  const preview = page.frameLocator('#score-frame');
+  await preview.locator('#preview-mode-select').selectOption('practice');
+  const playback = await preview.locator('#playback-data').evaluate(element => JSON.parse(element.textContent || '{}') as {
+    occurrences: Array<{ occurrenceIndex: number; startSeconds: number }>;
+  });
+  expect(playback.occurrences).toHaveLength(32);
+  const guide = preview.locator('#practice-guide-panel');
+  const seekTo = async (position: number): Promise<void> => preview.locator('#playback-seek').evaluate((element, value) => {
+    const input = element as HTMLInputElement;
+    input.value = String(value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, position);
+  const advanceClock = async (currentTime: number): Promise<void> => {
+    await page.locator('#score-frame').evaluate((frame, value) => {
+      frame.contentWindow?.postMessage({ channel: 'guitardsl-test-audio-clock', currentTime: value }, '*');
+    }, currentTime);
+    await page.waitForTimeout(24);
+  };
+  await seekTo(playback.occurrences[0]!.startSeconds + 0.05);
+  await preview.locator('#btn-play').click();
+  await expect(preview.locator('#btn-pause')).toBeEnabled();
+  await expect(guide.locator('.practice-guide-compact-playhead:not([hidden])')).toHaveCount(1);
+  await guide.evaluate(panel => {
+    const card = panel.querySelector('.practice-guide-compact-measure.is-current')!;
+    const svg = card.querySelector('.practice-guide-compact-svg')!;
+    const playhead = svg.querySelector('.practice-guide-compact-playhead')!;
+    const win = panel.ownerDocument.defaultView as Window & { __issue208GuideNodes?: { card: Element; svg: Element; playhead: Element; x: string } };
+    win.__issue208GuideNodes = { card, svg, playhead, x: playhead.getAttribute('x1')! };
+  });
+  const initialX = await guide.evaluate(panel => {
+    const win = panel.ownerDocument.defaultView as Window & { __issue208GuideNodes?: { x: string } };
+    return Number(win.__issue208GuideNodes?.x);
+  });
+  const positionXs: number[] = [];
+  for (const currentTime of [0.1, 0.25, 0.4]) {
+    await advanceClock(currentTime);
+    const sample = await guide.evaluate(panel => {
+      const win = panel.ownerDocument.defaultView as Window & { __issue208GuideNodes?: { card: Element; svg: Element; playhead: Element } };
+      const refs = win.__issue208GuideNodes!;
+      const card = panel.querySelector('.practice-guide-compact-measure.is-current');
+      const svg = card?.querySelector('.practice-guide-compact-svg');
+      const playhead = svg?.querySelector('.practice-guide-compact-playhead');
+      return { sameCard: card === refs.card, sameSvg: svg === refs.svg, samePlayhead: playhead === refs.playhead,
+        x: Number(playhead?.getAttribute('x1')) };
+    });
+    expect(sample, 'playback ticks update the existing card, SVG and playhead nodes').toMatchObject({
+      sameCard: true, sameSvg: true, samePlayhead: true
+    });
+    positionXs.push(sample.x);
+  }
+  expect(new Set([initialX, ...positionXs]).size).toBeGreaterThan(2);
+
+  const waitForFade = async (occurrenceIndex: number): Promise<void> => {
+    await expect.poll(async () => Number(await guide.locator('#practice-guide-pair-page').getAttribute('data-guide-occurrence-index')),
+      { timeout: 5000 }).toBe(occurrenceIndex);
+    await expect.poll(async () => guide.locator('.practice-guide-bank-content[aria-hidden="true"]').count(),
+      { timeout: 5000 }).toBeGreaterThan(0);
+  };
+  const clearOutgoing = async (occurrenceIndex: number): Promise<void> => {
+    await expect.poll(async () => Number(await guide.locator('#practice-guide-pair-page').getAttribute('data-guide-occurrence-index')),
+      { timeout: 5000 }).toBe(occurrenceIndex);
+    await expect(guide.locator('.practice-guide-bank-content[aria-hidden="true"]')).toHaveCount(0);
+    await expect(guide.locator('.practice-guide-bank-content')).toHaveCount(2);
+  };
+  let audioTime = 0.4;
+  for (const target of [1, 2]) {
+    const targetTime = playback.occurrences[target]!.startSeconds + 0.05;
+    while (audioTime < targetTime - playback.occurrences[0]!.startSeconds) {
+      audioTime = Math.min(targetTime - playback.occurrences[0]!.startSeconds, audioTime + 0.08);
+      await advanceClock(audioTime);
+    }
+    if (target === 2) await waitForFade(target);
+    else await expect.poll(async () => Number(await guide.locator('#practice-guide-pair-page').getAttribute('data-guide-occurrence-index'))).toBe(target);
+  }
+  await seekTo(playback.occurrences[3]!.startSeconds + 0.05);
+  await clearOutgoing(3);
+  await expect(guide.locator('.practice-guide-compact-measure.is-current')).toHaveAttribute('data-guide-occurrence-index', '3');
+
+  const secondFadeTarget = playback.occurrences[4]!.startSeconds + 0.05;
+  const nextAudioTime = audioTime + secondFadeTarget - (playback.occurrences[3]!.startSeconds + 0.05);
+  audioTime = playback.occurrences[2]!.startSeconds + 0.05;
+  while (audioTime < nextAudioTime) {
+    audioTime = Math.min(nextAudioTime, audioTime + 0.08);
+    await advanceClock(audioTime);
+  }
+  await waitForFade(4);
+  await seekTo(playback.occurrences[6]!.startSeconds + 0.05);
+  await clearOutgoing(6);
+  await expect(guide.locator('#practice-guide-compact-range')).toHaveText('7–10/32');
+  expect(await readEditorSource(page)).toBe(source);
+});
+
 test('Issue #208 preserves repeated occurrence selection and commits Practice loops atomically in Web Preview', async ({ page }) => {
   await installFakeAudio(page);
   await page.goto('/?welcome=1');
@@ -9539,6 +9642,30 @@ test('edits and renames let variables through the same shared Inspector controls
   await page.locator('#variables-apply').click();
   await expect.poll(() => readEditorSource(page)).not.toContain('let unused = 4.d');
   await expectEditorSource(page, /let pulse = 4\.d 4\.d/);
+});
+
+test('clones a let variable and detaches one reference through the Web Inspector', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const source = 'let riff = 4.d 4.d\n| C $riff |\n| G $riff |\n';
+  await editor.fill(source);
+  await page.getByRole('tab', { name: 'Variables' }).click();
+  await expect(page.locator('#variables-list button')).toHaveText('riff');
+  await page.getByRole('button', { name: 'riff', exact: true }).click();
+
+  await page.locator('#variables-operation').selectOption('clone');
+  await page.locator('#variables-name').fill('riffCopy');
+  await page.locator('#variables-apply').click();
+  await expect.poll(() => readEditorSource(page)).toContain('let riffCopy = 4.d 4.d');
+  await expectEditorSource(page, /\| C \$riff \|\n\| G \$riff \|/u);
+
+  await page.getByRole('button', { name: 'riff', exact: true }).click();
+  await page.locator('#variables-operation').selectOption('detachLocal');
+  await expect(page.locator('#variables-reference')).toBeEnabled();
+  await page.locator('#variables-apply').click();
+  await expect.poll(() => readEditorSource(page)).toContain('| C 4.d 4.d |');
+  await expectEditorSource(page, /let riffCopy = 4\.d 4\.d[\s\S]*\| C 4\.d 4\.d \|\n\| G \$riff \|/u);
 });
 
 test('opens the shared chord diagram editor from a Preview diagram', async ({ page }) => {

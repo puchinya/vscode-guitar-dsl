@@ -45,8 +45,8 @@
   },
   "rasterDifference": {
     "comparisonSize": { "width": 589, "height": 594 },
-    "nonIdenticalPixelPercent": 20.15,
-    "meanAbsoluteRgbDeltaOutOf255": 9.5597,
+    "nonIdenticalPixelPercent": 20.01,
+    "meanAbsoluteRgbDeltaOutOf255": 9.5540,
     "interpretation": "Not a pixel-identical result. Use the screenshots for visual inspection and the exact SVG attribute comparison for overlay geometry."
   },
   "vscodeWebviewComparison": {
@@ -79,7 +79,7 @@
   },
   "frameTrace": {
     "file": "preview-web-overlay-frames.json",
-    "samples": 34,
+    "samples": 45,
     "distinctPlayheadPositions": 6
   },
   "vscodeFrameTrace": {
