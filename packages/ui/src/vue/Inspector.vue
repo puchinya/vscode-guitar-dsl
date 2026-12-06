@@ -51,7 +51,14 @@ function setAudioState(state: 'idle' | 'starting' | 'playing', status = ''): voi
 }
 
 function sendAudioAcknowledgement(command: string, leaseId: string, requestId: string): void {
-  if (leaseId && requestId) emit('action', { command: 'progression.audioAck', payload: { command, leaseId, requestId } });
+  if (!leaseId || !requestId) return;
+  const message = { command, leaseId, requestId };
+  if (props.playbackOwner === 'vscode') {
+    (window as Window & { guitarDslPostHostMessage?: (value: unknown) => unknown })
+      .guitarDslPostHostMessage?.(message);
+    return;
+  }
+  emit('action', { command: 'progression.audioAck', payload: message });
 }
 
 function prepareAudioFromGesture(): Promise<boolean> {

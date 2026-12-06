@@ -189,16 +189,6 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
     const base = { generation: this.generation, documentUri: uri, documentVersion: version,
       sessionUri: uri, sessionVersion: version, ...(sessionGeneration === undefined ? {} : { sessionGeneration }) };
     const payload = action.payload ?? {};
-    if (action.command === 'progression.audioAck') {
-      const command = payload.command;
-      const leaseId = payload.leaseId;
-      const requestId = payload.requestId;
-      if ((command === 'progressionAudioStarted' || command === 'progressionAudioStopped' || command === 'progressionAudioFailed')
-        && typeof leaseId === 'string' && leaseId.length > 0 && typeof requestId === 'string' && requestId.length > 0) {
-        await this.handleMessage({ command, leaseId, requestId });
-      }
-      return;
-    }
     if (action.command === 'variables.apply' && context.kind === 'variables') {
       const draft = variablesDraftFromOperation(payload.operation);
       if (!draft) return;

@@ -6060,6 +6060,17 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     const progressionProbe = require('../../progressionAssistant').progressionAssistantProbe;
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const audioLeaseCoordinator = require('../../extension').progressionAudioLeaseProbe.coordinator;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const inspectorView = require('../../inspector/inspectorView').inspectorViewTestProbe.resolvedView as vscode.WebviewView;
+    const stoppedAcknowledgements: Array<{ leaseId?: unknown; contextUri?: string }> = [];
+    const subscription = inspectorView.webview.onDidReceiveMessage(message => {
+      const value = message as { command?: unknown; leaseId?: unknown };
+      if (value.command === 'progressionAudioStopped') {
+        const context = progressionProbe.getInspectorContext();
+        stoppedAcknowledgements.push({ leaseId: value.leaseId,
+          ...(context.kind === 'empty' ? {} : { contextUri: context.uri }) });
+      }
+    });
     const controller = progressionProbe.controller;
     const previewController = controller.preview;
     const originalStop = previewController.stop;
@@ -6071,9 +6082,10 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
 
     try {
       assert.strictEqual(audioLeaseCoordinator.activeSessionUri, doc.uri.toString(), 'the active lease records its owning document');
+      const oldLeaseId = audioLeaseCoordinator.activeLeaseId as string | undefined;
+      assert.ok(oldLeaseId, 'the active Inspector audition owns a lease before the document switch');
       const nextDoc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: 'key: G\n| G | D | Em | C |' });
       await showAndFocus(nextDoc);
-      for (let attempt = 0; attempt < 100 && progressionProbe.getSession(); attempt++) await settle(20);
       for (let attempt = 0; attempt < 100 && audioLeaseCoordinator.activeLeaseId; attempt++) await settle(20);
 
       assert.strictEqual(contextAtStop?.kind, 'document', 'the Inspector already shows the new document when session invalidation calls Preview.stop');
@@ -6081,7 +6093,11 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.strictEqual(progressionProbe.getSession(), undefined, 'switching documents clears the old progression session');
       assert.strictEqual(progressionProbe.getInspectorContext().kind, 'document');
       assert.strictEqual(progressionProbe.getInspectorContext().uri, nextDoc.uri.toString());
-      assert.strictEqual(audioLeaseCoordinator.activeLeaseId, undefined, 'the pending stop acknowledgement releases the old document lease');
+      assert.strictEqual(audioLeaseCoordinator.activeLeaseId, undefined,
+        'the raw Stopped acknowledgement releases the old lease after context-first invalidation');
+      assert.ok(stoppedAcknowledgements.some(message => message.leaseId === oldLeaseId
+        && message.contextUri === nextDoc.uri.toString()),
+      'the top-level Stopped acknowledgement reaches the owning Inspector after its context changes');
 
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const previewLifecycleProbe = require('../../previewCapo').previewLifecycleProbe;
@@ -6090,6 +6106,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.strictEqual(previewLifecycleProbe.lastPlaybackAction, 'stop', 'Preview accepts commands after context-first invalidation');
     } finally {
       previewController.stop = originalStop;
+      subscription.dispose();
       await vscode.commands.executeCommand('guitardsl.progression.close');
     }
   });
