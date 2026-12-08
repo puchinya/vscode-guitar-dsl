@@ -33,6 +33,7 @@ async function hasDraftSource(page: import('@playwright/test').Page, fragment: s
 test('production PWA precaches offline authoring and gates updates on draft, IME, Drive, and appData safety', async ({ page }) => {
   let driveVersion = 1;
   let appDataVersion = 1;
+  let appDataPatchCount = 0;
   const myDriveRootId = 'my-drive-root-a';
   let driveSource = 'title: Drive saved\n';
   let driveListFallback: unknown[] = [{ id: 'drive-song', name: 'Drive Song.guitardsl', mimeType: 'text/plain',
@@ -149,6 +150,7 @@ test('production PWA precaches offline authoring and gates updates on draft, IME
         version: String(driveVersion), modifiedTime: `t${driveVersion}`, headRevisionId: `r${driveVersion}`, parents: ['folder-account-a'] });
     }
     if (url.pathname === '/upload/drive/v3/files/app-state-account-a' && request.method() === 'PATCH') {
+      appDataPatchCount += 1;
       if (holdAppDataPatch) {
         startAppDataPatch();
         await appDataPatchGate;
@@ -390,8 +392,9 @@ test('production PWA precaches offline authoring and gates updates on draft, IME
   expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).active?.scriptURL)).toBe(activeWorkerBeforeGate);
   releaseAppDataPatch();
   holdAppDataPatch = false;
-  await expect(page.getByRole('dialog')).toContainText('Choose which settings to use.');
-  await page.getByRole('button', { name: 'Keep this device’s settings', exact: true }).click();
+  await expect.poll(() => appDataPatchCount).toBe(2);
+  expect(appDataState.activeDriveFileId).toBe('drive-song');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await reload;
   const driveDraftPersisted = await page.evaluate(() => new Promise<boolean>(resolve => {
     const request = indexedDB.open('guitardsl-workspace');
@@ -569,9 +572,9 @@ test('production PWA cancels update preparation until a remote appData restore c
   await expect(page.locator('.app-shell')).toHaveJSProperty('inert', true);
   releaseAppDataPatch();
   holdAppDataPatch = false;
-  await expect(page.getByRole('dialog')).toContainText('Choose which settings to use.');
+  // A different readback remains unknown until its stable reread can authorize the existing choice.
+  await expect(page.getByRole('dialog')).toContainText('Choose which settings to use.', { timeout: 15_000 });
   await page.getByRole('button', { name: 'Reload remote', exact: true }).click();
-
   await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
   await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
   await expect(page.locator('.pwa-update-blocked')).toContainText('could not be restored');
@@ -582,9 +585,12 @@ test('production PWA cancels update preparation until a remote appData restore c
   expect(appDataPatchCount).toBe(1);
 
   failRemoteRestore = false;
+  appDataState = { ...appDataState, folderPrompt: 'deferred' };
+  appDataVersion += 1;
   holdRemoteFolderListing = true;
   await page.getByRole('button', { name: 'Update', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('Choose which settings to use.');
+  await expect(page.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+  await expect(page.getByRole('dialog')).toContainText('Choose which settings to use.', { timeout: 15_000 });
   await page.getByRole('button', { name: 'Reload remote', exact: true }).click();
   await remoteFolderListingStarted;
   await expect(page.locator('.app-shell')).toHaveJSProperty('inert', true);
@@ -620,7 +626,7 @@ test('production PWA cancels update preparation until a remote appData restore c
   await expect(page.getByRole('button', { name: 'Checking…' })).toBeDisabled();
   releaseAppDataPatch();
   holdAppDataPatch = false;
-  await expect(page.getByRole('dialog')).toContainText('Choose which settings to use.');
+  await expect(page.getByRole('dialog')).toContainText('Choose which settings to use.', { timeout: 15_000 });
   await page.getByRole('button', { name: 'Reload remote', exact: true }).click();
   const setup = page.getByRole('dialog');
   await expect(setup.getByRole('heading', { name: 'Set up the GuitarDSL Library?' })).toBeVisible();

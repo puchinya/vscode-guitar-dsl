@@ -523,9 +523,10 @@ try {
     }), 'Google Account menu did not open.');
     const connectMenuAction = await driver.findElement(By.css('#drive-menu button'));
     await driver.executeScript(action => action.click(), connectMenuAction);
-    await waitUntil(async () => await driver.executeScript(() => document.querySelector('#app-message')?.textContent?.includes('Connected to Google Drive')),
+    await waitUntil(async () => await driver.executeScript(() => document.querySelector('#connect-drive')?.getAttribute('data-connected') === 'true'),
       'Mock Google OAuth connection did not complete.', 10_000).catch(async error => {
         const details = await driver.executeScript(() => ({
+          connected: document.querySelector('#connect-drive')?.getAttribute('data-connected'),
           driveMenuHidden: document.querySelector('#drive-menu')?.hidden,
           driveMenuText: document.querySelector('#drive-menu')?.textContent?.trim(),
           tokenRequests: window.__guitardslSafariSmoke?.tokenRequests,

@@ -7151,10 +7151,13 @@ test('an applied intermediate appData PATCH with one failed readback advances on
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('#app-message[data-kind="error"], #app-message[data-kind="warning"]')).toHaveCount(0);
 
-  const allLogs = await page.evaluate(async () => {
+  const readAllLogs = () => page.evaluate(async () => {
     const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
     return (await createDeveloperLogDatabase().load(10_000)).records;
   });
+  await expect.poll(async () => (await readAllLogs()).some(record => record.category === 'DriveAppData'
+    && record.operation === 'appdata.write' && record.stage === 'recovery' && record.outcome === 'success')).toBe(true);
+  const allLogs = await readAllLogs();
   const appDataLogs = allLogs.filter(record => record.category === 'DriveAppData');
   const recovery = appDataLogs.find(record => record.operation === 'appdata.write' && record.stage === 'recovery'
     && record.outcome === 'success' && record.correlationId);
@@ -7365,10 +7368,13 @@ test('an explicit appData choice shows a terminal failure immediately', async ({
     return indexedDb.getValue('settings', 'pending-drive-state:account-a');
   }) as { schemaVersion: number; state: TestAppDataState; lastNotifiedCause: string };
   expect(pending).toMatchObject({ schemaVersion: 2, state: { folderPrompt: 'deferred' }, lastNotifiedCause: 'http-4xx' });
-  const logs = await page.evaluate(async () => {
+  const readLogs = () => page.evaluate(async () => {
     const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
     return (await createDeveloperLogDatabase().load(10_000)).records;
   });
+  await expect.poll(async () => (await readLogs()).some(record => record.stage === 'notification'
+    && record.noticeDecision === 'displayed' && record.code === 'http-4xx')).toBe(true);
+  const logs = await readLogs();
   const notice = logs.find(record => record.stage === 'notification' && record.noticeDecision === 'displayed'
     && record.code === 'http-4xx');
   expect(notice?.correlationId).toBeTruthy();
