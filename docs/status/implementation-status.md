@@ -10,7 +10,7 @@
 
 - **状態**: 承認済み日本語 Implementation Contract comment `7519089648`（SHA-256 `2e45c942ee8f5a00918d7aefcc11641ea971c761370770b72f32c88814f484ee`、7,458 bytes）に基づき実装。branch `feature/210-drive-appdata-sync-recovery`、Milestone #1、対象バージョン `0.1.0`。[PR #211](https://github.com/puchinya/vscode-guitar-dsl/pull/211) はDraft。
 - **実装**: Drive上のappData schema v1を維持し、端末内にアカウント分離されたpending schema v2（最新希望状態、確認済みbaseline、最後に送信し得た状態、未同期開始時刻、最後に通知した原因）を保存する。書き込み前のpending耐久化、曖昧なPATCH/POSTのreadback専用復旧、安定したGETの最大3回リトライ、真の競合での選択要求を実装。自動同期の通知は30秒後に原因単位で表示し、pendingキュー上で原因確認と通知済み状態の保存を直列化して同じ未解決原因の重複表示を抑える。手動操作による失敗は即時表示する。Developer Logに秘匿値を含まない型付き段階・比較結果・通知判断・競合時の選択を記録し、相関IDで復元・同期結果まで追跡する。
-- **検証（2026-12-09）**: `npm run build:packages`、Web `typecheck`、Web unit **121/121**、Issue #210 appData Chromium E2E **16/16**、`npm run check:help`、Issue-scope `validate-docs`（3 files）、プロジェクトの `verify_final`（4/4 components、終了コード0）はPASS。画面証拠の採取後に警告通知E2Eも **1/1** PASS。GitHub Required ChecksはPR #211で実行し、状態はPR上で追跡。
+- **検証（2026-12-09）**: `npm run build:packages`、Web `typecheck`、Web unit **121/121**、Issue #210 appData Chromium E2E **18/18**、`npm run check:help`、Issue-scope `validate-docs`（3 files）、プロジェクトの `verify_final`（4/4 components、終了コード0）はPASS。警告通知の画面採取、明示失敗通知、重複appData診断の各E2EもPASS。GitHub Required ChecksはPR #211で実行し、状態はPR上で追跡。
 - **画面証拠**: [Chromiumの同期警告通知](evidence/issue-210/appdata-warning-chromium.png)（通知領域を切り出し）。
 - **文書オーナー**: `docs/specs/web-app.md`、`docs/design/web-app.md`、本項。Help本文・manifest・生成済みHelp資産を更新し、AI生成資産は変更しない。
 

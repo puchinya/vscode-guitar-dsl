@@ -2944,6 +2944,7 @@ interface DriveBrowserMockOptions {
   grantedScopes?: string;
   failAppDataListCount?: number;
   failAppDataPatchCount?: number;
+  duplicateAppData?: boolean;
   holdAppDataPatch?: boolean;
   holdAppDataCreate?: boolean;
   appDataPatchMode?: 'unapplied-500' | 'applied-readback-failure';
@@ -3192,7 +3193,9 @@ async function installDriveBrowserMock(page: Page, accountSequence: string[], op
           }
           appDataState = mockedDriveAppData.get(page)?.get(accountId) ?? null;
           const files = appDataState ? [{ id: `app-state-${accountId}`, name: 'guitardsl-state-v1.json', mimeType: 'application/json',
-            createdTime: '2026-01-01T00:00:00.000Z', version: String(appDataVersion), modifiedTime: `app-${appDataVersion}` }] : [];
+            createdTime: '2026-01-01T00:00:00.000Z', version: String(appDataVersion), modifiedTime: `app-${appDataVersion}` },
+          ...(options.duplicateAppData ? [{ id: `app-state-${accountId}-duplicate`, name: 'guitardsl-state-v1.json', mimeType: 'application/json',
+            createdTime: '2026-01-02T00:00:00.000Z', version: String(appDataVersion), modifiedTime: `app-${appDataVersion}` }] : [])] : [];
           return await route.fulfill({ headers, json: { files } });
         }
         const isLibraryRootQuery = query.includes("name='GuitarDSL'") && query.includes("'root' in parents");
@@ -7337,6 +7340,74 @@ test('persists appData warning suppression across reload and logs each safe caus
   expect(displayedCausesBySession.size).toBe(allDisplayed.length);
   expect(allAppDataLogs.some(record => record.stage === 'notification' && record.noticeDecision === 'duplicate-cause'
     && record.sessionId !== displayedSessionId)).toBe(true);
+});
+
+test('an explicit appData choice shows a terminal failure immediately', async ({ page }) => {
+  const remote: TestAppDataState = {
+    schemaVersion: 1, selectedFolderId: null, folderPrompt: 'unasked',
+    openDriveFileIds: [], activeDriveFileId: null, recentDriveFileIds: []
+  };
+  const drive = await installDriveBrowserMock(page, ['account-a'], {
+    appDataState: remote, rootFolders: { 'account-a': null }, failAppDataPatchCount: 1
+  });
+  await page.goto('/');
+  await page.locator('#connect-drive').click();
+  await page.getByRole('menuitem', { name: 'Connect to Google Drive', exact: true }).click();
+  const setup = page.getByRole('dialog');
+  await expect(setup.getByRole('heading', { name: 'Set up the GuitarDSL Library?' })).toBeVisible();
+  await setup.getByRole('button', { name: 'Later', exact: true }).click();
+
+  await expect.poll(() => drive.appDataPatchCalls.length).toBe(1);
+  await expect(page.locator('#app-message[data-kind="error"]')).toBeVisible();
+  expect(drive.appDataPatchCalls).toHaveLength(1);
+  const pending = await page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    return indexedDb.getValue('settings', 'pending-drive-state:account-a');
+  }) as { schemaVersion: number; state: TestAppDataState; lastNotifiedCause: string };
+  expect(pending).toMatchObject({ schemaVersion: 2, state: { folderPrompt: 'deferred' }, lastNotifiedCause: 'http-4xx' });
+  const logs = await page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records;
+  });
+  const notice = logs.find(record => record.stage === 'notification' && record.noticeDecision === 'displayed'
+    && record.code === 'http-4xx');
+  expect(notice?.correlationId).toBeTruthy();
+  expect(logs.some(record => record.operation === 'appdata.write' && record.outcome === 'started'
+    && record.correlationId === notice?.correlationId)).toBe(true);
+});
+
+test('duplicate Drive appData records one diagnostic without a user notice or deletion', async ({ page }) => {
+  const initial: TestAppDataState = {
+    schemaVersion: 1, selectedFolderId: 'folder-account-a', folderPrompt: 'completed',
+    openDriveFileIds: [], activeDriveFileId: null, recentDriveFileIds: []
+  };
+  const drive = await installDriveBrowserMock(page, ['account-a'], {
+    appDataState: initial, duplicateAppData: true,
+    driveFiles: [{ id: 'score-duplicate', name: 'Duplicate.guitardsl', version: '1', modifiedTime: 't1', mimeType: 'text/plain', parents: ['folder-account-a'] }],
+    remoteFiles: { 'score-duplicate': { name: 'Duplicate.guitardsl', source: 'title: Duplicate\n', version: '1' } }
+  });
+  let appDataDeleteCount = 0;
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (request.method() === 'DELETE' && url.pathname.includes('/drive/v3/files/app-state-')) appDataDeleteCount += 1;
+  });
+  const readLogs = () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records;
+  });
+  const duplicateWarnings = async () => (await readLogs()).filter(record => record.stage === 'decision'
+    && record.code === 'conflict' && record.count === 2);
+  await page.goto('/');
+  await performAccountAction(page);
+  await expect.poll(async () => (await duplicateWarnings()).length).toBe(1);
+  await expect(page.locator('#app-message[data-kind="error"], #app-message[data-kind="warning"]')).toHaveCount(0);
+  await page.locator('#storage-drive').click();
+  await page.locator('.drive-library-entry[data-file-id="score-duplicate"]').click();
+  await expect.poll(() => drive.appDataPatchCalls.length).toBe(1);
+  await expect.poll(async () => (await duplicateWarnings()).length).toBe(1);
+  await expect(page.locator('#app-message[data-kind="error"], #app-message[data-kind="warning"]')).toHaveCount(0);
+  expect(drive.appDataCreateCount).toBe(0);
+  expect(appDataDeleteCount).toBe(0);
 });
 
 test('an appData pending write released during BFCache cannot PATCH until the page resumes', async ({ page }) => {
