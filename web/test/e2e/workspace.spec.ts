@@ -2945,7 +2945,9 @@ interface DriveBrowserMockOptions {
   failAppDataListCount?: number;
   failAppDataPatchCount?: number;
   holdAppDataPatch?: boolean;
+  holdAppDataCreate?: boolean;
   appDataPatchMode?: 'unapplied-500' | 'applied-readback-failure';
+  appDataReadbackFailureCount?: number;
   holdScorePatch?: boolean;
 }
 
@@ -2958,6 +2960,8 @@ async function installDriveBrowserMock(page: Page, accountSequence: string[], op
   setAppDataState(accountId: string, value: TestAppDataState): void;
   appDataPatchStarted: Promise<void>;
   releaseAppDataPatch(): void;
+  appDataCreateStarted: Promise<void>;
+  releaseAppDataCreate(): void;
   get appDataCreateCount(): number;
   appDataMetadataReadStarted: Promise<void>;
   armAppDataMetadataRead(): void;
@@ -3104,6 +3108,11 @@ async function installDriveBrowserMock(page: Page, accountSequence: string[], op
   let appDataListFailureCount = options.failAppDataListCount ?? 0;
   let appDataPatchFailureCount = options.failAppDataPatchCount ?? 0;
   let appDataFileReadFailureCount = 0;
+  let appDataReadbackFailureArmed = true;
+  let releaseAppDataCreate!: () => void;
+  const appDataCreateGate = new Promise<void>(resolve => { releaseAppDataCreate = resolve; });
+  let startAppDataCreate!: () => void;
+  const appDataCreateStarted = new Promise<void>(resolve => { startAppDataCreate = resolve; });
   let holdAppDataMetadataRead = false;
   let startAppDataMetadataRead!: () => void;
   const appDataMetadataReadStarted = new Promise<void>(resolve => { startAppDataMetadataRead = resolve; });
@@ -3373,7 +3382,10 @@ async function installDriveBrowserMock(page: Page, accountSequence: string[], op
             mockedDriveAppData.get(page)?.set(accountId, appDataState);
           }
           appDataVersion += 1;
-          if (options.appDataPatchMode === 'applied-readback-failure') appDataFileReadFailureCount = 1;
+          if (options.appDataPatchMode === 'applied-readback-failure' && appDataReadbackFailureArmed) {
+            appDataFileReadFailureCount = options.appDataReadbackFailureCount ?? 3;
+            appDataReadbackFailureArmed = false;
+          }
           return route.fulfill({ headers, json: { id: fileId, name: 'guitardsl-state-v1.json', mimeType: 'application/json',
             createdTime: '2026-01-01T00:00:00.000Z', version: String(appDataVersion), modifiedTime: `app-${appDataVersion}` } });
         }
@@ -3410,6 +3422,8 @@ async function installDriveBrowserMock(page: Page, accountSequence: string[], op
               schemaVersion: 1, selectedFolderId: null, folderPrompt: 'unasked', openDriveFileIds: [], activeDriveFileId: null, recentDriveFileIds: []
             } satisfies TestAppDataState : undefined);
           if (!appDataCandidate) throw new Error('The appData create request did not include a valid state JSON part.');
+          startAppDataCreate();
+          if (options.holdAppDataCreate) await appDataCreateGate;
           appDataState = appDataCandidate;
           mockedDriveAppData.get(page)?.set(accountId, appDataState);
           const fileId = `app-state-${accountId}`;
@@ -3443,6 +3457,7 @@ async function installDriveBrowserMock(page: Page, accountSequence: string[], op
       appDataVersion += 1;
     },
     appDataPatchStarted, releaseAppDataPatch,
+    appDataCreateStarted, releaseAppDataCreate,
     get appDataCreateCount() { return appDataCreateCount; },
     appDataMetadataReadStarted,
     armAppDataMetadataRead() { holdAppDataMetadataRead = true; },
@@ -5809,6 +5824,33 @@ test('allows leaving an account when its initial appData list is forbidden', asy
   await expect(page.locator('#connect-drive')).toHaveAttribute('data-connected', 'true');
 });
 
+test('persists account-scoped pending metadata before the initial appData POST', async ({ page }) => {
+  const drive = await installDriveBrowserMock(page, ['account-a'], { appDataState: null, holdAppDataCreate: true });
+  await page.goto('/');
+  await page.locator('#connect-drive').click();
+  await page.getByRole('menuitem', { name: 'Connect to Google Drive' }).click();
+  await drive.appDataCreateStarted;
+
+  const pending = await page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    return indexedDb.getValue('settings', 'pending-drive-state:account-a');
+  });
+  expect(pending).toMatchObject({ schemaVersion: 2, accountId: 'account-a', confirmedBaseline: null,
+    lastPossiblySent: { schemaVersion: 1, folderPrompt: 'unasked' }, state: { schemaVersion: 1, folderPrompt: 'unasked' } });
+
+  drive.releaseAppDataCreate();
+  const setup = page.getByRole('dialog');
+  await expect(setup.getByRole('heading', { name: 'Set up the GuitarDSL Library?' })).toBeVisible();
+  await setup.getByRole('button', { name: 'Later' }).click();
+  await expect(page.locator('#connect-drive')).toHaveAttribute('data-connected', 'true');
+  await expect.poll(() => drive.appDataCreateCount).toBe(1);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    return indexedDb.getValue('settings', 'pending-drive-state:account-a');
+  })).toBeUndefined();
+});
+
 test('first Drive sign-in offers library creation once and remembers Later without creating a folder', async ({ page }) => {
   const drive = await installDriveBrowserMock(page, ['account-a'], { appDataState: null });
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -6723,7 +6765,7 @@ test('keeps an account A tab when its delayed restore close finishes after switc
   expect(drive.getAppDataState('account-b')).toEqual(accountBStateBeforeACompletes);
 });
 
-test('offline appData pending survives reload and choosing remote does not resend it', async ({ page }) => {
+test('offline appData pending survives reload and syncs from its confirmed baseline', async ({ page }) => {
   const initial: TestAppDataState = {
     schemaVersion: 1, selectedFolderId: 'folder-account-a', folderPrompt: 'completed',
     openDriveFileIds: ['drive-shared'], activeDriveFileId: 'drive-shared', recentDriveFileIds: ['drive-shared']
@@ -6760,6 +6802,7 @@ test('offline appData pending survives reload and choosing remote does not resen
     .toBe('account-a');
   await expect.poll(async () => (await readPending() as { state?: TestAppDataState } | undefined)?.state?.activeDriveFileId)
     .toBeNull();
+  const pendingBeforeReload = await readPending() as { state: TestAppDataState };
   expect(drive.appDataPatchCalls).toHaveLength(patchCountBeforeOffline);
 
   await page.reload();
@@ -6773,16 +6816,13 @@ test('offline appData pending survives reload and choosing remote does not resen
   });
   await page.locator('#connect-drive').click();
   await page.getByRole('menuitem', { name: 'Connect to Google Drive', exact: true }).click();
-  const conflict = page.getByRole('dialog');
-  await expect(conflict.getByRole('heading', { name: 'Review Google Drive settings' })).toBeVisible();
-  await conflict.getByRole('button', { name: 'Reload remote' }).click();
 
   await expect(page.locator('#connect-drive')).toHaveAttribute('data-connected', 'true');
   await expect.poll(readPending).toBeUndefined();
   await expect(page.getByRole('tab', { name: 'Shared.guitardsl' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Shared.guitardsl' })).toHaveAttribute('aria-selected', 'true');
-  expect(drive.appDataPatchCalls).toHaveLength(patchCountBeforeOffline);
-  expect(drive.appDataState).toEqual(initial);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(drive.appDataPatchCalls).toHaveLength(patchCountBeforeOffline + 1);
+  expect(drive.appDataState).toEqual(pendingBeforeReload.state);
 });
 
 test('remote unasked appData restores without a root and Later releases the sync queue', async ({ page }) => {
@@ -7030,58 +7070,100 @@ test('keeps a real appData content conflict pending until the user chooses', asy
     const { indexedDb } = await import('/src/storage/indexedDb.ts');
     return indexedDb.getValue('settings', 'pending-drive-state:account-a');
   });
-  expect(pending).toMatchObject({ schemaVersion: 1, accountId: 'account-a' });
+  expect(pending).toMatchObject({ schemaVersion: 2, accountId: 'account-a' });
 
   await dialog.getByRole('button', { name: 'Keep this device’s settings' }).click();
   await expect.poll(() => drive.appDataPatchCalls.length).toBe(1);
   await expect.poll(() => drive.getAppDataState('account-a')?.openDriveFileIds).toEqual(['score-conflict']);
   expect(drive.appDataPatchCalls[0]).toMatchObject({ openDriveFileIds: ['score-conflict'], activeDriveFileId: 'score-conflict' });
+
+  const appDataLogs = await page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records.filter(record =>
+      record.category === 'DriveAppData' && record.operation === 'appdata.write');
+  });
+  const shown = appDataLogs.find(record => record.stage === 'notification' && record.noticeDecision === 'displayed'
+    && record.code === 'conflict');
+  const selection = appDataLogs.find(record => record.stage === 'selection' && record.code === 'conflict'
+    && record.appDataChoice === 'local');
+  const recovered = appDataLogs.find(record => record.stage === 'recovery' && record.outcome === 'success');
+  expect(shown?.correlationId).toBeTruthy();
+  expect(selection?.correlationId).toBe(shown?.correlationId);
+  expect(recovered?.correlationId).toBe(shown?.correlationId);
+  const correlatedLogs = JSON.stringify(appDataLogs.filter(record => record.correlationId === shown?.correlationId));
+  for (const privateValue of ['account-a', 'folder-account-a', 'score-conflict']) {
+    expect(correlatedLogs).not.toContain(privateValue);
+  }
 });
 
-test('a newer appData desire waits for a choice after an older PATCH becomes ambiguous', async ({ page }) => {
+test('an applied intermediate appData PATCH with one failed readback advances only the latest state', async ({ page }) => {
   const initial: TestAppDataState = {
     schemaVersion: 1, selectedFolderId: 'folder-account-a', folderPrompt: 'completed',
-    openDriveFileIds: [], activeDriveFileId: null, recentDriveFileIds: []
+    openDriveFileIds: ['score-a'], activeDriveFileId: 'score-a', recentDriveFileIds: ['score-a']
   };
   const drive = await installDriveBrowserMock(page, ['account-a'], {
-    appDataState: initial, holdAppDataPatch: true,
+    appDataState: initial, holdAppDataPatch: true, appDataPatchMode: 'applied-readback-failure', appDataReadbackFailureCount: 1,
     driveFiles: [
       { id: 'score-a', name: 'A.guitardsl', version: '1', modifiedTime: 't1', mimeType: 'text/plain', parents: ['folder-account-a'] },
-      { id: 'score-b', name: 'B.guitardsl', version: '1', modifiedTime: 't1', mimeType: 'text/plain', parents: ['folder-account-a'] }
+      { id: 'score-b', name: 'B.guitardsl', version: '1', modifiedTime: 't1', mimeType: 'text/plain', parents: ['folder-account-a'] },
+      { id: 'score-c', name: 'C.guitardsl', version: '1', modifiedTime: 't1', mimeType: 'text/plain', parents: ['folder-account-a'] }
     ],
     remoteFiles: {
       'score-a': { name: 'A.guitardsl', source: 'title: A\n', version: '1' },
-      'score-b': { name: 'B.guitardsl', source: 'title: B\n', version: '1' }
+      'score-b': { name: 'B.guitardsl', source: 'title: B\n', version: '1' },
+      'score-c': { name: 'C.guitardsl', source: 'title: C\n', version: '1' }
     }
   });
   await page.goto('/');
   await performAccountAction(page);
-  await page.locator('#storage-drive').click();
-  await page.locator('.drive-library-entry[data-file-id="score-a"]').click();
   await expect(page.getByRole('tab', { name: 'A.guitardsl' })).toBeVisible();
-  await drive.appDataPatchStarted;
-
+  await page.locator('#storage-drive').click();
   await page.locator('.drive-library-entry[data-file-id="score-b"]').click();
   await expect(page.getByRole('tab', { name: 'B.guitardsl' })).toBeVisible();
-  await page.getByRole('tab', { name: 'A.guitardsl' }).click();
+  await drive.appDataPatchStarted;
+  drive.armAppDataMetadataRead();
   drive.releaseAppDataPatch();
+  await drive.appDataMetadataReadStarted;
 
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('heading', { name: 'Review Google Drive settings' })).toBeVisible();
-  expect(drive.appDataPatchCalls).toHaveLength(1);
-  await dialog.getByRole('button', { name: 'Keep this device’s settings' }).click();
-  await expect.poll(() => drive.appDataPatchCalls.length).toBe(2);
-  await expect.poll(() => drive.getAppDataState('account-a')).toMatchObject({
-    openDriveFileIds: ['score-a', 'score-b'], activeDriveFileId: 'score-a'
-  });
-  expect(drive.appDataPatchCalls[0]).toMatchObject({ openDriveFileIds: ['score-a'], activeDriveFileId: 'score-a' });
-  expect(drive.appDataPatchCalls[1]).toMatchObject({ openDriveFileIds: ['score-a', 'score-b'], activeDriveFileId: 'score-a' });
+  await page.locator('.drive-library-entry[data-file-id="score-c"]').click();
+  await expect(page.getByRole('tab', { name: 'C.guitardsl' })).toBeVisible();
   const readPending = () => page.evaluate(async () => {
     const { indexedDb } = await import('/src/storage/indexedDb.ts');
     return indexedDb.getValue('settings', 'pending-drive-state:account-a');
   });
+  await expect.poll(async () => (await readPending() as { state?: TestAppDataState } | undefined)?.state?.activeDriveFileId)
+    .toBe('score-c');
+  expect(await readPending()).toMatchObject({ lastPossiblySent: { openDriveFileIds: ['score-a', 'score-b'], activeDriveFileId: 'score-b' },
+    state: { openDriveFileIds: ['score-a', 'score-b', 'score-c'], activeDriveFileId: 'score-c' } });
+  drive.releaseAppDataMetadataRead();
+
+  await expect.poll(() => drive.appDataPatchCalls.length).toBe(2);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(() => drive.getAppDataState('account-a')).toMatchObject({
+    openDriveFileIds: ['score-a', 'score-b', 'score-c'], activeDriveFileId: 'score-c'
+  });
+  expect(drive.appDataPatchCalls[0]).toMatchObject({ openDriveFileIds: ['score-a', 'score-b'], activeDriveFileId: 'score-b' });
+  expect(drive.appDataPatchCalls[1]).toMatchObject({ openDriveFileIds: ['score-a', 'score-b', 'score-c'], activeDriveFileId: 'score-c' });
   await expect.poll(readPending).toBeUndefined();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('#app-message[data-kind="error"], #app-message[data-kind="warning"]')).toHaveCount(0);
+
+  const allLogs = await page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records;
+  });
+  const appDataLogs = allLogs.filter(record => record.category === 'DriveAppData');
+  const recovery = appDataLogs.find(record => record.operation === 'appdata.write' && record.stage === 'recovery'
+    && record.outcome === 'success' && record.correlationId);
+  expect(recovery?.correlationId).toBeTruthy();
+  expect(appDataLogs.some(record => record.operation === 'appdata.write' && record.outcome === 'started'
+    && record.correlationId === recovery?.correlationId)).toBe(true);
+  expect(allLogs.some(record => record.event === 'drive.http.result' && record.method === 'PATCH'
+    && record.correlationId === recovery?.correlationId)).toBe(true);
+  const correlatedLogs = JSON.stringify(allLogs.filter(record => record.correlationId === recovery?.correlationId));
+  for (const privateValue of ['account-a', 'folder-account-a', 'score-a', 'score-b', 'score-c']) {
+    expect(correlatedLogs).not.toContain(privateValue);
+  }
 });
 
 test('a stale appData conflict keeps the confirmed baseline and asks before syncing the latest desired state', async ({ page }) => {
@@ -7126,7 +7208,7 @@ test('a stale appData conflict keeps the confirmed baseline and asks before sync
   } });
 });
 
-test('an unapplied appData 500 stays pending and a normal reschedule does not retry PATCH', async ({ page }) => {
+test('an unapplied appData 500 stays pending and follows a readback-confirmed conditional update', async ({ page }) => {
   const initial: TestAppDataState = {
     schemaVersion: 1, selectedFolderId: 'folder-account-a', folderPrompt: 'completed',
     openDriveFileIds: [], activeDriveFileId: null, recentDriveFileIds: []
@@ -7144,16 +7226,16 @@ test('an unapplied appData 500 stays pending and a normal reschedule does not re
   await expect.poll(() => drive.getAppDataState('account-a')).toEqual(initial);
 
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('heading', { name: 'Review Google Drive settings' })).toBeVisible();
-  expect(drive.appDataPatchCalls).toHaveLength(1);
+  await expect.poll(() => drive.appDataPatchCalls.length).toBe(2);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   const pending = await page.evaluate(async () => {
     const { indexedDb } = await import('/src/storage/indexedDb.ts');
     return indexedDb.getValue('settings', 'pending-drive-state:account-a');
   });
-  expect(pending).toMatchObject({ schemaVersion: 1, accountId: 'account-a', state: {
+  expect(pending).toMatchObject({ schemaVersion: 2, accountId: 'account-a', state: {
     openDriveFileIds: ['score-unknown-a'], activeDriveFileId: 'score-unknown-a'
   } });
+  await expect(page.locator('#app-message[data-kind="error"], #app-message[data-kind="warning"]')).toHaveCount(0);
 });
 
 test('an applied appData update with failed readback is confirmed later without a second PATCH', async ({ page }) => {
@@ -7183,6 +7265,78 @@ test('an applied appData update with failed readback is confirmed later without 
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(drive.appDataPatchCalls).toHaveLength(1);
   expect(drive.getAppDataState('account-a')).toEqual(desired);
+});
+
+test('persists appData warning suppression across reload and logs each safe cause once per session', async ({ page }, testInfo) => {
+  const initial: TestAppDataState = {
+    schemaVersion: 1, selectedFolderId: 'folder-account-a', folderPrompt: 'completed',
+    openDriveFileIds: [], activeDriveFileId: null, recentDriveFileIds: []
+  };
+  const drive = await installDriveBrowserMock(page, ['account-a'], {
+    appDataState: initial, appDataPatchMode: 'unapplied-500',
+    driveFiles: [{ id: 'score-notice', name: 'Notice.guitardsl', version: '1', modifiedTime: 't1', mimeType: 'text/plain', parents: ['folder-account-a'] }],
+    remoteFiles: { 'score-notice': { name: 'Notice.guitardsl', source: 'title: Notice\n', version: '1' } }
+  });
+  await page.clock.install();
+  await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { configurable: true, value: true }));
+  await page.goto('/');
+  await performAccountAction(page);
+  await page.locator('#storage-drive').click();
+  await page.locator('.drive-library-entry[data-file-id="score-notice"]').click();
+  await expect.poll(() => drive.appDataPatchCalls.length).toBe(1);
+
+  const readPending = () => page.evaluate(async () => {
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    return indexedDb.getValue('settings', 'pending-drive-state:account-a');
+  });
+  const readAppDataLogs = () => page.evaluate(async () => {
+    const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
+    return (await createDeveloperLogDatabase().load(10_000)).records;
+  });
+  await expect.poll(async () => (await readPending() as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(2);
+  await expect(page.locator('#app-message[data-kind="error"], #app-message[data-kind="warning"]')).toHaveCount(0);
+  await page.clock.runFor(30_000);
+  await expect(page.locator('#app-message[data-kind="warning"]')).toBeVisible();
+  await page.locator('#app-message[data-kind="warning"]').screenshot({ path: testInfo.outputPath('appdata-warning.png') });
+  await page.clock.runFor(150);
+  const pendingBeforeReload = await readPending() as { firstUnsyncedAt: number; lastNotifiedCause: string };
+  expect(pendingBeforeReload.lastNotifiedCause).toBe('unknown');
+  await expect.poll(async () => (await readAppDataLogs()).some(record => record.stage === 'notification'
+    && record.noticeDecision === 'displayed')).toBe(true);
+  const firstLogs = await readAppDataLogs();
+  const displayed = firstLogs.filter(record => record.stage === 'notification' && record.noticeDecision === 'displayed');
+  expect(displayed).toHaveLength(1);
+  const displayedCorrelation = displayed[0]?.correlationId;
+  const displayedSessionId = displayed[0]?.sessionId;
+  expect(displayedCorrelation).toBeTruthy();
+  expect(displayedSessionId).toBeTruthy();
+  expect(firstLogs.some(record => record.operation === 'appdata.write' && record.outcome === 'started'
+    && record.correlationId === displayedCorrelation)).toBe(true);
+  expect(firstLogs.some(record => record.event === 'drive.http.result' && record.correlationId === displayedCorrelation)).toBe(true);
+  const correlatedLogs = JSON.stringify(firstLogs.filter(record => record.correlationId === displayedCorrelation));
+  for (const privateValue of ['account-a', 'folder-account-a', 'score-notice', 'Notice.guitardsl']) {
+    expect(correlatedLogs).not.toContain(privateValue);
+  }
+
+  await page.reload();
+  expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+  await expect(page.locator('#connect-drive')).toHaveAttribute('data-connected', 'false');
+  await page.locator('#connect-drive').click();
+  await page.getByRole('menuitem', { name: 'Connect to Google Drive', exact: true }).click();
+  await expect(page.locator('#connect-drive')).toHaveAttribute('data-connected', 'true');
+  await expect.poll(() => drive.appDataPatchCalls.length).toBeGreaterThan(1);
+  await expect.poll(async () => (await readAppDataLogs()).some(record => record.stage === 'notification'
+    && record.noticeDecision === 'duplicate-cause')).toBe(true);
+  await expect(page.locator('#app-message[data-kind="error"], #app-message[data-kind="warning"]')).toHaveCount(0);
+  const pendingAfterReload = await readPending() as { firstUnsyncedAt: number; lastNotifiedCause: string };
+  expect(pendingAfterReload.firstUnsyncedAt).toBe(pendingBeforeReload.firstUnsyncedAt);
+  expect(pendingAfterReload.lastNotifiedCause).toBe(pendingBeforeReload.lastNotifiedCause);
+  const allAppDataLogs = await readAppDataLogs();
+  const allDisplayed = allAppDataLogs.filter(record => record.stage === 'notification' && record.noticeDecision === 'displayed');
+  const displayedCausesBySession = new Set(allDisplayed.map(record => `${record.sessionId}:${record.code}`));
+  expect(displayedCausesBySession.size).toBe(allDisplayed.length);
+  expect(allAppDataLogs.some(record => record.stage === 'notification' && record.noticeDecision === 'duplicate-cause'
+    && record.sessionId !== displayedSessionId)).toBe(true);
 });
 
 test('an appData pending write released during BFCache cannot PATCH until the page resumes', async ({ page }) => {

@@ -403,6 +403,7 @@ const activeWorkspaceOperations = new Set<Promise<unknown>>();
 const explorerListRequests = createLatestRequestSequence();
 let driveSaveNeedsReviewAfterBfcache = false;
 let appDataSyncTimer = 0;
+let appDataNoticeTimer = 0;
 let appDataSyncQueue: Promise<void> = Promise.resolve();
 let appDataPendingQueue: Promise<void> = Promise.resolve();
 let appDataDesiredSequence = 0;
@@ -413,6 +414,7 @@ let latestAppDataDesired: {
 const appDataSyncAttempts = new WeakMap<NonNullable<typeof latestAppDataDesired>, number>();
 let appDataOfflinePending = false;
 let appDataUnknownOutcome = false;
+let appDataDuplicateWarningGeneration = -1;
 let restoringDriveSession = false;
 let driveRestoreSequence = 0;
 let helpBlobUrl = '';
@@ -426,13 +428,30 @@ function logDriveAppData(input: Omit<SafeLogInput, 'event'>): void {
   getWorkspaceLogger().emit({ event: 'drive.appdata.result', ...input });
 }
 
+function logAppDataConflictDisplayed(
+  operation: 'appdata.read' | 'appdata.write' | 'appdata.restore', logContext: LogOperationContext,
+  pending: boolean, unknownOutcome: boolean
+): void {
+  logDriveAppData({ level: 'WARN', operation, outcome: 'blocked', code: 'conflict', stage: 'notification',
+    noticeDecision: 'displayed', pending, unknownOutcome, ...logContext });
+}
+
+function logAppDataConflictChoice(
+  operation: 'appdata.read' | 'appdata.write' | 'appdata.restore', choice: 'reload' | 'local',
+  logContext: LogOperationContext, pending: boolean, unknownOutcome: boolean
+): void {
+  logDriveAppData({ level: 'INFO', operation, outcome: 'success', code: 'conflict', stage: 'selection',
+    appDataChoice: choice === 'local' ? 'local' : 'remote', pending, unknownOutcome, ...logContext });
+}
+
 function driveAppDataLogCode(error: unknown): SafeErrorCode {
   if (error instanceof DOMException && error.name === 'AbortError') return 'aborted';
   if (!(error instanceof DriveAppDataError)) return 'unknown';
   switch (error.code) {
     case 'network': return 'network';
-    case 'permission': return 'permission-denied';
-    case 'http': return error.status === 429 ? 'quota' : error.status && error.status >= 500 ? 'http-5xx' : 'http-4xx';
+    case 'timeout': return 'timeout';
+    case 'permission': return error.status === 401 ? 'expired' : 'permission-denied';
+    case 'http': return error.status === 408 ? 'timeout' : error.status === 429 ? 'quota' : error.status && error.status >= 500 ? 'http-5xx' : 'http-4xx';
     case 'invalid-json': case 'invalid-state': return 'invalid-response';
     case 'conflict': return 'conflict';
     default: return 'unknown';
@@ -907,12 +926,14 @@ function shortError(error: unknown): string {
   return 'An unexpected error occurred.';
 }
 function markDriveAuthState(error: unknown): void {
-  if (error instanceof GoogleAuthError && (error.code === 'expired' || error.code === 'insufficient-scope') || error instanceof DriveApiError && error.status === 401) {
+  if (error instanceof GoogleAuthError && (error.code === 'expired' || error.code === 'insufficient-scope')
+    || error instanceof DriveApiError && error.status === 401
+    || error instanceof DriveAppDataError && error.code === 'permission' && error.status === 401) {
     state.authExpired = true;
     renderAll();
   }
 }
-function showMessage(message: string, kind: 'info' | 'error' = 'info'): void {
+function showMessage(message: string, kind: 'info' | 'warning' | 'error' = 'info'): void {
   workspaceMessage = message ? { text: message, kind } : undefined;
   publishWorkspaceSnapshot();
 }
@@ -1370,6 +1391,7 @@ async function setActive(key: string, isCurrent?: () => boolean): Promise<void> 
   if (!tab) return;
   state.activeStorage = tab.document.identity.storage;
   renderAll({ preview: returningFromWelcome ? 'after-reveal' : 'immediate' });
+  if (state.account) scheduleDriveAppDataSync();
   void persistSessions();
 }
 
@@ -1432,11 +1454,25 @@ async function readPendingDriveAppData(accountId: string): Promise<PendingDriveA
 
 async function persistPendingDriveAppData(
   accountId: string, drive: GoogleDriveApi, generation: number, value: DriveAppDataState,
-  desired = desiredDriveAppData(accountId, drive, generation, value), allowReloadPreparation = false
+  desired = desiredDriveAppData(accountId, drive, generation, value), allowReloadPreparation = false,
+  options: { confirmedBaseline?: DriveAppDataState | null; lastPossiblySent?: DriveAppDataState | null; lastNotifiedCause?: SafeErrorCode | null } = {}
 ): Promise<boolean> {
-  const pending = validatePendingDriveAppData({ schemaVersion: 1, accountId, state: value, updatedAt: Date.now() }, accountId);
   const write = appDataPendingQueue.then(async () => {
     if (!appDataDesiredIsCurrent(desired, allowReloadPreparation)) return false;
+    const previous = await readPendingDriveAppData(accountId);
+    if (!appDataDesiredIsCurrent(desired, allowReloadPreparation)) return false;
+    const oldV2 = previous?.schemaVersion === 2 ? previous : undefined;
+    const pending = validatePendingDriveAppData({
+      schemaVersion: 2,
+      accountId,
+      state: value,
+      confirmedBaseline: options.confirmedBaseline !== undefined ? options.confirmedBaseline
+        : oldV2?.confirmedBaseline ?? state.appDataSnapshot?.state ?? null,
+      lastPossiblySent: options.lastPossiblySent !== undefined ? options.lastPossiblySent : oldV2?.lastPossiblySent ?? null,
+      firstUnsyncedAt: oldV2?.firstUnsyncedAt ?? Date.now(),
+      lastNotifiedCause: options.lastNotifiedCause !== undefined ? options.lastNotifiedCause : oldV2?.lastNotifiedCause ?? null,
+      updatedAt: Date.now()
+    }, accountId);
     await indexedDb.setValue('settings', pendingDriveAppDataKey(accountId), pending);
     if (!appDataDesiredIsCurrent(desired, allowReloadPreparation)) return false;
     state.appDataPending = pending;
@@ -1444,6 +1480,109 @@ async function persistPendingDriveAppData(
   });
   appDataPendingQueue = write.then(() => undefined, () => undefined);
   return write;
+}
+
+type AppDataNoticeClaim = 'claimed' | 'duplicate-cause' | 'missing' | 'stale';
+
+async function claimPendingDriveAppDataNotice(
+  desired: NonNullable<typeof latestAppDataDesired>, cause: SafeErrorCode
+): Promise<AppDataNoticeClaim> {
+  const write = appDataPendingQueue.then(async (): Promise<AppDataNoticeClaim> => {
+    if (!appDataDesiredIsCurrent(desired)) return 'stale';
+    const previous = await readPendingDriveAppData(desired.accountId);
+    if (!appDataDesiredIsCurrent(desired)) return 'stale';
+    if (!previous) return 'missing';
+    if (previous.schemaVersion === 2 && previous.lastNotifiedCause === cause) return 'duplicate-cause';
+    const pending = validatePendingDriveAppData(previous.schemaVersion === 2 ? {
+      ...previous, lastNotifiedCause: cause, updatedAt: Date.now()
+    } : {
+      schemaVersion: 2,
+      accountId: desired.accountId,
+      state: previous.state,
+      confirmedBaseline: null,
+      lastPossiblySent: null,
+      firstUnsyncedAt: previous.updatedAt,
+      lastNotifiedCause: cause,
+      updatedAt: Date.now()
+    }, desired.accountId);
+    await indexedDb.setValue('settings', pendingDriveAppDataKey(desired.accountId), pending);
+    if (!appDataDesiredIsCurrent(desired)) return 'stale';
+    state.appDataPending = pending;
+    return 'claimed';
+  });
+  appDataPendingQueue = write.then(() => undefined, () => undefined);
+  return write;
+}
+
+function scheduleAppDataFailureNotice(
+  desired: NonNullable<typeof latestAppDataDesired>, error: unknown, noticeMode: 'automatic' | 'explicit'
+): void {
+  const cause = driveAppDataLogCode(error);
+  const logContext: LogOperationContext = { correlationId: desired.correlationId,
+    generation: desired.generation, operationNumber: desired.sequence };
+  const emitSuppressed = (decision: 'duplicate-cause' | 'not-due' | 'stale'): void => {
+    logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'skipped', code: cause,
+      stage: 'notification', noticeDecision: decision, pending: true, unknownOutcome: appDataUnknownOutcome, ...logContext });
+  };
+  const notify = async (): Promise<void> => {
+    if (!appDataDesiredIsCurrent(desired)) { emitSuppressed('stale'); return; }
+    let pending: PendingDriveAppData | undefined;
+    try { pending = await readPendingDriveAppData(desired.accountId); }
+    catch { pending = state.appDataPending; }
+    if (!appDataDesiredIsCurrent(desired)) { emitSuppressed('stale'); return; }
+    if (!pending) {
+      logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'skipped', code: cause,
+        stage: 'notification', noticeDecision: 'recovered', pending: false, unknownOutcome: false, ...logContext });
+      return;
+    }
+    if (pending.schemaVersion === 2 && pending.lastNotifiedCause === cause) { emitSuppressed('duplicate-cause'); return; }
+    const since = pending.schemaVersion === 2 ? pending.firstUnsyncedAt : pending.updatedAt;
+    const remaining = 30_000 - (Date.now() - since);
+    if (noticeMode === 'automatic' && remaining > 0) {
+      emitSuppressed('not-due');
+      window.clearTimeout(appDataNoticeTimer);
+      appDataNoticeTimer = window.setTimeout(() => { appDataNoticeTimer = 0; void notify().catch(() => undefined); }, remaining);
+      return;
+    }
+    const claim = await claimPendingDriveAppDataNotice(desired, cause);
+    if (claim === 'duplicate-cause') { emitSuppressed('duplicate-cause'); return; }
+    if (claim === 'missing') {
+      logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'skipped', code: cause,
+        stage: 'notification', noticeDecision: 'recovered', pending: false, unknownOutcome: false, ...logContext });
+      return;
+    }
+    if (claim === 'stale') { emitSuppressed('stale'); return; }
+    logDriveAppData({ level: 'WARN', operation: 'appdata.write', outcome: 'success', code: cause,
+      stage: 'notification', noticeDecision: 'displayed', pending: true, unknownOutcome: appDataUnknownOutcome, ...logContext });
+    showMessage(`${strings().appDataError}: ${state.appDataError ?? shortError(error)}`,
+      noticeMode === 'explicit' ? 'error' : 'warning');
+  };
+  window.clearTimeout(appDataNoticeTimer);
+  if (noticeMode === 'explicit') {
+    appDataNoticeTimer = 0;
+    void notify().catch(() => undefined);
+  } else {
+    void readPendingDriveAppData(desired.accountId).then(pending => {
+      if (!appDataDesiredIsCurrent(desired)) { emitSuppressed('stale'); return; }
+      const since = pending?.schemaVersion === 2 ? pending.firstUnsyncedAt : pending?.updatedAt ?? Date.now();
+      const remaining = 30_000 - (Date.now() - since);
+      if (remaining > 0) {
+        emitSuppressed('not-due');
+        appDataNoticeTimer = window.setTimeout(() => { appDataNoticeTimer = 0; void notify().catch(() => undefined); }, remaining);
+      } else void notify().catch(() => undefined);
+    }).catch(() => {
+      appDataNoticeTimer = window.setTimeout(() => { appDataNoticeTimer = 0; void notify().catch(() => undefined); }, 30_000);
+    });
+  }
+}
+
+function logAppDataDuplicateWarning(
+  snapshot: DriveAppDataSnapshot, generation: number, context: LogOperationContext
+): void {
+  if (snapshot.duplicateCount <= 1 || appDataDuplicateWarningGeneration === generation) return;
+  appDataDuplicateWarningGeneration = generation;
+  logDriveAppData({ level: 'WARN', operation: 'appdata.read', outcome: 'blocked', code: 'conflict', stage: 'decision',
+    count: snapshot.duplicateCount, ...context, generation });
 }
 
 async function clearPendingDriveAppData(
@@ -1522,6 +1661,9 @@ function scheduleDriveAppDataSync(): void {
     state.appDataSync = 'error';
     state.appDataError = shortError(error);
     renderStorageStatus();
+    logDriveAppData({ level: 'WARN', operation: 'appdata.write', outcome: 'failure', code: 'storage-unavailable',
+      stage: 'notification', noticeDecision: 'displayed', pending: true, unknownOutcome: appDataUnknownOutcome,
+      generation, operationNumber: desired.sequence, correlationId: desired.correlationId });
     showMessage(`${strings().appDataError}: ${state.appDataError}`, 'error');
   });
 }
@@ -1637,6 +1779,8 @@ async function restoreRemoteDriveAppData(
         : `The selected Drive settings could not be restored. Pending settings have been kept. ${shortError(error)}`;
       appDataUnknownOutcome = true;
       renderStorageStatus();
+      logDriveAppData({ level: 'WARN', operation: 'appdata.restore', outcome: 'failure', code: failureCode,
+        stage: 'notification', noticeDecision: 'displayed', pending: true, unknownOutcome: true, ...logContext });
       showMessage(`${strings().appDataError}: ${state.appDataError}`, 'error');
     }
   } finally {
@@ -1678,7 +1822,8 @@ async function promptForLibraryAfterRemoteRestore(
 }
 
 async function persistDriveAppData(
-  next = driveWorkspaceState(), requestedDesired?: NonNullable<typeof latestAppDataDesired>, allowReloadPreparation = false
+  next = driveWorkspaceState(), requestedDesired?: NonNullable<typeof latestAppDataDesired>, allowReloadPreparation = false,
+  noticeMode: 'automatic' | 'explicit' = 'automatic'
 ): Promise<boolean> {
   window.clearTimeout(appDataSyncTimer);
   appDataSyncTimer = 0;
@@ -1711,12 +1856,14 @@ async function persistDriveAppData(
       renderStorageStatus();
       return true;
     }
-    if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation)) return false;
+    if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
+      { confirmedBaseline: baseline.state })) return false;
     if (!appDataDesiredIsCurrent(desired, allowReloadPreparation)) return false;
     if (!navigator.onLine) {
       appDataOfflinePending = true;
       state.appDataSync = 'pending';
       renderStorageStatus();
+      scheduleAppDataFailureNotice(desired, new DriveAppDataError('network', 'Drive is offline.'), 'automatic');
       return false;
     }
     state.appDataSync = 'syncing';
@@ -1730,10 +1877,32 @@ async function persistDriveAppData(
         const latest = await store.load(shouldContinue, logContext);
         if (!shouldContinue()) return false;
         if (!latest) throw new DriveAppDataError('unknown-outcome', 'Drive app state could not be read to resolve an earlier update.');
-        result = sameDriveAppDataState(latest.state, next)
-          ? { kind: 'saved' as const, snapshot: latest }
-          : { kind: 'conflict' as const, latest };
+        const pending = state.appDataPending?.schemaVersion === 2 ? state.appDataPending : undefined;
+        logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'success', stage: 'compare',
+          equalDesired: sameDriveAppDataState(latest.state, next),
+          equalBaseline: Boolean(pending?.confirmedBaseline && sameDriveAppDataState(latest.state, pending.confirmedBaseline)),
+          equalLastPossiblySent: Boolean(pending?.lastPossiblySent && sameDriveAppDataState(latest.state, pending.lastPossiblySent)),
+          pending: true, unknownOutcome: true, ...logContext });
+        if (sameDriveAppDataState(latest.state, next)) {
+          result = { kind: 'saved', snapshot: latest };
+        } else if (pending && (pending.lastPossiblySent && sameDriveAppDataState(latest.state, pending.lastPossiblySent)
+          || pending.confirmedBaseline && sameDriveAppDataState(latest.state, pending.confirmedBaseline))) {
+          state.appDataSnapshot = latest;
+          if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
+            { confirmedBaseline: latest.state, lastPossiblySent: next })) return false;
+          result = await store.update(latest, next, {
+            shouldContinue,
+            logContext,
+            onPatchStart: () => { patchMayHaveBeenSent = true; },
+            onPatchSettled: () => { patchMayHaveBeenSent = false; }
+          });
+          patchMayHaveBeenSent = false;
+        } else {
+          result = { kind: 'conflict', latest };
+        }
       } else {
+        if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
+          { confirmedBaseline: baseline.state, lastPossiblySent: next })) return false;
         result = await store.update(baseline, next, {
           shouldContinue,
           logContext,
@@ -1748,15 +1917,17 @@ async function persistDriveAppData(
         return false;
       }
       while (result.kind === 'conflict') {
-        logDriveAppData({ level: 'WARN', operation: 'appdata.write', outcome: 'blocked', code: 'conflict', generation,
-          operationNumber: desired.sequence, retries, correlationId: desired.correlationId });
+        logAppDataConflictDisplayed('appdata.write', logContext, true, appDataUnknownOutcome);
         const choice = await appDataConflictDialog();
+        logAppDataConflictChoice('appdata.write', choice, logContext, true, appDataUnknownOutcome);
         if (!appDataDesiredIsCurrent(desired, allowReloadPreparation) || state.appDataStore !== store) return false;
         if (choice === 'local') {
           // The user's choice authorizes one update against the exact snapshot
           // shown in the dialog. A newer conflict requires another choice.
           appDataUnknownOutcome = false;
           try {
+            if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
+              { confirmedBaseline: result.latest.state, lastPossiblySent: next })) return false;
             result = await store.update(result.latest, next, {
               shouldContinue,
               logContext,
@@ -1790,19 +1961,32 @@ async function persistDriveAppData(
       state.appDataSync = 'idle';
       state.appDataError = undefined;
       appDataOfflinePending = false;
+      window.clearTimeout(appDataNoticeTimer); appDataNoticeTimer = 0;
       renderStorageStatus();
-      if (result.snapshot.duplicateCount > 1) showMessage(strings().appDataDuplicates, 'error');
+      logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'success', stage: 'recovery', pending: false,
+        unknownOutcome: false, generation, operationNumber: desired.sequence, correlationId: desired.correlationId });
+      logAppDataDuplicateWarning(result.snapshot, generation, logContext);
       return true;
     } catch (error) {
       if (patchMayHaveBeenSent || error instanceof DriveAppDataError && error.code === 'unknown-outcome') {
         appDataUnknownOutcome = true;
       }
-      if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataStore !== store
-        || !appDataDesiredIsCurrent(desired, allowReloadPreparation)) return false;
-      state.appDataSync = 'error';
+      if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataStore !== store) return false;
+      if (!appDataDesiredIsCurrent(desired, allowReloadPreparation)) {
+        const newest = latestAppDataDesired;
+        if (appDataUnknownOutcome && newest?.accountId === accountId && newest.drive === drive && newest.generation === generation
+          && !reloadPreparationActive && !pageCacheSuspended) {
+          logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'committed', stage: 'recovery',
+            pending: true, unknownOutcome: true, generation, operationNumber: newest.sequence, correlationId: newest.correlationId });
+          void persistDriveAppData(newest.state, newest, allowReloadPreparation, noticeMode);
+        }
+        return false;
+      }
+      state.appDataSync = 'pending';
       state.appDataError = shortError(error);
+      markDriveAuthState(error);
       renderStorageStatus();
-      showMessage(`${strings().appDataError}: ${state.appDataError}`, 'error');
+      scheduleAppDataFailureNotice(desired, error, noticeMode);
       return false;
     }
   });
@@ -4101,23 +4285,66 @@ async function loadDriveAppData(
   let snapshot = existing;
   let pendingChoice: 'remote' | 'local' | undefined;
   if (!snapshot) {
-    try { snapshot = await store.loadOrCreate(pending?.state ?? DEFAULT_DRIVE_APPDATA_STATE, true, isCurrent, logContext); }
-    catch (error) { finishRead(isCurrent() ? 'failure' : 'stale', isCurrent() ? driveAppDataLogCode(error) : 'generation-mismatch'); throw error; }
+    if (pending && (pending.schemaVersion === 1 || pending.confirmedBaseline !== null || pending.lastPossiblySent !== null)) {
+      const error = new DriveAppDataError('unknown-outcome', 'The pending Drive app state is being kept because no remote baseline is available.');
+      finishRead('failure', driveAppDataLogCode(error));
+      throw error;
+    }
+    const initialState = pending?.state ?? DEFAULT_DRIVE_APPDATA_STATE;
+    try {
+      snapshot = await store.loadOrCreate(initialState, true, isCurrent, logContext, async () => {
+        const desired = desiredDriveAppData(accountId, drive, generation, initialState, true, logContext);
+        if (!await persistPendingDriveAppData(accountId, drive, generation, initialState, desired, false,
+          { confirmedBaseline: null, lastPossiblySent: initialState })) {
+          throw new DOMException('Drive app state creation belongs to an older session.', 'AbortError');
+        }
+        pending = await readPendingDriveAppData(accountId);
+      });
+      pending = await readPendingDriveAppData(accountId);
+    }
+    catch (error) {
+      const definiteRejection = error instanceof DriveAppDataError
+        && (error.code === 'permission' || error.code === 'http' && Boolean(error.status && error.status < 500 && error.status !== 408 && error.status !== 429));
+      if (definiteRejection && pending?.schemaVersion === 2 && isCurrent()) {
+        const desired = desiredDriveAppData(accountId, drive, generation, initialState, true, logContext);
+        await persistPendingDriveAppData(accountId, drive, generation, initialState, desired, false,
+          { confirmedBaseline: null, lastPossiblySent: null });
+        pending = await readPendingDriveAppData(accountId);
+      }
+      finishRead(isCurrent() ? 'failure' : 'stale', isCurrent() ? driveAppDataLogCode(error) : 'generation-mismatch');
+      throw error;
+    }
     if (!isCurrent()) { finishRead('stale', 'generation-mismatch'); return undefined; }
     if (pending) pendingChoice = 'local';
   } else if (pending) {
-    if (sameDriveAppDataState(pending.state, snapshot.state)) pendingChoice = 'remote';
+    const matchesDesired = sameDriveAppDataState(pending.state, snapshot.state);
+    const matchesLastSent = pending.schemaVersion === 2 && pending.lastPossiblySent !== null
+      && sameDriveAppDataState(pending.lastPossiblySent, snapshot.state);
+    const matchesBaseline = pending.schemaVersion === 2 && pending.confirmedBaseline !== null
+      && sameDriveAppDataState(pending.confirmedBaseline, snapshot.state);
+    logger.emit({ event: 'drive.appdata.result', level: 'INFO', operation: 'appdata.restore', outcome: 'success', stage: 'compare',
+      equalDesired: matchesDesired, equalBaseline: matchesBaseline, equalLastPossiblySent: matchesLastSent,
+      pending: true, unknownOutcome: appDataUnknownOutcome, generation, operationNumber, correlationId });
+    if (matchesDesired) pendingChoice = 'remote';
+    else if (pending.schemaVersion === 2 && (matchesLastSent || matchesBaseline)) pendingChoice = 'local';
     else {
-      const conflictCorrelationId = createCorrelationId();
-      const conflictOperationNumber = ++appDataDesiredSequence;
-      logger.emit({ event: 'drive.appdata.result', level: 'WARN', operation: 'appdata.restore', outcome: 'started', code: 'conflict',
-        generation, operationNumber: conflictOperationNumber, correlationId: conflictCorrelationId });
-      pendingChoice = (await appDataConflictDialog()) === 'local' ? 'local' : 'remote';
+      logAppDataConflictDisplayed('appdata.restore', logContext, true, appDataUnknownOutcome);
+      const choice = await appDataConflictDialog();
+      pendingChoice = choice === 'local' ? 'local' : 'remote';
+      logAppDataConflictChoice('appdata.restore', choice, logContext, true, appDataUnknownOutcome);
+      if (choice === 'local') {
+        const desired = desiredDriveAppData(accountId, drive, generation, pending.state, true, logContext);
+        if (!await persistPendingDriveAppData(accountId, drive, generation, pending.state, desired, false,
+          { confirmedBaseline: snapshot.state, lastPossiblySent: null })) {
+          finishRead('stale', 'generation-mismatch'); return undefined;
+        }
+        pending = await readPendingDriveAppData(accountId);
+      }
       const current = isCurrent();
       logger.emit({ event: 'drive.appdata.result', level: current ? 'INFO' : 'DEBUG', operation: 'appdata.restore',
         outcome: current ? 'success' : 'stale', ...(!current ? { code: 'generation-mismatch' as const } : {}),
-        durationMs: Math.min(3_600_000, Date.now() - startedAt), generation,
-        operationNumber: conflictOperationNumber, correlationId: conflictCorrelationId });
+        durationMs: Math.min(3_600_000, Date.now() - startedAt), generation, operationNumber, correlationId,
+        stage: 'recovery', pending: Boolean(pending), unknownOutcome: appDataUnknownOutcome });
       if (!current) { finishRead('stale', 'generation-mismatch'); return undefined; }
     }
     if (!isCurrent()) { finishRead('stale', 'generation-mismatch'); return undefined; }
@@ -4129,6 +4356,9 @@ async function loadDriveAppData(
   state.appDataPendingChoice = pendingChoice;
   state.appDataSync = pending ? 'pending' : 'idle';
   state.appDataError = undefined;
+    logAppDataDuplicateWarning(snapshot, generation, logContext);
+    if (pending) scheduleAppDataFailureNotice(desiredDriveAppData(accountId, drive, generation, pending.state, true, logContext),
+      new DriveAppDataError('network', 'A Drive app state is still pending.'), 'automatic');
   finishRead('success', snapshot.duplicateCount > 1 ? 'conflict' : undefined, snapshot.duplicateCount);
   return { snapshot, pending, pendingChoice };
 }
@@ -4169,7 +4399,7 @@ async function commitSelectedDriveFolder(
     state.appDataSync = 'pending';
     state.appDataPendingChoice = 'local';
     renderStorageStatus();
-    void persistDriveAppData(next, desired);
+    void persistDriveAppData(next, desired, false, 'explicit');
   }
   await renderExplorer();
   return isCurrent() && state.appDataSnapshot === snapshot;
@@ -4224,7 +4454,7 @@ async function setUpDriveFolderAfterConnect(
   const choice = await folderSetupDialog();
   if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataSnapshot !== snapshot) return;
   if (choice === 'later') {
-    await persistDriveAppData({ ...session, folderPrompt: 'deferred' });
+    await persistDriveAppData({ ...session, folderPrompt: 'deferred' }, undefined, false, 'explicit');
     return;
   }
   await createDriveFolder(true);
@@ -4297,7 +4527,6 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
     const loaded = await loadDriveAppData(account.accountId, drive, generation, operationIsCurrent, sessionLogContext);
     if (abortIfStale() || !loaded || !driveSessionIsCurrent(account.accountId, drive, generation)) return;
     const { snapshot, pending, pendingChoice } = loaded;
-    if (snapshot.duplicateCount > 1) showMessage(strings().appDataDuplicates, 'error');
     const session = pending?.state ?? snapshot.state;
     if (pendingChoice === 'remote' && pending) {
       const restored = await restoreRemoteDriveAppData(snapshot, account.accountId, drive, generation,
@@ -4317,7 +4546,7 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
           state.appDataSync = 'idle';
         } else if (pendingChoice === 'local') {
           state.appDataSync = 'pending';
-          await persistDriveAppData(driveWorkspaceState());
+          await persistDriveAppData(driveWorkspaceState(), undefined, false, 'explicit');
           if (abortIfStale()) return;
         }
       }
@@ -4344,7 +4573,12 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
           : 'unknown';
     if (!workspaceIsCurrent()) driveConnectInterrupted = true;
     else if (driveConnectAttemptSequence === attemptId) {
-      if (error instanceof DriveAppDataError) { state.appDataSync = 'error'; state.appDataError = error.message; }
+      if (error instanceof DriveAppDataError) {
+        state.appDataSync = 'error'; state.appDataError = error.message;
+        logDriveAppData({ level: 'WARN', operation: 'appdata.read', outcome: 'failure', code: driveAppDataLogCode(error),
+          stage: 'notification', noticeDecision: 'displayed', pending: Boolean(state.appDataPending),
+          unknownOutcome: appDataUnknownOutcome, ...sessionLogContext });
+      }
       markDriveAuthState(error); showMessage(shortError(error), 'error');
     }
   }

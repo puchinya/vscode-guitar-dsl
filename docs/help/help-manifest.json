@@ -227,13 +227,13 @@
       "source": "web",
       "section": "4",
       "helpPage": "features",
-      "reviewedSourceSha256": "59f74e16feeb759685cdef13c1e486e02c9af48ebb1da7e910d6e8195e96b638"
+      "reviewedSourceSha256": "1ce175feb933f7f48025a9ca83cda88e06c55a57e41babd3ff45e059ee3f8486"
     },
     {
       "source": "web",
       "section": "5",
       "helpPage": "features",
-      "reviewedSourceSha256": "f0ef7d186ee23c6b015f55040a09fd3396ba36709c22cda921ccdee748e9a926"
+      "reviewedSourceSha256": "4c350d804438e2deb20837d151136638fef39babfadcd5cb6c616f01704c2d02"
     },
     {
       "source": "web",
@@ -263,7 +263,7 @@
       "source": "web",
       "section": "13",
       "helpPage": "features",
-      "reviewedSourceSha256": "3cf646ccf822df61cb6a190aa4077b5474dbfa0fe1f6d5daa8e9a2308cc07985"
+      "reviewedSourceSha256": "81c9d0802e1986b4dee39169d66396ea0c17f3e1189a70873d9830e3a10c0b66"
     }
   ],
   "excludedSections": [

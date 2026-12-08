@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDeveloperLogger, type LogRecord } from '@guitardsl/logging';
+import { createDeveloperLogger, createSafeLogRecord, serializeLogRecord, type LogRecord } from '@guitardsl/logging';
 import type { GoogleOAuth } from '../../src/auth/googleOAuth';
 import { GoogleDriveApi } from '../../src/storage/googleDrive';
 import { DriveAppDataStore } from '../../src/storage/driveAppData';
@@ -76,6 +76,25 @@ test('Drive appData communications use their own category and safe operation nam
   assert.deepEqual(records.map(record => record.category), ['DriveHTTP', 'DriveAppData', 'DriveHTTP', 'DriveAppData']);
   assert.ok(records.every(record => record.operation === 'appdata.read'));
   assert.equal(JSON.stringify(records).includes('private-appdata-token'), false);
+});
+
+test('appData comparison and notice diagnostics accept only typed equality and state flags', () => {
+  const sessionId = '123e4567-e89b-12d3-a456-426614174020';
+  const record = createSafeLogRecord({ event: 'drive.appdata.result', level: 'WARN', operation: 'appdata.write',
+    outcome: 'success', code: 'network', stage: 'compare', equalDesired: false, equalBaseline: true,
+    equalLastPossiblySent: false, appDataChoice: 'local', pending: true, unknownOutcome: true, correlationId: sessionId }, sessionId);
+  assert.equal(record?.equalBaseline, true);
+  assert.equal(record?.pending, true);
+  assert.equal(record?.unknownOutcome, true);
+  assert.equal(record?.appDataChoice, 'local');
+  assert.equal(record && serializeLogRecord(record).includes('equal_baseline=true'), true);
+  assert.equal(record && serializeLogRecord(record).includes('appdata_choice=local'), true);
+  assert.equal(createSafeLogRecord({ event: 'drive.appdata.result', level: 'WARN', operation: 'appdata.write',
+    stage: 'compare', equalDesired: 'private state' as unknown as boolean, correlationId: sessionId }, sessionId), undefined);
+  assert.equal(createSafeLogRecord({ event: 'drive.appdata.result', level: 'WARN', operation: 'appdata.write',
+    stage: 'private-file-id' as never, correlationId: sessionId }, sessionId), undefined);
+  assert.equal(createSafeLogRecord({ event: 'drive.appdata.result', level: 'WARN', operation: 'appdata.restore',
+    stage: 'selection', appDataChoice: 'account-a' as never, correlationId: sessionId }, sessionId), undefined);
 });
 
 test('appData read shares its runtime correlation ID with all HTTP and readback requests', async () => {

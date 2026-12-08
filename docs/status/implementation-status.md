@@ -3,8 +3,16 @@
 本書は、Visual Studio Code 拡張機能 **GuitarDSL Previewer** (`vscode-guitar-dsl`) の現在の機能実装状況、検証状態、および今後の拡張予定を管理するドキュメントである。
 
 - **現在のバージョン**: `0.1.0`
-- **最終更新日**: 2026-12-06
+- **最終更新日**: 2026-12-09
 - **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。Issue #203 / [PR #207](https://github.com/puchinya/vscode-guitar-dsl/pull/207) は `main` へマージ済みで、Issue #203はclosed。[Issue #208 / PR #209](https://github.com/puchinya/vscode-guitar-dsl/pull/209) はreview #7453631370 のPreview/Guideとreview #7455885100 のInspector ACK/audio E2E指摘に対応し、capture-enabled音声E2E 6/6、current-HEAD self-review、Required Checksを通過。PRはreview中で、mergeは行わない。
+
+## Issue #210: Google Drive appData の同期復旧と通知原因ログ
+
+- **状態**: 承認済み日本語 Implementation Contract comment `7519089648`（SHA-256 `2e45c942ee8f5a00918d7aefcc11641ea971c761370770b72f32c88814f484ee`、7,458 bytes）に基づき実装。branch `feature/210-drive-appdata-sync-recovery`、Milestone #1、対象バージョン `0.1.0`。PR作成前。
+- **実装**: Drive上のappData schema v1を維持し、端末内にアカウント分離されたpending schema v2（最新希望状態、確認済みbaseline、最後に送信し得た状態、未同期開始時刻、最後に通知した原因）を保存する。書き込み前のpending耐久化、曖昧なPATCH/POSTのreadback専用復旧、安定したGETの最大3回リトライ、真の競合での選択要求を実装。自動同期の通知は30秒後に原因単位で表示し、pendingキュー上で原因確認と通知済み状態の保存を直列化して同じ未解決原因の重複表示を抑える。手動操作による失敗は即時表示する。Developer Logに秘匿値を含まない型付き段階・比較結果・通知判断・競合時の選択を記録し、相関IDで復元・同期結果まで追跡する。
+- **検証（PR作成前、2026-12-09）**: `npm run build:packages`、Web `typecheck`、Web unit **121/121**、Issue #210 appData Chromium E2E **16/16**、`npm run check:help`、Issue-scope `validate-docs`（3 files）、プロジェクトの `verify_final`（4/4 components、終了コード0）はPASS。画面証拠の採取後に警告通知E2Eも **1/1** PASS。GitHub Required Checksは未実施。
+- **画面証拠**: [Chromiumの同期警告通知](evidence/issue-210/appdata-warning-chromium.png)（通知領域を切り出し）。
+- **文書オーナー**: `docs/specs/web-app.md`、`docs/design/web-app.md`、本項。Help本文・manifest・生成済みHelp資産を更新し、AI生成資産は変更しない。
 
 ## Issue #208: Vue移行後のPreview互換性復元
 

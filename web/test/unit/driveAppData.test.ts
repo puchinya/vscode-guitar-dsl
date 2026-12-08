@@ -50,6 +50,43 @@ test('pending Drive metadata is account-bound and rejects source, credentials, a
   }
 });
 
+test('pending Drive metadata accepts the strict v2 recovery schema and rejects invalid comparison and notice fields', () => {
+  const pending = {
+    schemaVersion: 2, accountId: 'account-a', state, confirmedBaseline: null, lastPossiblySent: state,
+    firstUnsyncedAt: 2, lastNotifiedCause: 'network' as const, updatedAt: 3
+  };
+  assert.deepEqual(validatePendingDriveAppData(pending, 'account-a'), pending);
+  for (const value of [
+    { ...pending, comparison: 'private state' },
+    { ...pending, lastNotifiedCause: 'private error' },
+    { ...pending, firstUnsyncedAt: Number.NaN },
+    { ...pending, confirmedBaseline: { ...state, token: 'secret' } },
+    { ...pending, accountId: 'account-b' }
+  ]) {
+    assert.throws(() => validatePendingDriveAppData(value, 'account-a'), error =>
+      error instanceof DriveAppDataError && error.code === 'invalid-state');
+  }
+});
+
+test('appData GET retries transient failures at most twice and does not retry unauthorized responses', async () => {
+  let transientCalls = 0;
+  const retrying = new DriveAppDataStore(auth, async () => {
+    transientCalls += 1;
+    return transientCalls === 1 ? new Response('', { status: 503 }) : json({ files: [] });
+  });
+  assert.equal(await retrying.load(), undefined);
+  assert.equal(transientCalls, 2);
+
+  let unauthorizedCalls = 0;
+  const unauthorized = new DriveAppDataStore(auth, async () => {
+    unauthorizedCalls += 1;
+    return new Response('', { status: 401 });
+  });
+  await assert.rejects(unauthorized.load(), error => error instanceof DriveAppDataError
+    && error.code === 'permission' && error.status === 401);
+  assert.equal(unauthorizedCalls, 1);
+});
+
 test('appData discovery paginates exact appDataFolder and trashed=false filters and picks the oldest duplicate', async () => {
   const originalFetch = globalThis.fetch;
   const calls: URL[] = [];
@@ -77,10 +114,12 @@ test('appData discovery paginates exact appDataFolder and trashed=false filters 
 test('first missing appData state is created once in appDataFolder and read back', async () => {
   const originalFetch = globalThis.fetch;
   const calls: { url: URL; method: string; body?: BodyInit | null }[] = [];
+  const order: string[] = [];
   let created = false;
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input)); const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body });
+    if (method === 'POST') order.push('post');
     if (url.pathname.endsWith('/files') && method === 'GET') return json({ files: created ? [file('state-1')] : [] });
     if (url.pathname.endsWith('/files') && method === 'POST') {
       created = true;
@@ -94,10 +133,28 @@ test('first missing appData state is created once in appDataFolder and read back
     return json(file('state-1'));
   };
   try {
-    const snapshot = await new DriveAppDataStore(auth).loadOrCreate(state);
+    const snapshot = await new DriveAppDataStore(auth).loadOrCreate(state, false, undefined, undefined, async () => { order.push('pending'); });
     assert.equal(snapshot.file.id, 'state-1');
+    assert.deepEqual(order, ['pending', 'post']);
     assert.equal(calls.filter(call => call.method === 'POST').length, 1);
     assert.equal(calls.filter(call => call.method === 'PATCH').length, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('a timed out initial appData POST is read back once and never repeated', async () => {
+  const originalFetch = globalThis.fetch;
+  let posts = 0;
+  let lists = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/files') && init?.method === 'POST') { posts += 1; return new Response('', { status: 408 }); }
+    if (url.pathname.endsWith('/files')) { lists += 1; return json({ files: [] }); }
+    return json(file('unreachable'));
+  };
+  try {
+    await assert.rejects(new DriveAppDataStore(auth).loadOrCreate(state), error => error instanceof DriveAppDataError && error.code === 'unknown-outcome');
+    assert.equal(posts, 1);
+    assert.equal(lists, 2);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -220,21 +277,24 @@ test('an appData version change already containing the desired state is saved wi
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test('an appData read that spans metadata versions is unknown and never writes', async () => {
+test('an appData read that spans metadata versions retries the read until it is stable', async () => {
   const originalFetch = globalThis.fetch;
   let metadataReads = 0;
   let patches = 0;
+  let remoteState = state;
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
-    if (init?.method === 'PATCH') patches += 1;
-    if (url.searchParams.get('alt') === 'media') return new Response(JSON.stringify(state));
+    if (init?.method === 'PATCH') { patches += 1; remoteState = { ...state, folderPrompt: 'deferred' }; return json({ id: 'state-1' }); }
+    if (url.searchParams.get('alt') === 'media') return new Response(JSON.stringify(remoteState));
     metadataReads += 1;
     return json(file('state-1', metadataReads < 3 ? '2' : '3'));
   };
   try {
-    await assert.rejects(new DriveAppDataStore(auth).update({ file: file('state-1'), state, duplicateCount: 1 }, { ...state, folderPrompt: 'deferred' }), error =>
-      error instanceof DriveAppDataError && error.code === 'unknown-outcome');
-    assert.equal(patches, 0);
+    const result = await new DriveAppDataStore(auth).update({ file: file('state-1'), state, duplicateCount: 1 }, { ...state, folderPrompt: 'deferred' });
+    assert.equal(result.kind, 'saved');
+    assert.equal(result.snapshot.state.folderPrompt, 'deferred');
+    assert.equal(patches, 1);
+    assert.ok(metadataReads >= 7);
   } finally { globalThis.fetch = originalFetch; }
 });
 
