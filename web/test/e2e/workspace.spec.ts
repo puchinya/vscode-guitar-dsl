@@ -7080,11 +7080,18 @@ test('keeps a real appData content conflict pending until the user chooses', asy
   await expect.poll(() => drive.getAppDataState('account-a')?.openDriveFileIds).toEqual(['score-conflict']);
   expect(drive.appDataPatchCalls[0]).toMatchObject({ openDriveFileIds: ['score-conflict'], activeDriveFileId: 'score-conflict' });
 
-  const appDataLogs = await page.evaluate(async () => {
+  const readAppDataWriteLogs = () => page.evaluate(async () => {
     const { createDeveloperLogDatabase } = await import('/src/logging/developerLogDatabase.ts');
     return (await createDeveloperLogDatabase().load(10_000)).records.filter(record =>
       record.category === 'DriveAppData' && record.operation === 'appdata.write');
   });
+  await expect.poll(async () => {
+    const logs = await readAppDataWriteLogs();
+    return logs.some(record => record.stage === 'selection' && record.code === 'conflict'
+      && record.appDataChoice === 'local')
+      && logs.some(record => record.stage === 'recovery' && record.outcome === 'success');
+  }).toBe(true);
+  const appDataLogs = await readAppDataWriteLogs();
   const shown = appDataLogs.find(record => record.stage === 'notification' && record.noticeDecision === 'displayed'
     && record.code === 'conflict');
   const selection = appDataLogs.find(record => record.stage === 'selection' && record.code === 'conflict'
