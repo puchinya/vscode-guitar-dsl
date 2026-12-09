@@ -26,8 +26,9 @@ import { listenForPreviewMessages, type PreviewMessage, type PreviewPostMessage 
 import { GoogleAuthError, GoogleOAuth, type GoogleAccount } from './auth/googleOAuth';
 import { DriveApiError, driveIdentity, GoogleDriveApi, isSupportedDriveFile, isSupportedDriveMimeType,
   type DriveFile, type DrivePickerSelection } from './storage/googleDrive';
-import { DEFAULT_DRIVE_APPDATA_STATE, DriveAppDataError, DriveAppDataStore, validateDriveAppDataState, validatePendingDriveAppData,
-  type DriveAppDataSaveResult, type DriveAppDataSnapshot, type DriveAppDataState, type PendingDriveAppData } from './storage/driveAppData';
+import { DEFAULT_DRIVE_APPDATA_STATE, DriveAppDataError, DriveAppDataReadbackError, DriveAppDataStore, DriveAppDataUnknownOutcomeTracker,
+  validateDriveAppDataState, validatePendingDriveAppData, type DriveAppDataSaveResult, type DriveAppDataSessionScope,
+  type DriveAppDataSnapshot, type DriveAppDataState, type PendingDriveAppData } from './storage/driveAppData';
 import { serializeDriveSave } from './storage/driveSaveQueue';
 import { indexedDb, type StoredDocument } from './storage/indexedDb';
 import { downloadSource, importLocalFile, moveLocalDocumentToDrive, LocalMoveConflictError, MoveRecoveryError, MoveVerificationError } from './storage/fileTransfer';
@@ -37,7 +38,7 @@ import type { WebWorkspaceController, WorkspaceCommand, WorkspaceContextMenuRequ
 import type { InspectorContextSnapshot, InspectorIdentity, InspectorSnapshot, SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
 import type { PreviewSnapshot } from '@guitardsl/ui/vue/model/protocol';
 import { getWorkspaceLogger } from './logging/workspaceLogger';
-import { createCorrelationId, type LogOperationContext, type SafeErrorCode, type SafeLogInput, type SafeOperation } from '@guitardsl/logging';
+import { createCorrelationId, type LogOperationContext, type SafeDriveNoticeKind, type SafeErrorCode, type SafeLogInput, type SafeOperation } from '@guitardsl/logging';
 import { DEFAULT_PREVIEW_PREFERENCES, isPreviewPreferences, normalizePreviewPreferences } from '@guitardsl/ui/vue/model/previewPreferences';
 
 type PreviewMode = 'normal' | 'edit' | 'practice';
@@ -413,7 +414,7 @@ let latestAppDataDesired: {
 } | undefined;
 const appDataSyncAttempts = new WeakMap<NonNullable<typeof latestAppDataDesired>, number>();
 let appDataOfflinePending = false;
-let appDataUnknownOutcome = false;
+const appDataUnknownOutcome = new DriveAppDataUnknownOutcomeTracker<GoogleDriveApi>();
 let appDataDuplicateWarningGeneration = -1;
 let restoringDriveSession = false;
 let driveRestoreSequence = 0;
@@ -426,6 +427,121 @@ let mobileDockOpen = false;
 
 function logDriveAppData(input: Omit<SafeLogInput, 'event'>): void {
   getWorkspaceLogger().emit({ event: 'drive.appdata.result', ...input });
+}
+
+function driveReadbackCause(error: unknown): unknown {
+  return error instanceof DriveAppDataReadbackError ? error.readError : error;
+}
+
+type DriveNoticeEvent = Extract<SafeLogInput['event'], 'drive.connect.result' | 'drive.file.result' | 'drive.appdata.result'>;
+type DriveNoticeSeverity = 'info' | 'warning' | 'error';
+const driveNoticeSuppressions = new Set<string>();
+
+function driveErrorStatus(error: unknown): number | undefined {
+  error = driveReadbackCause(error);
+  return error instanceof DriveApiError || error instanceof DriveAppDataError ? error.status : undefined;
+}
+
+function driveErrorCode(error: unknown): SafeErrorCode {
+  error = driveReadbackCause(error);
+  if (error instanceof GoogleAuthError) {
+    switch (error.code) {
+      case 'cancelled': return 'aborted';
+      case 'not-configured': return 'not-configured';
+      case 'expired': return 'expired';
+      case 'insufficient-scope': return 'insufficient-scope';
+      case 'unavailable': return 'network';
+    }
+  }
+  if (error instanceof DriveAppDataError) return driveAppDataLogCode(error);
+  if (error instanceof DriveApiError) {
+    if (error.status === 401) return 'expired';
+    if (error.status === 403) return 'permission-denied';
+    if (error.status === 408) return 'timeout';
+    if (error.status === 429) return 'quota';
+    return error.status >= 500 ? 'http-5xx' : 'http-4xx';
+  }
+  if (error instanceof DOMException && error.name === 'AbortError') return 'aborted';
+  if (error instanceof TypeError) return 'network';
+  return 'unknown';
+}
+
+function driveOperationSucceeded(operation: SafeOperation, generation = state.driveGeneration): void {
+  const prefix = `${generation}:${operation}:`;
+  for (const key of driveNoticeSuppressions) if (key.startsWith(prefix)) driveNoticeSuppressions.delete(key);
+}
+
+function isDriveNoticeCancellation(error: unknown): boolean {
+  error = driveReadbackCause(error);
+  return error instanceof GoogleAuthError && error.code === 'cancelled'
+    || error instanceof DOMException && error.name === 'AbortError';
+}
+
+function reportDriveNotice(options: {
+  event: DriveNoticeEvent;
+  operation: SafeOperation;
+  severity: DriveNoticeSeverity;
+  message?: string;
+  error?: unknown;
+  code?: SafeErrorCode;
+  status?: number;
+  context?: LogOperationContext;
+  isCurrent?: () => boolean;
+  stage?: SafeLogInput['stage'];
+  noticeKind?: SafeDriveNoticeKind;
+  suppressRepeated?: boolean;
+  alreadyClaimed?: boolean;
+  pending?: boolean;
+  unknownOutcome?: boolean;
+}): boolean {
+  const context = options.context ?? { correlationId: createCorrelationId(), generation: state.driveGeneration };
+  const generation = context.generation ?? state.driveGeneration;
+  const code = options.code ?? (options.error === undefined ? undefined : driveErrorCode(options.error));
+  const status = options.status ?? driveErrorStatus(options.error);
+  const requestedKind = options.noticeKind ?? `${options.severity}-toast` as SafeDriveNoticeKind;
+  let noticeDecision: NonNullable<SafeLogInput['noticeDecision']>;
+  if (options.isCurrent?.() === false) noticeDecision = 'stale';
+  else if (isDriveNoticeCancellation(options.error)) noticeDecision = 'cancelled';
+  else {
+    const key = `${generation}:${options.operation}:${code ?? 'unknown'}`;
+    if (options.suppressRepeated !== false && options.severity !== 'info' && !options.alreadyClaimed
+      && driveNoticeSuppressions.has(key)) noticeDecision = 'duplicate-cause';
+    else {
+      noticeDecision = 'displayed';
+      if (options.suppressRepeated !== false && options.severity !== 'info' && !options.alreadyClaimed) {
+        driveNoticeSuppressions.add(key);
+      }
+    }
+  }
+  const kind = options.noticeKind ?? (noticeDecision === 'cancelled' || noticeDecision === 'stale' ? 'none' : requestedKind);
+  const displayed = noticeDecision === 'displayed';
+  const level = displayed
+    ? options.severity === 'error' ? 'ERROR' as const : options.severity === 'warning' ? 'WARN' as const : 'INFO' as const
+    : 'DEBUG' as const;
+  getWorkspaceLogger().emit({ event: options.event, level, operation: options.operation,
+    outcome: displayed ? options.severity === 'info' ? 'success' : 'failure'
+      : noticeDecision === 'cancelled' ? 'cancelled' : 'skipped',
+    ...(code ? { code } : {}), ...(status !== undefined ? { status } : {}), generation,
+    stage: options.stage ?? 'notification', noticeKind: kind, noticeDecision,
+    ...(options.pending !== undefined ? { pending: options.pending } : {}),
+    ...(options.unknownOutcome !== undefined ? { unknownOutcome: options.unknownOutcome } : {}),
+    ...context });
+  if (displayed && options.message) showMessage(options.message, options.severity);
+  return displayed;
+}
+
+function reportDriveFailure(options: {
+  event: DriveNoticeEvent;
+  operation: SafeOperation;
+  message: string;
+  error: unknown;
+  context?: LogOperationContext;
+  isCurrent?: () => boolean;
+  pending?: boolean;
+  unknownOutcome?: boolean;
+}): void {
+  reportDriveNotice({ ...options, severity: 'error' });
+  markDriveAuthState(options.error);
 }
 
 function logAppDataConflictDisplayed(
@@ -445,6 +561,7 @@ function logAppDataConflictChoice(
 }
 
 function driveAppDataLogCode(error: unknown): SafeErrorCode {
+  error = driveReadbackCause(error);
   if (error instanceof DOMException && error.name === 'AbortError') return 'aborted';
   if (!(error instanceof DriveAppDataError)) return 'unknown';
   switch (error.code) {
@@ -701,7 +818,7 @@ async function resumeWorkspaceFromBfcache(): Promise<void> {
     void refreshExplorerSnapshot();
   }
   if (!reloadPreparationActive && navigator.onLine && (deferredAppDataSync || state.appDataSync === 'pending'
-    || appDataUnknownOutcome)) {
+    || hasAppDataUnknownOutcome())) {
     deferredAppDataSync = false;
     scheduleDriveAppDataSync();
   }
@@ -926,6 +1043,7 @@ function shortError(error: unknown): string {
   return 'An unexpected error occurred.';
 }
 function markDriveAuthState(error: unknown): void {
+  error = driveReadbackCause(error);
   if (error instanceof GoogleAuthError && (error.code === 'expired' || error.code === 'insufficient-scope')
     || error instanceof DriveApiError && error.status === 401
     || error instanceof DriveAppDataError && error.code === 'permission' && error.status === 401) {
@@ -1269,6 +1387,8 @@ async function loadDriveChildren(
   if (!isKnownFolder) return;
   if (!force && driveChildrenByParent.has(parentId)) return;
   const sequence = (driveChildRequestSequences.get(parentId) ?? 0) + 1;
+  const operationContext = logContext ?? { correlationId: createCorrelationId(), generation,
+    operationNumber: ++appDataDesiredSequence };
   driveChildRequestSequences.set(parentId, sequence);
   const isCurrent = () => stillCurrent() && state.drive === drive && state.account?.accountId === accountId
     && state.driveGeneration === generation && state.folderId === rootId && !state.authExpired
@@ -1278,17 +1398,21 @@ async function loadDriveChildren(
   publishWorkspaceSnapshot();
   activeDriveListOperations += 1;
   try {
-    const children = await drive.listChildren(parentId, logContext);
+    const children = await drive.listChildren(parentId, operationContext);
     if (!isCurrent()) return;
     driveChildrenByParent.set(parentId, children);
     rebuildDriveFileRows();
+    driveOperationSucceeded('file.list', generation);
   } catch (error) {
     if (!isCurrent()) return;
     driveChildrenByParent.delete(parentId);
     driveFolderErrors.set(parentId, shortError(error));
     rebuildDriveFileRows();
+    reportDriveNotice({ event: 'drive.file.result', operation: 'file.list', severity: 'error',
+      message: shortError(error), error, context: operationContext,
+      isCurrent: () => driveSessionIsCurrent(accountId!, drive!, generation)
+        && driveChildRequestSequences.get(parentId) === sequence });
     markDriveAuthState(error);
-    showMessage(shortError(error), 'error');
   } finally {
     activeDriveListOperations = Math.max(0, activeDriveListOperations - 1);
     if (driveChildRequestSequences.get(parentId) === sequence) {
@@ -1520,9 +1644,17 @@ function scheduleAppDataFailureNotice(
   const cause = driveAppDataLogCode(error);
   const logContext: LogOperationContext = { correlationId: desired.correlationId,
     generation: desired.generation, operationNumber: desired.sequence };
+  const noticeKind: SafeDriveNoticeKind = noticeMode === 'explicit' ? 'error-toast' : 'warning-toast';
+  if (isDriveNoticeCancellation(error)) {
+    reportDriveNotice({ event: 'drive.appdata.result', operation: 'appdata.write', severity: 'error', error,
+      context: logContext, isCurrent: () => appDataDesiredIsCurrent(desired), noticeKind, pending: true,
+      unknownOutcome: hasAppDataUnknownOutcome(desired.accountId, desired.drive, desired.generation) });
+    return;
+  }
   const emitSuppressed = (decision: 'duplicate-cause' | 'not-due' | 'stale'): void => {
     logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'skipped', code: cause,
-      stage: 'notification', noticeDecision: decision, pending: true, unknownOutcome: appDataUnknownOutcome, ...logContext });
+      stage: 'notification', noticeKind, noticeDecision: decision, pending: true,
+      unknownOutcome: hasAppDataUnknownOutcome(desired.accountId, desired.drive, desired.generation), ...logContext });
   };
   const notify = async (): Promise<void> => {
     if (!appDataDesiredIsCurrent(desired)) { emitSuppressed('stale'); return; }
@@ -1532,7 +1664,7 @@ function scheduleAppDataFailureNotice(
     if (!appDataDesiredIsCurrent(desired)) { emitSuppressed('stale'); return; }
     if (!pending) {
       logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'skipped', code: cause,
-        stage: 'notification', noticeDecision: 'recovered', pending: false, unknownOutcome: false, ...logContext });
+        stage: 'notification', noticeKind, noticeDecision: 'recovered', pending: false, unknownOutcome: false, ...logContext });
       return;
     }
     if (pending.schemaVersion === 2 && pending.lastNotifiedCause === cause) { emitSuppressed('duplicate-cause'); return; }
@@ -1548,14 +1680,14 @@ function scheduleAppDataFailureNotice(
     if (claim === 'duplicate-cause') { emitSuppressed('duplicate-cause'); return; }
     if (claim === 'missing') {
       logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'skipped', code: cause,
-        stage: 'notification', noticeDecision: 'recovered', pending: false, unknownOutcome: false, ...logContext });
+        stage: 'notification', noticeKind, noticeDecision: 'recovered', pending: false, unknownOutcome: false, ...logContext });
       return;
     }
     if (claim === 'stale') { emitSuppressed('stale'); return; }
-    logDriveAppData({ level: 'WARN', operation: 'appdata.write', outcome: 'success', code: cause,
-      stage: 'notification', noticeDecision: 'displayed', pending: true, unknownOutcome: appDataUnknownOutcome, ...logContext });
-    showMessage(`${strings().appDataError}: ${state.appDataError ?? shortError(error)}`,
-      noticeMode === 'explicit' ? 'error' : 'warning');
+    reportDriveNotice({ event: 'drive.appdata.result', operation: 'appdata.write', severity: noticeMode === 'explicit' ? 'error' : 'warning',
+      message: `${strings().appDataError}: ${state.appDataError ?? shortError(error)}`, error, code: cause,
+      context: logContext, isCurrent: () => appDataDesiredIsCurrent(desired), noticeKind, alreadyClaimed: true,
+      pending: true, unknownOutcome: hasAppDataUnknownOutcome(desired.accountId, desired.drive, desired.generation) });
   };
   window.clearTimeout(appDataNoticeTimer);
   if (noticeMode === 'explicit') {
@@ -1628,7 +1760,7 @@ function scheduleDriveAppDataSync(): void {
   const next = driveWorkspaceState();
   const previous = latestAppDataDesired;
   const desired = desiredDriveAppData(accountId, drive, generation, next);
-  if (previous === desired && !appDataUnknownOutcome) return;
+  if (previous === desired && !hasAppDataUnknownOutcome(accountId, drive, generation)) return;
   if (sameDriveAppDataState(next, state.appDataSnapshot.state) && !state.appDataPending
     && state.appDataSync === 'idle' && !appDataSyncTimer) return;
   logDriveAppData({ level: 'DEBUG', operation: 'appdata.write', outcome: 'started', generation,
@@ -1661,10 +1793,11 @@ function scheduleDriveAppDataSync(): void {
     state.appDataSync = 'error';
     state.appDataError = shortError(error);
     renderStorageStatus();
-    logDriveAppData({ level: 'WARN', operation: 'appdata.write', outcome: 'failure', code: 'storage-unavailable',
-      stage: 'notification', noticeDecision: 'displayed', pending: true, unknownOutcome: appDataUnknownOutcome,
-      generation, operationNumber: desired.sequence, correlationId: desired.correlationId });
-    showMessage(`${strings().appDataError}: ${state.appDataError}`, 'error');
+    reportDriveNotice({ event: 'drive.appdata.result', operation: 'appdata.write', severity: 'error',
+      message: `${strings().appDataError}: ${state.appDataError}`, error, code: 'storage-unavailable',
+      context: { correlationId: desired.correlationId, generation, operationNumber: desired.sequence },
+      isCurrent: () => appDataDesiredIsCurrent(desired), pending: true,
+      unknownOutcome: hasAppDataUnknownOutcome(accountId, drive, generation) });
   });
 }
 
@@ -1710,7 +1843,7 @@ async function restoreRemoteDriveAppData(
     state.folderName = undefined;
     state.appDataSync = 'syncing';
     state.appDataError = undefined;
-    appDataUnknownOutcome = true;
+    markAppDataUnknownOutcome(accountId, drive, generation);
     renderStorageStatus();
 
     const folder = await findCanonicalLibraryRoot(accountId, drive, generation, snapshot, snapshot.state, true, logContext);
@@ -1766,7 +1899,7 @@ async function restoreRemoteDriveAppData(
     state.appDataSync = 'idle';
     state.appDataError = undefined;
     appDataOfflinePending = false;
-    appDataUnknownOutcome = false;
+    clearAppDataUnknownOutcome(accountId, drive, generation);
     succeeded = true;
   } catch (error) {
     failureCode = driveAppDataLogCode(error);
@@ -1777,11 +1910,13 @@ async function restoreRemoteDriveAppData(
       state.appDataError = state.locale === 'ja'
         ? `Drive の選択した設定を復元できません。保留中の設定は保持されています。${shortError(error)}`
         : `The selected Drive settings could not be restored. Pending settings have been kept. ${shortError(error)}`;
-      appDataUnknownOutcome = true;
+      markAppDataUnknownOutcome(accountId, drive, generation);
       renderStorageStatus();
-      logDriveAppData({ level: 'WARN', operation: 'appdata.restore', outcome: 'failure', code: failureCode,
-        stage: 'notification', noticeDecision: 'displayed', pending: true, unknownOutcome: true, ...logContext });
-      showMessage(`${strings().appDataError}: ${state.appDataError}`, 'error');
+      markDriveAuthState(error);
+      reportDriveNotice({ event: 'drive.appdata.result', operation: 'appdata.restore', severity: 'error',
+        message: `${strings().appDataError}: ${state.appDataError}`, error, code: failureCode,
+        context: logContext, isCurrent: () => driveSessionIsCurrent(accountId, drive, generation), pending: true,
+        unknownOutcome: hasAppDataUnknownOutcome(accountId, drive, generation) });
     }
   } finally {
     const current = driveSessionIsCurrent(accountId, drive, generation) && Boolean(state.appDataStore);
@@ -1847,7 +1982,7 @@ async function persistDriveAppData(
     if (!appDataDesiredIsCurrent(desired, allowReloadPreparation) || state.appDataStore !== store) return false;
     const baseline = state.appDataSnapshot;
     if (!baseline) return false;
-    if (!appDataUnknownOutcome && sameDriveAppDataState(baseline.state, next)) {
+    if (!hasAppDataUnknownOutcome(accountId, drive, generation) && sameDriveAppDataState(baseline.state, next)) {
       if (!await clearPendingDriveAppData(accountId, drive, generation, state.appDataPending?.state, desired, allowReloadPreparation)) return false;
       if (!appDataDesiredIsCurrent(desired, allowReloadPreparation)) return false;
       state.appDataSync = 'idle';
@@ -1873,11 +2008,14 @@ async function persistDriveAppData(
       && state.appDataStore === store;
     try {
       let result: DriveAppDataSaveResult;
-      if (appDataUnknownOutcome) {
+      if (hasAppDataUnknownOutcome(accountId, drive, generation)
+        || state.appDataPending?.schemaVersion === 2 && state.appDataPending.lastPossiblySent !== null) {
         const latest = await store.load(shouldContinue, logContext);
         if (!shouldContinue()) return false;
         if (!latest) throw new DriveAppDataError('unknown-outcome', 'Drive app state could not be read to resolve an earlier update.');
         const pending = state.appDataPending?.schemaVersion === 2 ? state.appDataPending : undefined;
+        const possiblySent = pending?.lastPossiblySent ?? null;
+        if (possiblySent) markAppDataUnknownOutcome(accountId, drive, generation);
         logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'success', stage: 'compare',
           equalDesired: sameDriveAppDataState(latest.state, next),
           equalBaseline: Boolean(pending?.confirmedBaseline && sameDriveAppDataState(latest.state, pending.confirmedBaseline)),
@@ -1885,8 +2023,14 @@ async function persistDriveAppData(
           pending: true, unknownOutcome: true, ...logContext });
         if (sameDriveAppDataState(latest.state, next)) {
           result = { kind: 'saved', snapshot: latest };
-        } else if (pending && (pending.lastPossiblySent && sameDriveAppDataState(latest.state, pending.lastPossiblySent)
+        } else if (pending && (possiblySent && sameDriveAppDataState(latest.state, possiblySent)
           || pending.confirmedBaseline && sameDriveAppDataState(latest.state, pending.confirmedBaseline))) {
+          const remoteIsBaseline = Boolean(pending.confirmedBaseline
+            && sameDriveAppDataState(latest.state, pending.confirmedBaseline));
+          const sameDesiredMayHaveBeenSent = Boolean(possiblySent && sameDriveAppDataState(possiblySent, next));
+          if (remoteIsBaseline && sameDesiredMayHaveBeenSent) {
+            result = { kind: 'conflict', latest };
+          } else {
           state.appDataSnapshot = latest;
           if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
             { confirmedBaseline: latest.state, lastPossiblySent: next })) return false;
@@ -1897,6 +2041,7 @@ async function persistDriveAppData(
             onPatchSettled: () => { patchMayHaveBeenSent = false; }
           });
           patchMayHaveBeenSent = false;
+          }
         } else {
           result = { kind: 'conflict', latest };
         }
@@ -1917,14 +2062,14 @@ async function persistDriveAppData(
         return false;
       }
       while (result.kind === 'conflict') {
-        logAppDataConflictDisplayed('appdata.write', logContext, true, appDataUnknownOutcome);
+        logAppDataConflictDisplayed('appdata.write', logContext, true, hasAppDataUnknownOutcome(accountId, drive, generation));
         const choice = await appDataConflictDialog();
-        logAppDataConflictChoice('appdata.write', choice, logContext, true, appDataUnknownOutcome);
+        logAppDataConflictChoice('appdata.write', choice, logContext, true, hasAppDataUnknownOutcome(accountId, drive, generation));
         if (!appDataDesiredIsCurrent(desired, allowReloadPreparation) || state.appDataStore !== store) return false;
         if (choice === 'local') {
           // The user's choice authorizes one update against the exact snapshot
           // shown in the dialog. A newer conflict requires another choice.
-          appDataUnknownOutcome = false;
+          clearAppDataUnknownOutcome(accountId, drive, generation);
           try {
             if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
               { confirmedBaseline: result.latest.state, lastPossiblySent: next })) return false;
@@ -1937,7 +2082,7 @@ async function persistDriveAppData(
             patchMayHaveBeenSent = false;
           } catch (error) {
             if (patchMayHaveBeenSent || error instanceof DriveAppDataError && error.code === 'unknown-outcome') {
-              appDataUnknownOutcome = true;
+              markAppDataUnknownOutcome(accountId, drive, generation);
             }
             throw error;
           }
@@ -1957,7 +2102,7 @@ async function persistDriveAppData(
       if (!await clearPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation)) {
         throw new DriveAppDataError('unknown-outcome', 'Drive saved its metadata, but the local pending record could not be cleared.');
       }
-      appDataUnknownOutcome = false;
+      clearAppDataUnknownOutcome(accountId, drive, generation);
       state.appDataSync = 'idle';
       state.appDataError = undefined;
       appDataOfflinePending = false;
@@ -1968,13 +2113,15 @@ async function persistDriveAppData(
       logAppDataDuplicateWarning(result.snapshot, generation, logContext);
       return true;
     } catch (error) {
-      if (patchMayHaveBeenSent || error instanceof DriveAppDataError && error.code === 'unknown-outcome') {
-        appDataUnknownOutcome = true;
-      }
       if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataStore !== store) return false;
+      if (patchMayHaveBeenSent || error instanceof DriveAppDataReadbackError
+        || error instanceof DriveAppDataError && error.code === 'unknown-outcome') {
+        markAppDataUnknownOutcome(accountId, drive, generation);
+      }
       if (!appDataDesiredIsCurrent(desired, allowReloadPreparation)) {
         const newest = latestAppDataDesired;
-        if (appDataUnknownOutcome && newest?.accountId === accountId && newest.drive === drive && newest.generation === generation
+        if (hasAppDataUnknownOutcome(accountId, drive, generation)
+          && newest?.accountId === accountId && newest.drive === drive && newest.generation === generation
           && !reloadPreparationActive && !pageCacheSuspended) {
           logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'committed', stage: 'recovery',
             pending: true, unknownOutcome: true, generation, operationNumber: newest.sequence, correlationId: newest.correlationId });
@@ -2023,13 +2170,15 @@ async function flushDriveAppData(shouldContinue: () => boolean = () => true): Pr
       appDataSyncTimer = 0;
     }
     await appDataPendingQueue;
-    if (!sessionIsCurrent() || !shouldContinue() || state.appDataSync === 'error' && !appDataUnknownOutcome) return false;
+    if (!sessionIsCurrent() || !shouldContinue() || state.appDataSync === 'error'
+      && !hasAppDataUnknownOutcome(accountId ?? undefined, drive ?? undefined, generation)) return false;
     if (state.appDataSync === 'syncing') {
       await appDataSyncQueue;
       if (!sessionIsCurrent() || !shouldContinue()) return false;
       continue;
     }
-    if (state.appDataSync === 'pending' || state.appDataPending || deferredAppDataSync || appDataUnknownOutcome) {
+    if (state.appDataSync === 'pending' || state.appDataPending || deferredAppDataSync
+      || hasAppDataUnknownOutcome(accountId ?? undefined, drive ?? undefined, generation)) {
       if (!accountId || !drive) return false;
       deferredAppDataSync = false;
       const next = driveWorkspaceState();
@@ -3739,7 +3888,10 @@ async function saveActiveDocument(): Promise<void> {
   if (driveOperation) logger?.emit({ event: 'drive.file.result', level: 'DEBUG', operation: 'file.update', outcome: 'started', ...driveOperation.context });
   try {
     if (!tab.persistable || !state.storageReady) {
-      showMessage(strings().unavailable, 'error');
+      if (driveOperation) reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'error',
+        message: strings().unavailable, code: 'storage-unavailable', context: driveOperation.context,
+        isCurrent: operationIsCurrent });
+      else showMessage(strings().unavailable, 'error');
       outcome = 'unavailable'; code = 'storage-unavailable';
       return;
     }
@@ -3767,7 +3919,9 @@ async function saveActiveDocument(): Promise<void> {
       return;
     }
     if (tab.accountId !== state.account?.accountId) {
-      showMessage(strings().reconnectOwner, 'error');
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'error',
+        message: strings().reconnectOwner, code: 'permission-denied', context: driveOperation?.context,
+        isCurrent: operationIsCurrent });
       outcome = 'blocked'; code = 'permission-denied';
       return;
     }
@@ -3805,18 +3959,22 @@ async function saveDriveDocument(tab: OpenTab, driveOperation?: { context: LogOp
   try {
     if (!drive || !accountId) {
       saveOutcome = 'unavailable'; saveCode = 'not-configured';
-      showMessage(strings().connectHint, 'error');
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'error',
+        message: strings().connectHint, code: 'not-configured', context: logContext });
       return;
     }
     if (tab.accountId !== accountId) {
       saveOutcome = 'blocked'; saveCode = 'permission-denied';
-      showMessage(strings().reconnectOwner, 'error');
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'error',
+        message: strings().reconnectOwner, code: 'permission-denied', context: logContext });
       return;
     }
     if (tab.driveTrashPending || tab.driveTrashed) {
       saveOutcome = 'unavailable'; saveCode = 'permission-denied';
-      showMessage(state.locale === 'ja' ? 'ゴミ箱へ移動したファイルには保存できません。ローカルコピーを編集してください。'
-        : 'This file is being moved to trash or is already trashed. Edit its local copy instead.', 'error');
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'error',
+        message: state.locale === 'ja' ? 'ゴミ箱へ移動したファイルには保存できません。ローカルコピーを編集してください。'
+          : 'This file is being moved to trash or is already trashed. Edit its local copy instead.',
+        code: 'permission-denied', context: logContext });
       return;
     }
     queuedFileId = tab.document.identity.fileId;
@@ -3827,8 +3985,10 @@ async function saveDriveDocument(tab: OpenTab, driveOperation?: { context: LogOp
     const libraryRootId = state.folderId;
     if (!libraryRootId) {
       saveOutcome = 'blocked'; saveCode = 'not-configured';
-      showMessage(state.locale === 'ja' ? 'GuitarDSL ライブラリを確認できないため保存できません。'
-        : 'The GuitarDSL library folder is not confirmed, so this score cannot be saved.', 'error');
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'error',
+        message: state.locale === 'ja' ? 'GuitarDSL ライブラリを確認できないため保存できません。'
+          : 'The GuitarDSL library folder is not confirmed, so this score cannot be saved.',
+        code: 'not-configured', context: logContext });
       return;
     }
     if (!sessionIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; return; }
@@ -3841,8 +4001,10 @@ async function saveDriveDocument(tab: OpenTab, driveOperation?: { context: LogOp
       }
       if (tab.driveTrashPending || tab.driveTrashed) {
         saveOutcome = 'unavailable'; saveCode = 'permission-denied';
-        showMessage(state.locale === 'ja' ? 'ゴミ箱へ移動したファイルには保存できません。ローカルコピーを編集してください。'
-          : 'This file is being moved to trash or is already trashed. Edit its local copy instead.', 'error');
+        reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'error',
+          message: state.locale === 'ja' ? 'ゴミ箱へ移動したファイルには保存できません。ローカルコピーを編集してください。'
+            : 'This file is being moved to trash or is already trashed. Edit its local copy instead.',
+          code: 'permission-denied', context: logContext, isCurrent: operationIsCurrent });
         return;
       }
       if (!editorReadyForSnapshot(tab)) { saveOutcome = 'cancelled'; saveCode = 'aborted'; return; }
@@ -3859,18 +4021,26 @@ async function saveDriveDocument(tab: OpenTab, driveOperation?: { context: LogOp
       if (!operationIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; driveSaveNeedsReviewAfterBfcache = true; return; }
       if (result.kind === 'conflict') {
         saveOutcome = 'blocked'; saveCode = 'conflict';
-        await handleDriveConflict(tab, result.latest, drive, accountId, operationIsCurrent);
+        await handleDriveConflict(tab, result.latest, drive, accountId, operationIsCurrent, logContext);
         if (!operationIsCurrent()) driveSaveNeedsReviewAfterBfcache = true;
         return;
       }
-      if (result.kind === 'unavailable') { saveOutcome = 'unavailable'; saveCode = 'permission-denied'; showMessage(result.message, 'error'); return; }
+      if (result.kind === 'unavailable') {
+        saveOutcome = 'unavailable'; saveCode = 'permission-denied';
+        reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'error',
+          message: result.message, code: saveCode, context: logContext, isCurrent: operationIsCurrent });
+        return;
+      }
       if (result.kind === 'unknown') {
         saveOutcome = 'failure'; saveCode = 'unknown';
-        if (result.status === 401) markDriveAuthState(new DriveApiError(401, 'Drive authorization expired.'));
+        const error = result.status !== undefined ? new DriveApiError(result.status, 'Drive save result is unconfirmed.') : undefined;
+        if (result.status === 401) markDriveAuthState(error);
         const message = result.status === 401 ? strings().driveSaveUnauthorized
           : result.status === 403 ? strings().driveSaveForbidden
             : result.latest?.source === submitted.source ? strings().driveSaveUnknownApplied : strings().driveSaveUnknown;
-        showMessage(message, 'error');
+        reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'error', message,
+          error, code: error ? driveErrorCode(error) : 'unknown', status: result.status, context: logContext,
+          isCurrent: operationIsCurrent });
         return;
       }
       const verified = result.readback;
@@ -3890,9 +4060,12 @@ async function saveDriveDocument(tab: OpenTab, driveOperation?: { context: LogOp
         await preserveNewerTabDraftAfterRemoteCommit(tab, updated, operationIsCurrent);
         if (!operationIsCurrent()) { saveOutcome = 'stale'; saveCode = 'generation-mismatch'; driveSaveNeedsReviewAfterBfcache = true; return; }
         saveOutcome = 'success';
-        showMessage(state.locale === 'ja'
-          ? 'Drive には保存しましたが、保存中に行った新しい編集は下書きとして保持しました。'
-          : 'Drive saved the submitted version. Newer edits made during the save remain as a local draft.');
+        driveOperationSucceeded('file.update', driveGeneration);
+        reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'info',
+          message: state.locale === 'ja'
+            ? 'Drive には保存しましたが、保存中に行った新しい編集は下書きとして保持しました。'
+            : 'Drive saved the submitted version. Newer edits made during the save remain as a local draft.',
+          context: logContext, isCurrent: operationIsCurrent, suppressRepeated: false });
         return;
       }
       tab.document = updated;
@@ -3900,7 +4073,10 @@ async function saveDriveDocument(tab: OpenTab, driveOperation?: { context: LogOp
       tab.saveStatus = 'drive-saved';
       saveOutcome = 'success';
       renderStorageStatus();
-      showMessage(state.locale === 'ja' ? 'Drive に保存しました。' : 'Saved to Google Drive.');
+      driveOperationSucceeded('file.update', driveGeneration);
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'info',
+        message: state.locale === 'ja' ? 'Drive に保存しました。' : 'Saved to Google Drive.',
+        context: logContext, isCurrent: operationIsCurrent, suppressRepeated: false });
       void renderExplorer();
     }));
   } catch (error) {
@@ -3913,7 +4089,10 @@ async function saveDriveDocument(tab: OpenTab, driveOperation?: { context: LogOp
         ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
         : error instanceof DOMException && error.name === 'QuotaExceededError' ? 'quota'
           : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
-      markDriveAuthState(error); showMessage(shortError(error), 'error');
+      markDriveAuthState(error);
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'error',
+        message: shortError(error), error, code: saveCode, context: logContext,
+        isCurrent: operationIsCurrent });
     }
   } finally {
     const finalOutcome = saveOutcome as 'success' | 'failure' | 'blocked' | 'unavailable' | 'cancelled' | 'stale';
@@ -3951,12 +4130,18 @@ async function preserveNewerTabDraftAfterRemoteCommit(
 
 async function handleDriveConflict(
   tab: OpenTab, latest: DriveFile, drive = state.drive, accountId = state.account?.accountId,
-  operationIsCurrent?: () => boolean
+  operationIsCurrent?: () => boolean, logContext?: LogOperationContext
 ): Promise<void> {
   if (!drive || !accountId) return;
   const generation = state.driveGeneration;
+  const context = logContext ?? { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
   const isCurrent = () => driveSessionIsCurrent(accountId, drive, generation) && (operationIsCurrent?.() ?? true);
+  reportDriveNotice({ event: 'drive.file.result', operation: 'file.update', severity: 'warning', code: 'conflict',
+    context, isCurrent, noticeKind: 'conflict-dialog', suppressRepeated: false });
   const choice = await conflictDialog();
+  getWorkspaceLogger().emit({ event: 'drive.file.result', level: 'INFO', operation: 'file.update',
+    outcome: choice === 'cancel' ? 'cancelled' : 'success', code: 'conflict', stage: 'selection',
+    driveFileChoice: choice, ...context });
   if (choice === 'cancel' || !isCurrent()) return;
   if (choice === 'reload') {
     try {
@@ -3965,13 +4150,15 @@ async function handleDriveConflict(
       if (!isCurrent()) return;
       if (!tabMatchesSnapshot(tab, expected)) {
         if (!state.tabs.includes(tab) || !sameTabIdentity(tab, expected.identity, expected.accountId)) {
-          showMessage(state.locale === 'ja'
-            ? 'タブの内容が変わったため再読み込みを中止しました。ドラフトは保持されています。'
-            : 'Reload was cancelled because this tab changed identity; its draft was kept.', 'error');
+          reportDriveNotice({ event: 'drive.file.result', operation: 'file.read', severity: 'error',
+            message: state.locale === 'ja'
+              ? 'タブの内容が変わったため再読み込みを中止しました。ドラフトは保持されています。'
+              : 'Reload was cancelled because this tab changed identity; its draft was kept.',
+            code: 'conflict', context, isCurrent });
           return;
         }
         if (!await saveDraftNow(tab) || !isCurrent()) return;
-        await handleDriveConflict(tab, remote.file, drive, accountId, operationIsCurrent);
+        await handleDriveConflict(tab, remote.file, drive, accountId, operationIsCurrent, context);
         return;
       }
       const updated: StoredDocument = {
@@ -3997,16 +4184,53 @@ async function handleDriveConflict(
       tab.persistedBase = { revision: updated.revision, source: updated.source };
       tab.saveStatus = 'drive-saved';
       renderAll();
-      showMessage(state.locale === 'ja' ? 'Drive の最新内容を読み込みました。' : 'Reloaded the latest Drive version.');
-    } catch (error) { if (isCurrent()) showMessage(shortError(error), 'error'); }
+      driveOperationSucceeded('file.read', generation);
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.read', severity: 'info',
+        message: state.locale === 'ja' ? 'Drive の最新内容を読み込みました。' : 'Reloaded the latest Drive version.',
+        context, isCurrent, suppressRepeated: false });
+    } catch (error) {
+      if (isCurrent()) {
+        markDriveAuthState(error);
+        reportDriveNotice({ event: 'drive.file.result', operation: 'file.read', severity: 'error',
+          message: shortError(error), error, context, isCurrent });
+      }
+    }
     return;
   }
-  try { await saveDriveCopy(tab, latest.parents?.[0] ?? tab.document.driveFolderId ?? state.folderId, drive, accountId, isCurrent); }
-  catch (error) { if (isCurrent()) showMessage(shortError(error), 'error'); }
+  try {
+    await saveDriveCopy(tab, latest.parents?.[0] ?? tab.document.driveFolderId ?? state.folderId, drive, accountId, isCurrent);
+    driveOperationSucceeded('file.duplicate', generation);
+  } catch (error) {
+    if (isCurrent()) {
+      markDriveAuthState(error);
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.duplicate', severity: 'error',
+        message: shortError(error), error, context, isCurrent });
+    }
+  }
 }
 
 function driveSessionIsCurrent(accountId: string, drive: GoogleDriveApi, generation = state.driveGeneration): boolean {
   return state.account?.accountId === accountId && state.drive === drive && state.driveGeneration === generation;
+}
+
+function currentDriveAppDataScope(): DriveAppDataSessionScope<GoogleDriveApi> | undefined {
+  const accountId = state.account?.accountId;
+  const drive = state.drive;
+  return accountId && drive ? { accountId, drive, generation: state.driveGeneration } : undefined;
+}
+
+function hasAppDataUnknownOutcome(
+  accountId = state.account?.accountId, drive = state.drive, generation = state.driveGeneration
+): boolean {
+  return appDataUnknownOutcome.has(accountId && drive ? { accountId, drive, generation } : undefined);
+}
+
+function markAppDataUnknownOutcome(accountId: string, drive: GoogleDriveApi, generation: number): void {
+  appDataUnknownOutcome.markIfCurrent({ accountId, drive, generation }, currentDriveAppDataScope());
+}
+
+function clearAppDataUnknownOutcome(accountId: string, drive: GoogleDriveApi, generation: number): void {
+  appDataUnknownOutcome.clearIfOwner({ accountId, drive, generation });
 }
 
 function conflictDialog(): Promise<'reload' | 'save-as' | 'cancel'> {
@@ -4091,9 +4315,11 @@ async function saveDriveCopy(
       renderAll();
       await persistSessions([accountId]);
       if (!current()) return;
-      showMessage(state.locale === 'ja'
-        ? 'Drive のコピーを保存しました。保存中に行った新しい編集は元のタブに保持しています。'
-        : 'Saved the Drive copy. Newer edits made during upload remain in the original tab.');
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.duplicate', severity: 'info',
+        message: state.locale === 'ja'
+          ? 'Drive のコピーを保存しました。保存中に行った新しい編集は元のタブに保持しています。'
+          : 'Saved the Drive copy. Newer edits made during upload remain in the original tab.',
+        context: logContext, isCurrent: current, suppressRepeated: false });
       completed = true;
       return;
     }
@@ -4114,7 +4340,9 @@ async function saveDriveCopy(
     }
     renderAll(); await persistSessions([accountId]);
     if (!current()) return;
-    showMessage(state.locale === 'ja' ? 'ローカル版を別の Drive ファイルとして保存しました。' : 'Saved the local version as a new Drive file.');
+    reportDriveNotice({ event: 'drive.file.result', operation: 'file.duplicate', severity: 'info',
+      message: state.locale === 'ja' ? 'ローカル版を別の Drive ファイルとして保存しました。' : 'Saved the local version as a new Drive file.',
+      context: logContext, isCurrent: current, suppressRepeated: false });
     completed = true;
   });
   outcome = completed ? 'success' : current() ? 'blocked' : 'stale';
@@ -4126,9 +4354,11 @@ async function saveDriveCopy(
       outcome = 'failure';
       code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
         : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
-      markDriveAuthState(error); showMessage(shortError(error), 'error');
+      reportDriveFailure({ event: 'drive.file.result', operation: 'file.duplicate', message: shortError(error), error,
+        context: logContext, isCurrent: current });
     }
   } finally {
+    if (outcome === 'success') driveOperationSucceeded('file.duplicate', generation);
     getWorkspaceLogger().emit({ event: 'drive.file.result', level: outcome === 'success' ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN',
       operation: 'file.duplicate', outcome, ...(code ? { code } : {}), durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
   }
@@ -4322,29 +4552,34 @@ async function loadDriveAppData(
       && sameDriveAppDataState(pending.lastPossiblySent, snapshot.state);
     const matchesBaseline = pending.schemaVersion === 2 && pending.confirmedBaseline !== null
       && sameDriveAppDataState(pending.confirmedBaseline, snapshot.state);
+    if (pending.schemaVersion === 2 && pending.lastPossiblySent) markAppDataUnknownOutcome(accountId, drive, generation);
     logger.emit({ event: 'drive.appdata.result', level: 'INFO', operation: 'appdata.restore', outcome: 'success', stage: 'compare',
       equalDesired: matchesDesired, equalBaseline: matchesBaseline, equalLastPossiblySent: matchesLastSent,
-      pending: true, unknownOutcome: appDataUnknownOutcome, generation, operationNumber, correlationId });
+        pending: true, unknownOutcome: hasAppDataUnknownOutcome(accountId, drive, generation), generation, operationNumber, correlationId });
+    const sameDesiredMayHaveBeenSent = pending.schemaVersion === 2 && pending.lastPossiblySent !== null
+      && sameDriveAppDataState(pending.lastPossiblySent, pending.state);
     if (matchesDesired) pendingChoice = 'remote';
-    else if (pending.schemaVersion === 2 && (matchesLastSent || matchesBaseline)) pendingChoice = 'local';
+    else if (pending.schemaVersion === 2 && matchesLastSent) pendingChoice = 'local';
+    else if (pending.schemaVersion === 2 && matchesBaseline && !sameDesiredMayHaveBeenSent) pendingChoice = 'local';
     else {
-      logAppDataConflictDisplayed('appdata.restore', logContext, true, appDataUnknownOutcome);
+      logAppDataConflictDisplayed('appdata.restore', logContext, true, hasAppDataUnknownOutcome(accountId, drive, generation));
       const choice = await appDataConflictDialog();
       pendingChoice = choice === 'local' ? 'local' : 'remote';
-      logAppDataConflictChoice('appdata.restore', choice, logContext, true, appDataUnknownOutcome);
+      logAppDataConflictChoice('appdata.restore', choice, logContext, true, hasAppDataUnknownOutcome(accountId, drive, generation));
       if (choice === 'local') {
         const desired = desiredDriveAppData(accountId, drive, generation, pending.state, true, logContext);
         if (!await persistPendingDriveAppData(accountId, drive, generation, pending.state, desired, false,
           { confirmedBaseline: snapshot.state, lastPossiblySent: null })) {
           finishRead('stale', 'generation-mismatch'); return undefined;
         }
+        clearAppDataUnknownOutcome(accountId, drive, generation);
         pending = await readPendingDriveAppData(accountId);
       }
       const current = isCurrent();
       logger.emit({ event: 'drive.appdata.result', level: current ? 'INFO' : 'DEBUG', operation: 'appdata.restore',
         outcome: current ? 'success' : 'stale', ...(!current ? { code: 'generation-mismatch' as const } : {}),
         durationMs: Math.min(3_600_000, Date.now() - startedAt), generation, operationNumber, correlationId,
-        stage: 'recovery', pending: Boolean(pending), unknownOutcome: appDataUnknownOutcome });
+        stage: 'recovery', pending: Boolean(pending), unknownOutcome: hasAppDataUnknownOutcome(accountId, drive, generation) });
       if (!current) { finishRead('stale', 'generation-mismatch'); return undefined; }
     }
     if (!isCurrent()) { finishRead('stale', 'generation-mismatch'); return undefined; }
@@ -4357,8 +4592,18 @@ async function loadDriveAppData(
   state.appDataSync = pending ? 'pending' : 'idle';
   state.appDataError = undefined;
     logAppDataDuplicateWarning(snapshot, generation, logContext);
-    if (pending) scheduleAppDataFailureNotice(desiredDriveAppData(accountId, drive, generation, pending.state, true, logContext),
-      new DriveAppDataError('network', 'A Drive app state is still pending.'), 'automatic');
+  if (pending) {
+    const pendingDesired = desiredDriveAppData(accountId, drive, generation, pending.state, true, logContext);
+    const alreadyNotifiedCause = pending.schemaVersion === 2 ? pending.lastNotifiedCause : null;
+    if (alreadyNotifiedCause) {
+      logDriveAppData({ level: 'INFO', operation: 'appdata.write', outcome: 'skipped', code: alreadyNotifiedCause,
+        stage: 'notification', noticeKind: 'warning-toast', noticeDecision: 'duplicate-cause', pending: true,
+        unknownOutcome: hasAppDataUnknownOutcome(accountId, drive, generation), ...logContext });
+    } else {
+      scheduleAppDataFailureNotice(pendingDesired,
+        new DriveAppDataError('network', 'A Drive app state is still pending.'), 'automatic');
+    }
+  }
   finishRead('success', snapshot.duplicateCount > 1 ? 'conflict' : undefined, snapshot.duplicateCount);
   return { snapshot, pending, pendingChoice };
 }
@@ -4497,12 +4742,13 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
       state.appDataStore = undefined; state.appDataSnapshot = undefined; state.appDataPending = undefined;
       state.appDataPendingChoice = undefined; state.appDataSync = 'idle'; state.appDataError = undefined;
       appDataOfflinePending = false;
-      appDataUnknownOutcome = false;
+      appDataUnknownOutcome.reset();
       renderAll(); await persistSessions(); sessionOutcome = 'success'; return;
     }
     await flushDriveAppData();
     if (abortIfStale()) return;
     const generation = ++state.driveGeneration;
+    appDataUnknownOutcome.reset();
     targetGeneration = generation;
     sessionLogContext = { ...sessionLogContext, generation };
     const previousAccount = state.account;
@@ -4519,7 +4765,6 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
     state.folderId = undefined; state.folderName = undefined;
     state.appDataStore = undefined; state.appDataSnapshot = undefined; state.appDataPending = undefined;
     state.appDataPendingChoice = undefined; state.appDataSync = 'idle'; state.appDataError = undefined;
-    appDataUnknownOutcome = false;
     if (operationIsCurrent()) {
       driveConnectInProgress = false;
       renderAll();
@@ -4554,13 +4799,20 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
     renderAll();
     if (state.activeStorage === 'drive') await renderExplorer();
     if (abortIfStale()) return;
-    showMessage(account.emailAddress ? `Connected to Google Drive (${account.emailAddress}).` : 'Connected to Google Drive.');
+    reportDriveNotice({ event: 'drive.connect.result', operation: 'oauth.connect', severity: 'info',
+      message: account.emailAddress ? `Connected to Google Drive (${account.emailAddress}).` : 'Connected to Google Drive.',
+      context: sessionLogContext, isCurrent: () => driveSessionIsCurrent(account.accountId, drive, generation),
+      suppressRepeated: false });
+    driveOperationSucceeded('oauth.connect', generation);
     const importRecoveryMessage = await reconcilePendingDriveImports(account.accountId, drive, generation);
     if (abortIfStale() || !driveSessionIsCurrent(account.accountId, drive, generation)) return;
     if (importRecoveryMessage) {
       const hasUnresolved = (await readPendingDriveImports(account.accountId)).length > 0;
       if (abortIfStale() || !driveSessionIsCurrent(account.accountId, drive, generation)) return;
-      showMessage(importRecoveryMessage, hasUnresolved ? 'error' : 'info');
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.duplicate', severity: hasUnresolved ? 'error' : 'info',
+        message: importRecoveryMessage, code: hasUnresolved ? 'unknown' : undefined,
+        context: sessionLogContext, isCurrent: () => driveSessionIsCurrent(account.accountId, drive, generation) });
+      if (!hasUnresolved) driveOperationSucceeded('file.duplicate', generation);
     }
     sessionOutcome = 'success';
   } catch (error) {
@@ -4569,17 +4821,21 @@ async function connectDrive(options: { source?: 'welcome' } = {}): Promise<void>
       ? error.code === 'cancelled' ? 'aborted' : error.code === 'expired' ? 'expired'
         : error.code === 'insufficient-scope' ? 'insufficient-scope' : error.code === 'not-configured' ? 'not-configured' : 'network'
       : error instanceof DriveApiError ? (error.status === 403 ? 'permission-denied' : error.status >= 500 ? 'http-5xx' : 'http-4xx')
-        : error instanceof DriveAppDataError ? (error.code === 'permission' ? 'permission-denied' : error.code === 'network' ? 'network' : 'unknown')
+      : error instanceof DriveAppDataError || error instanceof DriveAppDataReadbackError ? driveErrorCode(error)
           : 'unknown';
     if (!workspaceIsCurrent()) driveConnectInterrupted = true;
     else if (driveConnectAttemptSequence === attemptId) {
-      if (error instanceof DriveAppDataError) {
+      if (error instanceof DriveAppDataError || error instanceof DriveAppDataReadbackError) {
         state.appDataSync = 'error'; state.appDataError = error.message;
-        logDriveAppData({ level: 'WARN', operation: 'appdata.read', outcome: 'failure', code: driveAppDataLogCode(error),
-          stage: 'notification', noticeDecision: 'displayed', pending: Boolean(state.appDataPending),
-          unknownOutcome: appDataUnknownOutcome, ...sessionLogContext });
       }
-      markDriveAuthState(error); showMessage(shortError(error), 'error');
+      markDriveAuthState(error);
+      reportDriveNotice({ event: error instanceof GoogleAuthError ? 'drive.connect.result'
+        : error instanceof DriveAppDataError || error instanceof DriveAppDataReadbackError ? 'drive.appdata.result' : 'drive.file.result',
+        operation: error instanceof GoogleAuthError ? 'oauth.connect'
+          : error instanceof DriveAppDataError || error instanceof DriveAppDataReadbackError ? 'appdata.read' : 'file.read',
+        severity: 'error', message: shortError(error), error, code: driveErrorCode(error),
+        context: sessionLogContext, isCurrent: () => workspaceIsCurrent() && driveConnectAttemptSequence === attemptId,
+        pending: Boolean(state.appDataPending), unknownOutcome: hasAppDataUnknownOutcome() });
     }
   }
   finally {
@@ -4646,14 +4902,20 @@ async function createDriveFolder(alreadyConfirmed = false): Promise<void> {
       return;
     }
     outcome = 'success';
-    showMessage(state.locale === 'ja' ? 'GuitarDSL ライブラリを設定しました。' : 'Set up the GuitarDSL Library.');
+    reportDriveNotice({ event: 'drive.file.result', operation: 'file.create', severity: 'info',
+      message: state.locale === 'ja' ? 'GuitarDSL ライブラリを設定しました。' : 'Set up the GuitarDSL Library.',
+      context: logContext, isCurrent, suppressRepeated: false });
+    driveOperationSucceeded('file.create', generation);
   } catch (error) {
     if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; }
     else {
       outcome = 'failure';
       code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
         : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
-      markDriveAuthState(error); showMessage(shortError(error), 'error');
+      reportDriveFailure({ event: error instanceof DriveAppDataError || error instanceof DriveAppDataReadbackError
+        ? 'drive.appdata.result' : 'drive.file.result',
+        operation: error instanceof DriveAppDataError || error instanceof DriveAppDataReadbackError ? 'appdata.write' : 'file.create',
+        message: shortError(error), error, context: logContext, isCurrent });
     }
   }
   finally {
@@ -4802,7 +5064,8 @@ async function createDriveLibraryFolder(accountId: string, generation: number, p
       outcome = 'failure';
       code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
         : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
-      markDriveAuthState(error); showMessage(shortError(error), 'error');
+      reportDriveFailure({ event: 'drive.file.result', operation: 'file.create', message: shortError(error), error,
+        context: logContext, isCurrent });
     }
   }
   finally {
@@ -4865,7 +5128,8 @@ async function createDriveLibraryScore(accountId: string, generation: number, pa
       outcome = 'failure';
       code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
         : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
-      markDriveAuthState(error); showMessage(shortError(error), 'error');
+      reportDriveFailure({ event: 'drive.file.result', operation: 'file.create', message: shortError(error), error,
+        context: logContext, isCurrent });
     }
   }
   finally {
@@ -5189,16 +5453,21 @@ async function importFromDrivePicker(
     outcome = failed || unknown ? 'blocked' : 'success';
     if (unknown) code = 'unknown';
     else if (failed) code = 'invalid-response';
-    showMessage(state.locale === 'ja'
-      ? `インポート: ${imported} 件確認、${failed} 件失敗、${unknown} 件結果不明`
-      : `Import: ${imported} confirmed, ${failed} failed, ${unknown} unconfirmed`, failed || unknown ? 'error' : 'info');
+    reportDriveNotice({ event: 'drive.file.result', operation: 'file.create', severity: failed || unknown ? 'warning' : 'info',
+      message: state.locale === 'ja'
+        ? `インポート: ${imported} 件確認、${failed} 件失敗、${unknown} 件結果不明`
+        : `Import: ${imported} confirmed, ${failed} failed, ${unknown} unconfirmed`,
+      code: failed || unknown ? code : undefined, context: logContext, isCurrent,
+      suppressRepeated: failed || unknown ? true : false });
+    if (!failed && !unknown) driveOperationSucceeded('file.create', generation);
   } catch (error) {
     if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; }
     else {
       outcome = 'failure';
       code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
         : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
-      markDriveAuthState(error); showMessage(shortError(error), 'error');
+      reportDriveFailure({ event: 'drive.file.result', operation: 'file.create', message: shortError(error), error,
+        context: logContext, isCurrent });
     }
   }
   finally {
@@ -5332,7 +5601,9 @@ async function renameDriveLibraryItem(accountId: string, generation: number, ite
       return updated;
     });
     if (renamed && isDriveCommandCurrent(accountId, generation)) await refreshDriveLibraryFolder(accountId, generation, parentId, logContext);
-  } catch (error) { if (isDriveCommandCurrent(accountId, generation)) { markDriveAuthState(error); showMessage(shortError(error), 'error'); } }
+  } catch (error) { if (isDriveCommandCurrent(accountId, generation)) reportDriveFailure({ event: 'drive.file.result',
+    operation: 'file.rename', message: shortError(error), error, context: logContext,
+    isCurrent: () => isDriveCommandCurrent(accountId, generation) }); }
   finally { activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1); }
 }
 
@@ -5429,15 +5700,22 @@ async function duplicateDriveLibraryScore(accountId: string, generation: number,
     if (!outcome || !isDriveCommandCurrent(accountId, generation)) return;
     if (outcome.status === 'copied' || outcome.status === 'recovered') {
       await refreshDriveLibraryFolder(accountId, generation, parentId, logContext);
-      if (outcome.status === 'recovered') showMessage(state.locale === 'ja'
-        ? '前回の複製結果を確認しました。新しいコピーは作成していません。'
-        : 'The previous duplicate was confirmed. No new copy was created.', 'info');
+      if (outcome.status === 'recovered') reportDriveNotice({ event: 'drive.file.result', operation: 'file.duplicate', severity: 'info',
+        message: state.locale === 'ja'
+          ? '前回の複製結果を確認しました。新しいコピーは作成していません。'
+          : 'The previous duplicate was confirmed. No new copy was created.',
+        context: logContext, isCurrent: () => isDriveCommandCurrent(accountId, generation), suppressRepeated: false });
     } else {
-      showMessage(state.locale === 'ja'
-        ? '複製結果を確認できません。再コピーせず、Driveを確認してください。'
-        : 'The duplicate result is unconfirmed. Check Drive; no second copy was sent.', 'error');
+      reportDriveNotice({ event: 'drive.file.result', operation: 'file.duplicate', severity: 'warning', code: 'unknown',
+        message: state.locale === 'ja'
+          ? '複製結果を確認できません。再コピーせず、Driveを確認してください。'
+          : 'The duplicate result is unconfirmed. Check Drive; no second copy was sent.',
+        context: logContext, isCurrent: () => isDriveCommandCurrent(accountId, generation) });
     }
-  } catch (error) { if (isDriveCommandCurrent(accountId, generation)) { markDriveAuthState(error); showMessage(shortError(error), 'error'); } }
+    if (outcome.status === 'copied' || outcome.status === 'recovered') driveOperationSucceeded('file.duplicate', generation);
+  } catch (error) { if (isDriveCommandCurrent(accountId, generation)) reportDriveFailure({ event: 'drive.file.result',
+    operation: 'file.duplicate', message: shortError(error), error, context: logContext,
+    isCurrent: () => isDriveCommandCurrent(accountId, generation) }); }
   finally { activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1); }
 }
 
@@ -5470,7 +5748,9 @@ async function moveDriveLibraryScore(accountId: string, generation: number, item
     if (!moved || !isDriveCommandCurrent(accountId, generation)) return;
     await refreshDriveLibraryFolder(accountId, generation, sourceParentId, logContext);
     await refreshDriveLibraryFolder(accountId, generation, target.id, logContext);
-  } catch (error) { if (isDriveCommandCurrent(accountId, generation)) { markDriveAuthState(error); showMessage(shortError(error), 'error'); } }
+  } catch (error) { if (isDriveCommandCurrent(accountId, generation)) reportDriveFailure({ event: 'drive.file.result',
+    operation: 'file.move', message: shortError(error), error, context: logContext,
+    isCurrent: () => isDriveCommandCurrent(accountId, generation) }); }
   finally { activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1); }
 }
 
@@ -5556,8 +5836,13 @@ async function trashDriveLibraryScore(accountId: string, generation: number, ite
     }, true);
     if (!trashed || !isDriveCommandCurrent(accountId, generation)) return;
     await refreshDriveLibraryFolder(accountId, generation, parentId);
-    if (needsLocalCopy) showMessage(state.locale === 'ja' ? 'ローカルコピーを保存し、Drive のゴミ箱へ移動しました。' : 'Saved a local copy and moved the Drive score to trash.');
-  } catch (error) { if (isDriveCommandCurrent(accountId, generation)) { markDriveAuthState(error); showMessage(shortError(error), 'error'); } }
+    if (needsLocalCopy) reportDriveNotice({ event: 'drive.file.result', operation: 'file.delete', severity: 'info',
+      message: state.locale === 'ja' ? 'ローカルコピーを保存し、Drive のゴミ箱へ移動しました。' : 'Saved a local copy and moved the Drive score to trash.',
+      context: logContext, isCurrent: () => isDriveCommandCurrent(accountId, generation), suppressRepeated: false });
+    driveOperationSucceeded('file.delete', generation);
+  } catch (error) { if (isDriveCommandCurrent(accountId, generation)) reportDriveFailure({ event: 'drive.file.result',
+    operation: 'file.delete', message: shortError(error), error, context: logContext,
+    isCurrent: () => isDriveCommandCurrent(accountId, generation) }); }
   finally {
     if (openTab && !convertedTab) openTab.driveTrashPending = undefined;
     activeDriveWorkflowOperations = Math.max(0, activeDriveWorkflowOperations - 1);
@@ -5735,7 +6020,6 @@ async function openDriveDocument(
     outcome = 'success';
   } catch (error) {
     if (!isCurrent()) { outcome = 'stale'; code = 'generation-mismatch'; return; }
-    markDriveAuthState(error);
     if (!pickerRetry && error instanceof DriveApiError && (error.status === 403 || error.status === 404)) {
       const retry = window.confirm(state.locale === 'ja'
         ? 'このファイルはまだ GuitarDSL から認可されていません。Google Drive Picker で選び直しますか？'
@@ -5768,7 +6052,8 @@ async function openDriveDocument(
         return;
       }
     }
-    showMessage(shortError(error), 'error');
+    reportDriveFailure({ event: 'drive.file.result', operation: 'file.read', message: shortError(error), error,
+      context: operationLogContext, isCurrent });
   } finally {
     if (!isCurrent() && outcome === 'failure') { outcome = 'stale'; code = 'generation-mismatch'; }
     if (!pickerRetry) getWorkspaceLogger().emit({ event: 'drive.file.result', level: outcome === 'success' ? 'INFO'
@@ -5829,7 +6114,8 @@ async function restoreDriveSession(
       outcome = 'failure';
       code = error instanceof DriveApiError ? error.status === 429 ? 'quota' : error.status >= 500 ? 'http-5xx' : 'http-4xx'
         : error instanceof DOMException && error.name === 'AbortError' ? 'aborted' : 'unknown';
-      markDriveAuthState(error); showMessage(shortError(error), 'error');
+      reportDriveFailure({ event: 'drive.file.result', operation: 'file.read', message: shortError(error), error,
+        context: logContext, isCurrent });
     }
     return false;
   }
@@ -5918,7 +6204,10 @@ async function moveToDrive(tab = activeTab()): Promise<void> {
     moveToDriveInProgress = false;
     syncWorkspaceInteractionLock();
   }
-  if (resultMessage) showMessage(resultMessage.text, resultMessage.kind);
+  if (resultMessage) reportDriveNotice({ event: 'drive.file.result', operation: 'file.move',
+    severity: resultMessage.kind === 'info' ? 'info' : 'error', message: resultMessage.text,
+    code, context: logContext, isCurrent, suppressRepeated: resultMessage.kind === 'info' ? false : true });
+  if (outcome === 'success') driveOperationSucceeded('file.move', generation);
 }
 
 let preferenceSaveQueue: Promise<void> = Promise.resolve();
@@ -6668,13 +6957,27 @@ function contextActionsFor(element: HTMLElement, keyboard = false): WorkspaceMen
       { label: t.downloadCopy, run: async () => {
         if (!rowIsCurrent()) { staleMenuTarget(); return; }
         const drive = state.drive;
-        const file = await drive?.getFile(itemId);
+        const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
+        let file: Awaited<ReturnType<GoogleDriveApi['getFile']>> | undefined;
+        try { file = await drive?.getFile(itemId, undefined, rowIsCurrent, logContext); }
+        catch (error) {
+          if (rowIsCurrent()) reportDriveFailure({ event: 'drive.file.result', operation: 'file.read', message: shortError(error),
+            error, context: logContext, isCurrent: rowIsCurrent });
+          return;
+        }
         if (!rowIsCurrent() || !file) { staleMenuTarget(); return; }
         downloadSource(item.name, file.source);
       } },
       { label: t.downloadPdfFile, run: async () => {
         if (!rowIsCurrent()) { staleMenuTarget(); return; }
-        const file = await state.drive?.getFile(itemId);
+        const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation, operationNumber: ++appDataDesiredSequence };
+        let file: Awaited<ReturnType<GoogleDriveApi['getFile']>> | undefined;
+        try { file = await state.drive?.getFile(itemId, undefined, rowIsCurrent, logContext); }
+        catch (error) {
+          if (rowIsCurrent()) reportDriveFailure({ event: 'drive.file.result', operation: 'file.read', message: shortError(error),
+            error, context: logContext, isCurrent: rowIsCurrent });
+          return;
+        }
         if (!rowIsCurrent() || !file) { staleMenuTarget(); return; }
         try { await exportPdfWithLog(file.source, item.name, { pageSize: state.pageSize, orientation: state.orientation, expandPageBreakRepeats: state.expandPageBreakRepeats }); }
         catch (error) { showMessage(`${state.locale === 'ja' ? 'PDFの書き出しに失敗しました: ' : 'PDF export failed: '}${shortError(error)}`, 'error'); }
@@ -7328,7 +7631,7 @@ window.addEventListener('online', () => {
   if (appDataOfflinePending) {
     appDataOfflinePending = false;
     void persistDriveAppData();
-  } else if ((appDataUnknownOutcome || deferredAppDataSync) && (appDataUnknownOutcome || state.appDataSync !== 'error')) {
+  } else if ((hasAppDataUnknownOutcome() || deferredAppDataSync) && (hasAppDataUnknownOutcome() || state.appDataSync !== 'error')) {
     deferredAppDataSync = false;
     scheduleDriveAppDataSync();
   }

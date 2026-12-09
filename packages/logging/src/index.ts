@@ -29,10 +29,14 @@ export const SAFE_ERROR_CODES = [
 export type SafeErrorCode = typeof SAFE_ERROR_CODES[number];
 export const SAFE_DRIVE_APPDATA_STAGES = ['compare', 'decision', 'notification', 'selection', 'recovery'] as const;
 export type SafeDriveAppDataStage = typeof SAFE_DRIVE_APPDATA_STAGES[number];
-export const SAFE_DRIVE_APPDATA_NOTICE_DECISIONS = ['displayed', 'duplicate-cause', 'not-due', 'recovered', 'stale'] as const;
+export const SAFE_DRIVE_NOTICE_KINDS = ['none', 'info-toast', 'warning-toast', 'error-toast', 'conflict-dialog'] as const;
+export type SafeDriveNoticeKind = typeof SAFE_DRIVE_NOTICE_KINDS[number];
+export const SAFE_DRIVE_APPDATA_NOTICE_DECISIONS = ['displayed', 'duplicate-cause', 'not-due', 'recovered', 'stale', 'cancelled'] as const;
 export type SafeDriveAppDataNoticeDecision = typeof SAFE_DRIVE_APPDATA_NOTICE_DECISIONS[number];
 export const SAFE_DRIVE_APPDATA_CHOICES = ['local', 'remote'] as const;
 export type SafeDriveAppDataChoice = typeof SAFE_DRIVE_APPDATA_CHOICES[number];
+export const SAFE_DRIVE_FILE_CHOICES = ['reload', 'save-as', 'cancel'] as const;
+export type SafeDriveFileChoice = typeof SAFE_DRIVE_FILE_CHOICES[number];
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 export interface SafeLogInput {
@@ -55,8 +59,10 @@ export interface SafeLogInput {
   dropped?: number;
   version?: string;
   stage?: SafeDriveAppDataStage;
+  noticeKind?: SafeDriveNoticeKind;
   noticeDecision?: SafeDriveAppDataNoticeDecision;
   appDataChoice?: SafeDriveAppDataChoice;
+  driveFileChoice?: SafeDriveFileChoice;
   equalDesired?: boolean;
   equalBaseline?: boolean;
   equalLastPossiblySent?: boolean;
@@ -87,8 +93,10 @@ export interface LogRecord {
   dropped?: number;
   version?: string;
   stage?: SafeDriveAppDataStage;
+  noticeKind?: SafeDriveNoticeKind;
   noticeDecision?: SafeDriveAppDataNoticeDecision;
   appDataChoice?: SafeDriveAppDataChoice;
+  driveFileChoice?: SafeDriveFileChoice;
   equalDesired?: boolean;
   equalBaseline?: boolean;
   equalLastPossiblySent?: boolean;
@@ -171,8 +179,10 @@ function messageFor(input: SafeLogInput, category: LogCategory): string {
   if (input.dropped !== undefined) parts.push(`dropped=${input.dropped}`);
   if (input.version) parts.push(`version=${input.version}`);
   if (input.stage) parts.push(`stage=${input.stage}`);
+  if (input.noticeKind) parts.push(`notice_kind=${input.noticeKind}`);
   if (input.noticeDecision) parts.push(`notice_decision=${input.noticeDecision}`);
   if (input.appDataChoice) parts.push(`appdata_choice=${input.appDataChoice}`);
+  if (input.driveFileChoice) parts.push(`drive_file_choice=${input.driveFileChoice}`);
   if (input.equalDesired !== undefined) parts.push(`equal_desired=${input.equalDesired}`);
   if (input.equalBaseline !== undefined) parts.push(`equal_baseline=${input.equalBaseline}`);
   if (input.equalLastPossiblySent !== undefined) parts.push(`equal_last_possibly_sent=${input.equalLastPossiblySent}`);
@@ -197,8 +207,10 @@ export function createSafeLogRecord(input: SafeLogInput, sessionId: string, now 
   if (input.dropped !== undefined && !boundedInteger(input.dropped, 0, 2_147_483_647)) return undefined;
   if (input.version !== undefined && (typeof input.version !== 'string' || !/^\d{1,3}(?:\.\d{1,3}){0,2}$/u.test(input.version))) return undefined;
   if (input.stage !== undefined && !SAFE_DRIVE_APPDATA_STAGES.includes(input.stage)) return undefined;
+  if (input.noticeKind !== undefined && !SAFE_DRIVE_NOTICE_KINDS.includes(input.noticeKind)) return undefined;
   if (input.noticeDecision !== undefined && !SAFE_DRIVE_APPDATA_NOTICE_DECISIONS.includes(input.noticeDecision)) return undefined;
   if (input.appDataChoice !== undefined && !SAFE_DRIVE_APPDATA_CHOICES.includes(input.appDataChoice)) return undefined;
+  if (input.driveFileChoice !== undefined && !SAFE_DRIVE_FILE_CHOICES.includes(input.driveFileChoice)) return undefined;
   if ([input.equalDesired, input.equalBaseline, input.equalLastPossiblySent, input.pending, input.unknownOutcome]
     .some(value => value !== undefined && typeof value !== 'boolean')) return undefined;
   if (input.correlationId !== undefined && !validCorrelationId(input.correlationId)) return undefined;
@@ -208,7 +220,7 @@ export function createSafeLogRecord(input: SafeLogInput, sessionId: string, now 
     id: makeId(), timestamp: new Date(Number.isFinite(now) ? now : Date.now()).toISOString(), level: input.level,
     category, event: input.event, message: messageFor(input, category), sessionId
   };
-  for (const key of ['operation', 'method', 'status', 'durationMs', 'retries', 'outcome', 'code', 'generation', 'operationNumber', 'count', 'dropped', 'version', 'stage', 'noticeDecision', 'appDataChoice', 'equalDesired', 'equalBaseline', 'equalLastPossiblySent', 'pending', 'unknownOutcome', 'correlationId'] as const) {
+  for (const key of ['operation', 'method', 'status', 'durationMs', 'retries', 'outcome', 'code', 'generation', 'operationNumber', 'count', 'dropped', 'version', 'stage', 'noticeKind', 'noticeDecision', 'appDataChoice', 'driveFileChoice', 'equalDesired', 'equalBaseline', 'equalLastPossiblySent', 'pending', 'unknownOutcome', 'correlationId'] as const) {
     const value = input[key];
     if (value !== undefined) Object.assign(record, { [key]: value });
   }

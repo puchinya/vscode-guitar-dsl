@@ -3,7 +3,8 @@ import test from 'node:test';
 import type { GoogleOAuth } from '../../src/auth/googleOAuth';
 import {
   DEFAULT_DRIVE_APPDATA_STATE, DRIVE_APPDATA_FILE_NAME, DRIVE_APPDATA_MIME_TYPE,
-  DriveAppDataError, DriveAppDataStore, validateDriveAppDataState, validatePendingDriveAppData,
+  DriveAppDataError, DriveAppDataReadbackError, DriveAppDataStore, DriveAppDataUnknownOutcomeTracker,
+  validateDriveAppDataState, validatePendingDriveAppData,
   type DriveAppDataFile, type DriveAppDataState
 } from '../../src/storage/driveAppData';
 
@@ -66,6 +67,25 @@ test('pending Drive metadata accepts the strict v2 recovery schema and rejects i
     assert.throws(() => validatePendingDriveAppData(value, 'account-a'), error =>
       error instanceof DriveAppDataError && error.code === 'invalid-state');
   }
+});
+
+test('a stale unknown appData completion cannot replace the current account owner', () => {
+  const tracker = new DriveAppDataUnknownOutcomeTracker<object>();
+  const driveA = {};
+  const driveB = {};
+  const accountA = { accountId: 'account-a', drive: driveA, generation: 3 };
+  const accountB = { accountId: 'account-b', drive: driveB, generation: 5 };
+
+  tracker.markIfCurrent(accountA, accountA);
+  assert.equal(tracker.has(accountA), true);
+  tracker.markIfCurrent(accountB, accountB);
+  assert.equal(tracker.has(accountB), true);
+
+  tracker.markIfCurrent(accountA, accountB);
+  assert.equal(tracker.has(accountB), true);
+  assert.equal(tracker.has(accountA), false);
+  tracker.clearIfOwner(accountA);
+  assert.equal(tracker.has(accountB), true);
 });
 
 test('appData GET retries transient failures at most twice and does not retry unauthorized responses', async () => {
@@ -196,6 +216,63 @@ test('normal appData updates PATCH the same file and require matching readback',
     assert.match(calls.find(call => call.method === 'PATCH')!.url.href, /upload\/drive\/v3\/files\/state-1\?uploadType=media/);
     assert.equal(calls.filter(call => call.method === 'POST').length, 0);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('uncertain appData writes retain readback permission status separately from write certainty', async () => {
+  for (const patchStatus of [200, 500]) for (const readStatus of [401, 403]) {
+    let patches = 0;
+    let mediaReads = 0;
+    const store = new DriveAppDataStore(auth, async (input, init) => {
+      const url = new URL(String(input));
+      if (init?.method === 'PATCH') {
+        patches += 1;
+        return patchStatus === 500 ? json({}, 500) : json(file('state-1', '2'));
+      }
+      if (url.searchParams.get('alt') === 'media') {
+        mediaReads += 1;
+        return new Response('', { status: readStatus });
+      }
+      return json(file('state-1', '1'));
+    });
+    await assert.rejects(store.update({ file: file('state-1'), state, duplicateCount: 1 }, { ...state, folderPrompt: 'deferred' }), error =>
+      error instanceof DriveAppDataReadbackError && error.writeOutcomeUnknown
+        && error.readError instanceof DriveAppDataError && error.readError.code === 'permission'
+        && error.readError.status === readStatus);
+    assert.equal(patches, 1);
+    assert.equal(mediaReads, 1);
+  }
+});
+
+test('stable appData reads share three attempts across version drift and transient HTTP failures', async () => {
+  let metadataReads = 0;
+  let mediaReads = 0;
+  const store = new DriveAppDataStore(auth, async input => {
+    const url = new URL(String(input));
+    if (url.searchParams.get('alt') === 'media') {
+      mediaReads += 1;
+      return mediaReads === 1 ? new Response('', { status: 503 }) : new Response(JSON.stringify(state));
+    }
+    metadataReads += 1;
+    const version = metadataReads <= 2 ? '1' : '2';
+    return json(file('state-1', version));
+  });
+  const result = await store.readFile('state-1');
+  assert.deepEqual(result.state, state);
+  assert.equal(metadataReads, 5);
+  assert.equal(mediaReads, 3);
+});
+
+test('a stale appData read stops during the shared retry wait', async () => {
+  let current = true;
+  let calls = 0;
+  const store = new DriveAppDataStore(auth, async () => {
+    calls += 1;
+    current = false;
+    return new Response('', { status: 503 });
+  });
+  await assert.rejects(store.readFile('state-1', 'test-token', 1, () => current), error =>
+    error instanceof DOMException && error.name === 'AbortError');
+  assert.equal(calls, 1);
 });
 
 test('a late appData PATCH response is rejected as stale without starting an uncertain-outcome readback', async () => {
