@@ -2006,6 +2006,36 @@ async function persistDriveAppData(
     let patchMayHaveBeenSent = false;
     const shouldContinue = () => appDataDesiredIsCurrent(desired, allowReloadPreparation)
       && state.appDataStore === store;
+  const updateOptions = (confirmedBaseline: DriveAppDataState) => {
+    let previousPossiblySent: DriveAppDataState | null = null;
+    let attemptEvidencePersisted = false;
+    return {
+      shouldContinue,
+      logContext,
+      beforePatch: async () => {
+        if (!shouldContinue()) throw new DOMException('Drive app state update belongs to an older session.', 'AbortError');
+        const previous = await readPendingDriveAppData(accountId);
+        if (!shouldContinue()) throw new DOMException('Drive app state update belongs to an older session.', 'AbortError');
+        previousPossiblySent = previous?.schemaVersion === 2 ? previous.lastPossiblySent : null;
+        if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
+          { confirmedBaseline, lastPossiblySent: next })) {
+          throw new DOMException('Drive app state update belongs to an older session.', 'AbortError');
+        }
+        attemptEvidencePersisted = true;
+      },
+      onPatchStart: () => { patchMayHaveBeenSent = true; },
+      onPatchSettled: () => { patchMayHaveBeenSent = false; },
+      onPatchRejected: async () => {
+        if (!attemptEvidencePersisted || !shouldContinue()) return;
+        try {
+          await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
+            { confirmedBaseline, lastPossiblySent: previousPossiblySent });
+        } catch {
+          // Keep the conservative journal if IndexedDB cannot clear the rejected attempt.
+        }
+      }
+    };
+  };
     try {
       let result: DriveAppDataSaveResult;
       if (hasAppDataUnknownOutcome(accountId, drive, generation)
@@ -2033,13 +2063,8 @@ async function persistDriveAppData(
           } else {
           state.appDataSnapshot = latest;
           if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
-            { confirmedBaseline: latest.state, lastPossiblySent: next })) return false;
-          result = await store.update(latest, next, {
-            shouldContinue,
-            logContext,
-            onPatchStart: () => { patchMayHaveBeenSent = true; },
-            onPatchSettled: () => { patchMayHaveBeenSent = false; }
-          });
+            { confirmedBaseline: latest.state })) return false;
+          result = await store.update(latest, next, updateOptions(latest.state));
           patchMayHaveBeenSent = false;
           }
         } else {
@@ -2047,13 +2072,8 @@ async function persistDriveAppData(
         }
       } else {
         if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
-          { confirmedBaseline: baseline.state, lastPossiblySent: next })) return false;
-        result = await store.update(baseline, next, {
-          shouldContinue,
-          logContext,
-          onPatchStart: () => { patchMayHaveBeenSent = true; },
-          onPatchSettled: () => { patchMayHaveBeenSent = false; }
-        });
+          { confirmedBaseline: baseline.state })) return false;
+        result = await store.update(baseline, next, updateOptions(baseline.state));
         patchMayHaveBeenSent = false;
       }
       if (!driveSessionIsCurrent(accountId, drive, generation) || state.appDataStore !== store) return false;
@@ -2072,13 +2092,8 @@ async function persistDriveAppData(
           clearAppDataUnknownOutcome(accountId, drive, generation);
           try {
             if (!await persistPendingDriveAppData(accountId, drive, generation, next, desired, allowReloadPreparation,
-              { confirmedBaseline: result.latest.state, lastPossiblySent: next })) return false;
-            result = await store.update(result.latest, next, {
-              shouldContinue,
-              logContext,
-              onPatchStart: () => { patchMayHaveBeenSent = true; },
-              onPatchSettled: () => { patchMayHaveBeenSent = false; }
-            });
+              { confirmedBaseline: result.latest.state, lastPossiblySent: null })) return false;
+            result = await store.update(result.latest, next, updateOptions(result.latest.state));
             patchMayHaveBeenSent = false;
           } catch (error) {
             if (patchMayHaveBeenSent || error instanceof DriveAppDataError && error.code === 'unknown-outcome') {
@@ -4521,26 +4536,44 @@ async function loadDriveAppData(
       throw error;
     }
     const initialState = pending?.state ?? DEFAULT_DRIVE_APPDATA_STATE;
+    let previousCreatePossiblySent: DriveAppDataState | null = null;
     try {
-      snapshot = await store.loadOrCreate(initialState, true, isCurrent, logContext, async () => {
-        const desired = desiredDriveAppData(accountId, drive, generation, initialState, true, logContext);
-        if (!await persistPendingDriveAppData(accountId, drive, generation, initialState, desired, false,
-          { confirmedBaseline: null, lastPossiblySent: initialState })) {
-          throw new DOMException('Drive app state creation belongs to an older session.', 'AbortError');
+      snapshot = await store.loadOrCreate(initialState, true, isCurrent, logContext, {
+        beforeCreate: async () => {
+          const desired = desiredDriveAppData(accountId, drive, generation, initialState, true, logContext);
+          if (!await persistPendingDriveAppData(accountId, drive, generation, initialState, desired, false,
+            { confirmedBaseline: null })) {
+            throw new DOMException('Drive app state creation belongs to an older session.', 'AbortError');
+          }
+          pending = await readPendingDriveAppData(accountId);
+        },
+        beforePost: async () => {
+          if (!isCurrent()) throw new DOMException('Drive app state creation belongs to an older session.', 'AbortError');
+          const previous = await readPendingDriveAppData(accountId);
+          if (!isCurrent()) throw new DOMException('Drive app state creation belongs to an older session.', 'AbortError');
+          previousCreatePossiblySent = previous?.schemaVersion === 2 ? previous.lastPossiblySent : null;
+          const desired = desiredDriveAppData(accountId, drive, generation, initialState, true, logContext);
+          if (!await persistPendingDriveAppData(accountId, drive, generation, initialState, desired, false,
+            { confirmedBaseline: null, lastPossiblySent: initialState })) {
+            throw new DOMException('Drive app state creation belongs to an older session.', 'AbortError');
+          }
+          pending = await readPendingDriveAppData(accountId);
+        },
+        onPostRejected: async () => {
+          if (!isCurrent()) return;
+          try {
+            const desired = desiredDriveAppData(accountId, drive, generation, initialState, true, logContext);
+            await persistPendingDriveAppData(accountId, drive, generation, initialState, desired, false,
+              { confirmedBaseline: null, lastPossiblySent: previousCreatePossiblySent });
+            pending = await readPendingDriveAppData(accountId);
+          } catch {
+            // Keep the conservative journal if IndexedDB cannot clear the rejected attempt.
+          }
         }
-        pending = await readPendingDriveAppData(accountId);
       });
       pending = await readPendingDriveAppData(accountId);
     }
     catch (error) {
-      const definiteRejection = error instanceof DriveAppDataError
-        && (error.code === 'permission' || error.code === 'http' && Boolean(error.status && error.status < 500 && error.status !== 408 && error.status !== 429));
-      if (definiteRejection && pending?.schemaVersion === 2 && isCurrent()) {
-        const desired = desiredDriveAppData(accountId, drive, generation, initialState, true, logContext);
-        await persistPendingDriveAppData(accountId, drive, generation, initialState, desired, false,
-          { confirmedBaseline: null, lastPossiblySent: null });
-        pending = await readPendingDriveAppData(accountId);
-      }
       finishRead(isCurrent() ? 'failure' : 'stale', isCurrent() ? driveAppDataLogCode(error) : 'generation-mismatch');
       throw error;
     }

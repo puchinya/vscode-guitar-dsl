@@ -18,7 +18,7 @@ export const SAFE_OPERATIONS = [
 export type SafeOperation = typeof SAFE_OPERATIONS[number];
 
 export const SAFE_OUTCOMES = [
-  'started', 'success', 'failure', 'cancelled', 'blocked', 'unavailable', 'stale', 'committed', 'discarded', 'skipped', 'timeout'
+  'started', 'success', 'failure', 'cancelled', 'blocked', 'unavailable', 'stale', 'committed', 'discarded', 'skipped', 'timeout', 'retry'
 ] as const;
 export type SafeOutcome = typeof SAFE_OUTCOMES[number];
 
@@ -29,6 +29,8 @@ export const SAFE_ERROR_CODES = [
 export type SafeErrorCode = typeof SAFE_ERROR_CODES[number];
 export const SAFE_DRIVE_APPDATA_STAGES = ['compare', 'decision', 'notification', 'selection', 'recovery'] as const;
 export type SafeDriveAppDataStage = typeof SAFE_DRIVE_APPDATA_STAGES[number];
+export const SAFE_DRIVE_APPDATA_RETRY_REASONS = ['http-failure', 'version-drift'] as const;
+export type SafeDriveAppDataRetryReason = typeof SAFE_DRIVE_APPDATA_RETRY_REASONS[number];
 export const SAFE_DRIVE_NOTICE_KINDS = ['none', 'info-toast', 'warning-toast', 'error-toast', 'conflict-dialog'] as const;
 export type SafeDriveNoticeKind = typeof SAFE_DRIVE_NOTICE_KINDS[number];
 export const SAFE_DRIVE_APPDATA_NOTICE_DECISIONS = ['displayed', 'duplicate-cause', 'not-due', 'recovered', 'stale', 'cancelled'] as const;
@@ -51,6 +53,8 @@ export interface SafeLogInput {
   status?: number;
   durationMs?: number;
   retries?: number;
+  readAttempt?: number;
+  retryReason?: SafeDriveAppDataRetryReason;
   outcome?: SafeOutcome;
   code?: SafeErrorCode;
   generation?: number;
@@ -85,6 +89,8 @@ export interface LogRecord {
   status?: number;
   durationMs?: number;
   retries?: number;
+  readAttempt?: number;
+  retryReason?: SafeDriveAppDataRetryReason;
   outcome?: SafeOutcome;
   code?: SafeErrorCode;
   generation?: number;
@@ -114,6 +120,7 @@ export interface LogOperationContext {
   correlationId: string;
   generation?: number;
   operationNumber?: number;
+  readAttempt?: number;
 }
 
 export const MAX_LOG_RECORD_CHARACTERS = 4096;
@@ -171,6 +178,8 @@ function messageFor(input: SafeLogInput, category: LogCategory): string {
   if (input.status !== undefined) parts.push(`status=${input.status}`);
   if (input.durationMs !== undefined) parts.push(`duration_ms=${input.durationMs}`);
   if (input.retries !== undefined) parts.push(`retries=${input.retries}`);
+  if (input.readAttempt !== undefined) parts.push(`read_attempt=${input.readAttempt}`);
+  if (input.retryReason) parts.push(`retry_reason=${input.retryReason}`);
   if (input.outcome) parts.push(`outcome=${input.outcome}`);
   if (input.code) parts.push(`code=${input.code}`);
   if (input.generation !== undefined) parts.push(`generation=${input.generation}`);
@@ -199,6 +208,8 @@ export function createSafeLogRecord(input: SafeLogInput, sessionId: string, now 
   if (input.status !== undefined && !boundedInteger(input.status, 0, 599)) return undefined;
   if (input.durationMs !== undefined && !boundedInteger(input.durationMs, 0, 3_600_000)) return undefined;
   if (input.retries !== undefined && !boundedInteger(input.retries, 0, 100)) return undefined;
+  if (input.readAttempt !== undefined && !boundedInteger(input.readAttempt, 0, 2)) return undefined;
+  if (input.retryReason !== undefined && !SAFE_DRIVE_APPDATA_RETRY_REASONS.includes(input.retryReason)) return undefined;
   if (input.outcome !== undefined && !outcomes.has(input.outcome)) return undefined;
   if (input.code !== undefined && !errorCodes.has(input.code)) return undefined;
   if (input.generation !== undefined && !boundedInteger(input.generation, 0, 2_147_483_647)) return undefined;
@@ -220,7 +231,7 @@ export function createSafeLogRecord(input: SafeLogInput, sessionId: string, now 
     id: makeId(), timestamp: new Date(Number.isFinite(now) ? now : Date.now()).toISOString(), level: input.level,
     category, event: input.event, message: messageFor(input, category), sessionId
   };
-  for (const key of ['operation', 'method', 'status', 'durationMs', 'retries', 'outcome', 'code', 'generation', 'operationNumber', 'count', 'dropped', 'version', 'stage', 'noticeKind', 'noticeDecision', 'appDataChoice', 'driveFileChoice', 'equalDesired', 'equalBaseline', 'equalLastPossiblySent', 'pending', 'unknownOutcome', 'correlationId'] as const) {
+  for (const key of ['operation', 'method', 'status', 'durationMs', 'retries', 'readAttempt', 'retryReason', 'outcome', 'code', 'generation', 'operationNumber', 'count', 'dropped', 'version', 'stage', 'noticeKind', 'noticeDecision', 'appDataChoice', 'driveFileChoice', 'equalDesired', 'equalBaseline', 'equalLastPossiblySent', 'pending', 'unknownOutcome', 'correlationId'] as const) {
     const value = input[key];
     if (value !== undefined) Object.assign(record, { [key]: value });
   }

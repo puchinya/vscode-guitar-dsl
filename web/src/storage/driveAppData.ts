@@ -110,9 +110,17 @@ export type DriveAppDataSaveResult =
 
 export interface DriveAppDataUpdateOptions {
   shouldContinue?: () => boolean;
+  beforePatch?: () => Promise<void>;
   onPatchStart?: () => void;
   onPatchSettled?: () => void;
+  onPatchRejected?: (status: number) => Promise<void>;
   logContext?: LogOperationContext;
+}
+
+export interface DriveAppDataCreateOptions {
+  beforeCreate?: () => Promise<void>;
+  beforePost?: () => Promise<void>;
+  onPostRejected?: (status: number) => Promise<void>;
 }
 
 function operationContext(context?: LogOperationContext): LogOperationContext {
@@ -244,7 +252,7 @@ export class DriveAppDataStore {
 
   async loadOrCreate(
     initial: DriveAppDataState, knownMissing = false, shouldContinue: () => boolean = () => true,
-    logContext?: LogOperationContext, beforeCreate?: () => Promise<void>
+    logContext?: LogOperationContext, createOptions: DriveAppDataCreateOptions = {}
   ): Promise<DriveAppDataSnapshot> {
     const context = operationContext(logContext);
     assertCanContinue(shouldContinue);
@@ -252,9 +260,9 @@ export class DriveAppDataStore {
     const existing = knownMissing ? undefined : await this.load(shouldContinue, context);
     if (existing) return existing;
     assertCanContinue(shouldContinue);
-    await beforeCreate?.();
+    await createOptions.beforeCreate?.();
     assertCanContinue(shouldContinue);
-    return this.createInitial(normalized, shouldContinue, context);
+    return this.createInitial(normalized, shouldContinue, context, createOptions);
   }
 
   async readFile(
@@ -265,11 +273,24 @@ export class DriveAppDataStore {
     let lastError: unknown;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       assertCanContinue(shouldContinue);
+      const attemptContext = { ...context, readAttempt: attempt };
+      this.logger?.emit({ ...attemptContext, event: 'drive.appdata.result', level: 'DEBUG', operation: 'appdata.read',
+        outcome: 'started', retries: attempt, readAttempt: attempt });
       try {
-        return await this.readFileOnce(fileId, token, duplicateCount, shouldContinue, context);
+        const snapshot = await this.readFileOnce(fileId, token, duplicateCount, shouldContinue, attemptContext);
+        this.logger?.emit({ ...attemptContext, event: 'drive.appdata.result', level: 'INFO', operation: 'appdata.read',
+          outcome: 'success', retries: attempt, readAttempt: attempt });
+        return snapshot;
       } catch (error) {
         lastError = error;
-        if (!isRetryableStableReadError(error) || attempt === 2) throw error;
+        const retryReason = stableReadRetryReason(error);
+        const willRetry = retryReason !== undefined && attempt < 2;
+        this.logger?.emit({ ...attemptContext, event: 'drive.appdata.result', level: willRetry ? 'DEBUG' : 'WARN', operation: 'appdata.read',
+          outcome: willRetry ? 'retry' : 'failure', stage: willRetry ? 'decision' : 'compare', retries: attempt + (willRetry ? 1 : 0),
+          readAttempt: attempt, ...(willRetry ? { retryReason } : {}),
+          ...(error instanceof DriveAppDataError && error.status !== undefined ? { status: error.status } : {}),
+        });
+        if (!willRetry) throw error;
         await waitForRetry(attempt === 0 ? 250 : 500, shouldContinue);
       }
     }
@@ -342,6 +363,7 @@ export class DriveAppDataStore {
     }
 
     let response: Response;
+    await options.beforePatch?.();
     assertCanContinue(shouldContinue);
     options.onPatchStart?.();
     try {
@@ -354,8 +376,12 @@ export class DriveAppDataStore {
       if (!shouldContinue()) throw new DOMException('Drive app state update belongs to an older session.', 'AbortError');
       return this.reconcileUncertainUpdate(snapshot, normalized, token, shouldContinue, context);
     }
-    if (response.status === 412 || response.status === 401 || response.status === 403
-      || !response.ok && response.status < 500 && response.status !== 429) options.onPatchSettled?.();
+    const definitivelyRejected = response.status === 412
+      || !response.ok && response.status < 500 && response.status !== 408 && response.status !== 429;
+    if (definitivelyRejected) {
+      await options.onPatchRejected?.(response.status);
+      options.onPatchSettled?.();
+    }
     assertCanContinue(shouldContinue);
     if (response.status === 412) {
       const latest = await this.readFile(snapshot.file.id, token, snapshot.duplicateCount, shouldContinue, context);
@@ -393,7 +419,10 @@ export class DriveAppDataStore {
     throw new DriveAppDataError('unknown-outcome', 'Drive app state was not confirmed after the update; the pending state was kept and no retry was sent.');
   }
 
-  private async createInitial(initial: DriveAppDataState, shouldContinue: () => boolean, logContext: LogOperationContext): Promise<DriveAppDataSnapshot> {
+  private async createInitial(
+    initial: DriveAppDataState, shouldContinue: () => boolean, logContext: LogOperationContext,
+    createOptions: DriveAppDataCreateOptions
+  ): Promise<DriveAppDataSnapshot> {
     assertCanContinue(shouldContinue);
     const token = this.auth.tokenForRequest();
     const boundary = `guitardsl-appdata-${crypto.randomUUID()}`;
@@ -404,6 +433,8 @@ export class DriveAppDataStore {
       `\r\n--${boundary}--`
     ]);
     let response: Response;
+    await createOptions.beforePost?.();
+    assertCanContinue(shouldContinue);
     try {
       response = await this.fetchRequest(`${UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,createdTime,version,modifiedTime`, {
         method: 'POST',
@@ -415,6 +446,8 @@ export class DriveAppDataStore {
       return this.reconcileUncertainCreate(initial, shouldContinue, logContext);
     }
     assertCanContinue(shouldContinue);
+    const definitivelyRejected = !response.ok && response.status < 500 && response.status !== 408 && response.status !== 429;
+    if (definitivelyRejected) await createOptions.onPostRejected?.(response.status);
     if (response.status === 401 || response.status === 403) {
       throw new DriveAppDataError('permission', `Google Drive denied app state creation (${response.status}).`, response.status);
     }
@@ -516,10 +549,11 @@ export class DriveAppDataStore {
     for (let retry = 0; retry < (method === 'GET' && retryGet ? 3 : 1); retry += 1) {
       assertCanContinue(shouldContinue);
       const startedAt = Date.now();
-      this.logger?.emit({ event: 'drive.http.result', level: 'DEBUG', operation, method, outcome: 'started', retries: retry,
-        correlationId, generation, operationNumber });
-      this.logger?.emit({ event: 'drive.appdata.result', level: 'DEBUG', operation, method, outcome: 'started', retries: retry,
-        correlationId, generation, operationNumber });
+      const retries = context.readAttempt ?? retry;
+      this.logger?.emit({ event: 'drive.http.result', level: 'DEBUG', operation, method, outcome: 'started', retries,
+        readAttempt: context.readAttempt, correlationId, generation, operationNumber });
+      this.logger?.emit({ event: 'drive.appdata.result', level: 'DEBUG', operation, method, outcome: 'started', retries,
+        readAttempt: context.readAttempt, correlationId, generation, operationNumber });
       let response: Response | undefined;
       let failure: unknown;
       let timedOut = false;
@@ -541,7 +575,8 @@ export class DriveAppDataStore {
       const retryableNetwork = failure !== undefined && !aborted && !timedOut;
       const shouldRetry = method === 'GET' && retry < 2 && stillCurrent && (retryableStatus || retryableNetwork || timedOut);
       const resultFields = { level: !stillCurrent || aborted ? 'DEBUG' as const : response?.ok ? 'INFO' as const : 'WARN' as const,
-        operation, method, status: response?.status ?? 0, durationMs: Math.min(3_600_000, Date.now() - startedAt), retries: retry,
+        operation, method, status: response?.status ?? 0, durationMs: Math.min(3_600_000, Date.now() - startedAt), retries,
+        readAttempt: context.readAttempt,
         outcome: !stillCurrent ? 'stale' as const : aborted ? 'cancelled' as const : response?.ok ? 'success' as const : 'failure' as const,
         ...(!stillCurrent ? { code: 'generation-mismatch' as const } : aborted ? { code: 'aborted' as const }
           : timedOut ? { code: 'timeout' as const } : retryableNetwork ? { code: 'network' as const }
@@ -566,6 +601,11 @@ function isRetryableStableReadError(error: unknown): boolean {
   if (!(error instanceof DriveAppDataError)) return false;
   if (error.code === 'network' || error.code === 'timeout' || error.code === 'unknown-outcome') return true;
   return error.code === 'http' && (error.status === 408 || error.status === 429 || (error.status ?? 0) >= 500);
+}
+
+function stableReadRetryReason(error: unknown): 'http-failure' | 'version-drift' | undefined {
+  if (error instanceof DriveAppDataError && error.code === 'unknown-outcome') return 'version-drift';
+  return isRetryableStableReadError(error) ? 'http-failure' : undefined;
 }
 
 async function waitForRetry(delayMs: number, shouldContinue: () => boolean): Promise<void> {

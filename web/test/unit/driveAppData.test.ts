@@ -153,12 +153,43 @@ test('first missing appData state is created once in appDataFolder and read back
     return json(file('state-1'));
   };
   try {
-    const snapshot = await new DriveAppDataStore(auth).loadOrCreate(state, false, undefined, undefined, async () => { order.push('pending'); });
+    const snapshot = await new DriveAppDataStore(auth).loadOrCreate(state, false, undefined, undefined, {
+      beforeCreate: async () => { order.push('pending'); },
+      beforePost: async () => { order.push('before-post'); }
+    });
     assert.equal(snapshot.file.id, 'state-1');
-    assert.deepEqual(order, ['pending', 'post']);
+    assert.deepEqual(order, ['pending', 'before-post', 'post']);
     assert.equal(calls.filter(call => call.method === 'POST').length, 1);
     assert.equal(calls.filter(call => call.method === 'PATCH').length, 0);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('initial appData POST send hook runs at the request boundary and refusal clears only its attempt', async () => {
+  let posts = 0;
+  let rejectedStatus: number | undefined;
+  const store = new DriveAppDataStore(auth, async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/files') && init?.method === 'POST') { posts += 1; return json({}, 403); }
+    return json({ files: [] });
+  });
+  await assert.rejects(store.loadOrCreate(state, true, undefined, undefined, {
+    beforeCreate: async () => {},
+    beforePost: async () => {},
+    onPostRejected: async status => { rejectedStatus = status; }
+  }), error => error instanceof DriveAppDataError && error.code === 'permission' && error.status === 403);
+  assert.equal(posts, 1);
+  assert.equal(rejectedStatus, 403);
+
+  let blockedPosts = 0;
+  const blockedStore = new DriveAppDataStore(auth, async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/files') && init?.method === 'POST') blockedPosts += 1;
+    return json({ files: [] });
+  });
+  await assert.rejects(blockedStore.loadOrCreate(state, true, undefined, undefined, {
+    beforePost: async () => { throw new Error('pending journal unavailable'); }
+  }), /pending journal unavailable/);
+  assert.equal(blockedPosts, 0);
 });
 
 test('a timed out initial appData POST is read back once and never repeated', async () => {
@@ -216,6 +247,62 @@ test('normal appData updates PATCH the same file and require matching readback',
     assert.match(calls.find(call => call.method === 'PATCH')!.url.href, /upload\/drive\/v3\/files\/state-1\?uploadType=media/);
     assert.equal(calls.filter(call => call.method === 'POST').length, 0);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('PATCH send evidence hooks run only after preflight and can block the request', async () => {
+  let preflightCalls = 0;
+  let beforePatchCalls = 0;
+  let patchCalls = 0;
+  const store = new DriveAppDataStore(auth, async (input, init) => {
+    const url = new URL(String(input));
+    if (init?.method === 'PATCH') { patchCalls += 1; return json(file('state-1', '2')); }
+    preflightCalls += 1;
+    return json(file('state-1'), preflightCalls <= 3 ? 503 : 200);
+  });
+  await assert.rejects(store.update({ file: file('state-1'), state, duplicateCount: 1 }, { ...state, folderPrompt: 'deferred' }, {
+    beforePatch: async () => { beforePatchCalls += 1; }
+  }), error => error instanceof DriveAppDataError && error.status === 503);
+  assert.equal(preflightCalls, 3);
+  assert.equal(beforePatchCalls, 0);
+  assert.equal(patchCalls, 0);
+
+  const blocked = new DriveAppDataStore(auth, async (_input, init) => {
+    if (init?.method === 'PATCH') patchCalls += 1;
+    return json(file('state-1'));
+  });
+  await assert.rejects(blocked.update({ file: file('state-1'), state, duplicateCount: 1 }, { ...state, folderPrompt: 'deferred' }, {
+    beforePatch: async () => { throw new Error('pending journal unavailable'); }
+  }), /pending journal unavailable/);
+  assert.equal(patchCalls, 0);
+});
+
+test('only definitive PATCH refusals clear the attempt send evidence', async () => {
+  for (const patchStatus of [400, 401, 403, 412, 429, 500]) {
+    let patchCalls = 0;
+    const rejectedStatuses: number[] = [];
+    let settled = false;
+    const store = new DriveAppDataStore(auth, async (input, init) => {
+      const url = new URL(String(input));
+      if (init?.method === 'PATCH') { patchCalls += 1; return json({}, patchStatus); }
+      if (url.searchParams.get('alt') === 'media') return new Response(JSON.stringify(state));
+      return json(file('state-1'));
+    });
+    const options = {
+      beforePatch: async () => {},
+      onPatchRejected: async (status: number) => { rejectedStatuses.push(status); },
+      onPatchSettled: () => { settled = true; }
+    };
+    const operation = store.update({ file: file('state-1'), state, duplicateCount: 1 }, { ...state, folderPrompt: 'deferred' }, options);
+    if (patchStatus === 412) {
+      assert.equal((await operation).kind, 'conflict');
+    } else {
+      await assert.rejects(operation, error => error instanceof DriveAppDataError);
+    }
+    assert.equal(patchCalls, 1);
+    assert.deepEqual(rejectedStatuses, patchStatus === 400 || patchStatus === 401 || patchStatus === 403 || patchStatus === 412
+      ? [patchStatus] : []);
+    assert.equal(settled, patchStatus === 400 || patchStatus === 401 || patchStatus === 403 || patchStatus === 412);
+  }
 });
 
 test('uncertain appData writes retain readback permission status separately from write certainty', async () => {
