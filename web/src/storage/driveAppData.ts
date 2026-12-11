@@ -573,7 +573,8 @@ export class DriveAppDataStore {
       const aborted = failure instanceof DOMException && failure.name === 'AbortError' && !timedOut;
       const retryableStatus = response !== undefined && (response.status === 408 || response.status === 429 || response.status >= 500);
       const retryableNetwork = failure !== undefined && !aborted && !timedOut;
-      const shouldRetry = method === 'GET' && retry < 2 && stillCurrent && (retryableStatus || retryableNetwork || timedOut);
+      const shouldRetry = method === 'GET' && retryGet && retry < 2 && stillCurrent
+        && (retryableStatus || retryableNetwork || timedOut);
       const resultFields = { level: !stillCurrent || aborted ? 'DEBUG' as const : response?.ok ? 'INFO' as const : 'WARN' as const,
         operation, method, status: response?.status ?? 0, durationMs: Math.min(3_600_000, Date.now() - startedAt), retries,
         readAttempt: context.readAttempt,

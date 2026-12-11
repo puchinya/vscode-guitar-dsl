@@ -349,6 +349,68 @@ test('stable appData reads share three attempts across version drift and transie
   assert.equal(mediaReads, 3);
 });
 
+test('stable appData retries each transient GET failure only between sequences and preserves its final cause', async () => {
+  for (const failure of [
+    { name: '429', status: 429, code: 'http' as const, timeout: false },
+    { name: '503', status: 503, code: 'http' as const, timeout: false },
+    { name: 'timeout', status: undefined, code: 'timeout' as const, timeout: true }
+  ]) {
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalDateNow = Date.now;
+    let virtualNow = originalDateNow();
+    const backoffSegments: number[] = [];
+    let pendingBackoff = 0;
+    let timeoutCalls = 0;
+    let requests = 0;
+    Date.now = () => virtualNow;
+    globalThis.setTimeout = ((handler: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      const delayMs = Number(delay ?? 0);
+      if (delayMs === 15_000) {
+        timeoutCalls += 1;
+        if (pendingBackoff > 0) {
+          backoffSegments.push(pendingBackoff);
+          pendingBackoff = 0;
+        }
+      } else if (delayMs > 0 && delayMs <= 25) {
+        pendingBackoff += delayMs;
+      }
+      return originalSetTimeout(() => {
+        virtualNow += delayMs;
+        handler(...args);
+      }, 0);
+    }) as typeof globalThis.setTimeout;
+
+    try {
+      const store = new DriveAppDataStore(auth, async (_input, init) => {
+        requests += 1;
+        if (failure.timeout) {
+          if (init?.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+          await new Promise<never>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+              { once: true });
+          });
+        }
+        return new Response('', { status: failure.status });
+      });
+
+      await assert.rejects(store.readFile('state-1'), error => {
+        assert.ok(error instanceof DriveAppDataError);
+        assert.equal(error.code, failure.code);
+        assert.equal(error.status, failure.status);
+        return true;
+      });
+      assert.equal(requests, 3, `${failure.name} should fail once in each stable-read sequence`);
+      assert.equal(timeoutCalls, 3, `${failure.name} should make one GET per sequence`);
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+      Date.now = originalDateNow;
+    }
+
+    if (pendingBackoff > 0) backoffSegments.push(pendingBackoff);
+    assert.deepEqual(backoffSegments, [250, 500], `${failure.name} should use only the shared 250ms/500ms backoff`);
+  }
+});
+
 test('a stale appData read stops during the shared retry wait', async () => {
   let current = true;
   let calls = 0;
