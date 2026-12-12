@@ -10441,8 +10441,8 @@ test('Issue #212 captures the Web Inspector width, tab, empty, and validation ev
         }));
         expect(editableControlStyles).toHaveLength(2);
         const expectedColors = theme === 'dark'
-          ? { background: 'rgb(49, 49, 49)', color: 'rgb(160, 160, 160)', border: 'rgb(60, 60, 60)' }
-          : { background: 'rgb(255, 255, 255)', color: 'rgb(102, 102, 102)', border: 'rgb(209, 209, 209)' };
+          ? { background: 'rgb(49, 49, 49)', color: 'rgb(174, 181, 194)', border: 'rgb(60, 60, 60)' }
+          : { background: 'rgb(255, 255, 255)', color: 'rgb(102, 112, 125)', border: 'rgb(209, 209, 209)' };
         for (const style of editableControlStyles) {
           expect(style.disabled).toBe(false);
           expect({ background: style.background, color: style.color, border: style.border }).toEqual(expectedColors);
