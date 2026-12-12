@@ -103,8 +103,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .diagnostics li button { display: block; width: 100%; border: 0; padding: 3px; background: transparent; color: inherit; text-align: left; }
 .app-message { position: fixed; z-index: 1600; left: 50%; bottom: 36px; width: max-content; max-width: min(640px, calc(100vw - 32px)); padding: 10px 16px; transform: translateX(-50%); border: 0; border-radius: 6px; background: #32363f; color: #fff; box-shadow: 0 4px 16px #0004; font-size: 13px; line-height: 1.45; pointer-events: none; }
 .app-message[data-kind="error"] { background: #8c302d; color: #fff; }
+.app-message[data-kind="warning"] { background: #8a5b16; color: #fff; }
 .app-shell[data-theme="dark"] .app-message[data-kind="info"] { background: #353b46; color: #f3f4f8; }
 .app-shell[data-theme="dark"] .app-message[data-kind="error"] { background: #762d2b; color: #fff; }
+.app-shell[data-theme="dark"] .app-message[data-kind="warning"] { background: #654819; color: #fff; }
 .inspector-tabs { display: flex; gap: 2px; padding: 8px 9px; overflow-x: auto; border-bottom: 1px solid #eceef2; }
 .inspector-tabs button { white-space: nowrap; padding: 7px 8px; }
 .shared-inspector-tabs { display: flex; gap: 2px; padding: 8px 9px; overflow-x: auto; border-bottom: 1px solid #eceef2; }

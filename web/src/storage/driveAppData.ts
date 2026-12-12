@@ -1,8 +1,9 @@
 import type { GoogleOAuth } from '../auth/googleOAuth';
-import { createCorrelationId, type DeveloperLogger, type LogOperationContext } from '@guitardsl/logging';
+import { createCorrelationId, SAFE_ERROR_CODES, type DeveloperLogger, type LogOperationContext, type SafeErrorCode } from '@guitardsl/logging';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
+const APPDATA_REQUEST_TIMEOUT_MS = 15_000;
 export const DRIVE_APPDATA_FILE_NAME = 'guitardsl-state-v1.json';
 export const DRIVE_APPDATA_MIME_TYPE = 'application/json';
 
@@ -32,15 +33,28 @@ export interface DriveAppDataSnapshot {
   duplicateCount: number;
 }
 
-export interface PendingDriveAppData {
+export interface PendingDriveAppDataV1 {
   schemaVersion: 1;
   accountId: string;
   state: DriveAppDataState;
   updatedAt: number;
 }
 
+export interface PendingDriveAppDataV2 {
+  schemaVersion: 2;
+  accountId: string;
+  state: DriveAppDataState;
+  confirmedBaseline: DriveAppDataState | null;
+  lastPossiblySent: DriveAppDataState | null;
+  firstUnsyncedAt: number;
+  lastNotifiedCause: SafeErrorCode | null;
+  updatedAt: number;
+}
+
+export type PendingDriveAppData = PendingDriveAppDataV1 | PendingDriveAppDataV2;
+
 export type DriveAppDataErrorCode =
-  | 'http' | 'permission' | 'network' | 'invalid-json' | 'invalid-state'
+  | 'http' | 'permission' | 'network' | 'timeout' | 'invalid-json' | 'invalid-state'
   | 'unsupported-version' | 'conflict' | 'unknown-outcome';
 
 export class DriveAppDataError extends Error {
@@ -50,15 +64,63 @@ export class DriveAppDataError extends Error {
   }
 }
 
+export class DriveAppDataReadbackError extends Error {
+  readonly writeOutcomeUnknown = true;
+
+  constructor(readonly readError: unknown) {
+    const detail = readError instanceof Error ? readError.message : 'the readback failed';
+    super(`The Drive app state write may have completed, but readback failed: ${detail}`);
+    this.name = 'DriveAppDataReadbackError';
+  }
+}
+
+export interface DriveAppDataSessionScope<TDrive extends object> {
+  accountId: string;
+  drive: TDrive;
+  generation: number;
+}
+
+export class DriveAppDataUnknownOutcomeTracker<TDrive extends object> {
+  private owner: DriveAppDataSessionScope<TDrive> | undefined;
+
+  has(scope: DriveAppDataSessionScope<TDrive> | undefined): boolean {
+    return Boolean(scope && this.owner && this.sameScope(this.owner, scope));
+  }
+
+  markIfCurrent(completed: DriveAppDataSessionScope<TDrive>, current: DriveAppDataSessionScope<TDrive> | undefined): void {
+    if (current && this.sameScope(completed, current)) this.owner = { ...completed };
+  }
+
+  clearIfOwner(scope: DriveAppDataSessionScope<TDrive>): void {
+    if (this.has(scope)) this.owner = undefined;
+  }
+
+  reset(): void {
+    this.owner = undefined;
+  }
+
+  private sameScope(left: DriveAppDataSessionScope<TDrive>, right: DriveAppDataSessionScope<TDrive>): boolean {
+    return left.accountId === right.accountId && left.drive === right.drive && left.generation === right.generation;
+  }
+}
+
 export type DriveAppDataSaveResult =
   | { kind: 'saved'; snapshot: DriveAppDataSnapshot }
   | { kind: 'conflict'; latest: DriveAppDataSnapshot };
 
 export interface DriveAppDataUpdateOptions {
   shouldContinue?: () => boolean;
+  beforePatch?: () => Promise<void>;
   onPatchStart?: () => void;
   onPatchSettled?: () => void;
+  onPatchRejected?: (status: number) => Promise<void>;
   logContext?: LogOperationContext;
+}
+
+export interface DriveAppDataCreateOptions {
+  beforeCreate?: () => Promise<void>;
+  beforePost?: () => Promise<void>;
+  onPostRejected?: (status: number) => Promise<void>;
 }
 
 function operationContext(context?: LogOperationContext): LogOperationContext {
@@ -124,16 +186,33 @@ export function validatePendingDriveAppData(value: unknown, expectedAccountId: s
     throw new DriveAppDataError('invalid-state', 'Pending Drive metadata must be an object.');
   }
   const record = value as Record<string, unknown>;
-  const keys = ['schemaVersion', 'accountId', 'state', 'updatedAt'];
-  if (Object.keys(record).length !== keys.length || keys.some(key => !Object.hasOwn(record, key))
-    || record.schemaVersion !== 1 || record.accountId !== expectedAccountId
-    || typeof record.updatedAt !== 'number' || !Number.isFinite(record.updatedAt) || record.updatedAt < 0) {
+  const timestamp = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  if (record.accountId !== expectedAccountId || !timestamp(record.updatedAt)) {
+    throw new DriveAppDataError('invalid-state', 'Pending Drive metadata is invalid or belongs to another account.');
+  }
+  if (record.schemaVersion === 1) {
+    const keys = ['schemaVersion', 'accountId', 'state', 'updatedAt'];
+    if (Object.keys(record).length !== keys.length || keys.some(key => !Object.hasOwn(record, key))) {
+      throw new DriveAppDataError('invalid-state', 'Pending Drive metadata is invalid or belongs to another account.');
+    }
+    return { schemaVersion: 1, accountId: expectedAccountId, state: validateDriveAppDataState(record.state), updatedAt: record.updatedAt };
+  }
+  const keys = ['schemaVersion', 'accountId', 'state', 'confirmedBaseline', 'lastPossiblySent', 'firstUnsyncedAt', 'lastNotifiedCause', 'updatedAt'];
+  if (record.schemaVersion !== 2 || Object.keys(record).length !== keys.length || keys.some(key => !Object.hasOwn(record, key))
+    || !timestamp(record.firstUnsyncedAt)
+    || record.lastNotifiedCause !== null && !SAFE_ERROR_CODES.includes(record.lastNotifiedCause as SafeErrorCode)
+    || record.confirmedBaseline !== null && (!record.confirmedBaseline || typeof record.confirmedBaseline !== 'object')
+    || record.lastPossiblySent !== null && (!record.lastPossiblySent || typeof record.lastPossiblySent !== 'object')) {
     throw new DriveAppDataError('invalid-state', 'Pending Drive metadata is invalid or belongs to another account.');
   }
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     accountId: expectedAccountId,
     state: validateDriveAppDataState(record.state),
+    confirmedBaseline: record.confirmedBaseline === null ? null : validateDriveAppDataState(record.confirmedBaseline),
+    lastPossiblySent: record.lastPossiblySent === null ? null : validateDriveAppDataState(record.lastPossiblySent),
+    firstUnsyncedAt: record.firstUnsyncedAt,
+    lastNotifiedCause: record.lastNotifiedCause as SafeErrorCode | null,
     updatedAt: record.updatedAt
   };
 }
@@ -172,7 +251,8 @@ export class DriveAppDataStore {
   }
 
   async loadOrCreate(
-    initial: DriveAppDataState, knownMissing = false, shouldContinue: () => boolean = () => true, logContext?: LogOperationContext
+    initial: DriveAppDataState, knownMissing = false, shouldContinue: () => boolean = () => true,
+    logContext?: LogOperationContext, createOptions: DriveAppDataCreateOptions = {}
   ): Promise<DriveAppDataSnapshot> {
     const context = operationContext(logContext);
     assertCanContinue(shouldContinue);
@@ -180,7 +260,9 @@ export class DriveAppDataStore {
     const existing = knownMissing ? undefined : await this.load(shouldContinue, context);
     if (existing) return existing;
     assertCanContinue(shouldContinue);
-    return this.createInitial(normalized, shouldContinue, context);
+    await createOptions.beforeCreate?.();
+    assertCanContinue(shouldContinue);
+    return this.createInitial(normalized, shouldContinue, context, createOptions);
   }
 
   async readFile(
@@ -188,12 +270,42 @@ export class DriveAppDataStore {
     shouldContinue: () => boolean = () => true, logContext?: LogOperationContext
   ): Promise<DriveAppDataSnapshot> {
     const context = operationContext(logContext);
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      assertCanContinue(shouldContinue);
+      const attemptContext = { ...context, readAttempt: attempt };
+      this.logger?.emit({ ...attemptContext, event: 'drive.appdata.result', level: 'DEBUG', operation: 'appdata.read',
+        outcome: 'started', retries: attempt, readAttempt: attempt });
+      try {
+        const snapshot = await this.readFileOnce(fileId, token, duplicateCount, shouldContinue, attemptContext);
+        this.logger?.emit({ ...attemptContext, event: 'drive.appdata.result', level: 'INFO', operation: 'appdata.read',
+          outcome: 'success', retries: attempt, readAttempt: attempt });
+        return snapshot;
+      } catch (error) {
+        lastError = error;
+        const retryReason = stableReadRetryReason(error);
+        const willRetry = retryReason !== undefined && attempt < 2;
+        this.logger?.emit({ ...attemptContext, event: 'drive.appdata.result', level: willRetry ? 'DEBUG' : 'WARN', operation: 'appdata.read',
+          outcome: willRetry ? 'retry' : 'failure', stage: willRetry ? 'decision' : 'compare', retries: attempt + (willRetry ? 1 : 0),
+          readAttempt: attempt, ...(willRetry ? { retryReason } : {}),
+          ...(error instanceof DriveAppDataError && error.status !== undefined ? { status: error.status } : {}),
+        });
+        if (!willRetry) throw error;
+        await waitForRetry(attempt === 0 ? 250 : 500, shouldContinue);
+      }
+    }
+    throw lastError;
+  }
+
+  private async readFileOnce(
+    fileId: string, token: string, duplicateCount: number, shouldContinue: () => boolean, context: LogOperationContext
+  ): Promise<DriveAppDataSnapshot> {
     assertCanContinue(shouldContinue);
-    const before = await this.getMetadata(fileId, token, shouldContinue, context);
+    const before = await this.getMetadata(fileId, token, shouldContinue, context, false);
     this.assertStateFile(before);
     const response = await this.fetchRequest(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, {
       headers: { Authorization: `Bearer ${token}` }
-    }, shouldContinue, context);
+    }, shouldContinue, context, false);
     if (!response.ok) {
       const code = response.status === 401 || response.status === 403 ? 'permission' : 'http';
       throw new DriveAppDataError(code, `Google Drive app state content request failed (${response.status}).`, response.status);
@@ -203,7 +315,7 @@ export class DriveAppDataStore {
     try { value = JSON.parse(source); }
     catch { throw new DriveAppDataError('invalid-json', 'The Drive app state file is not valid JSON.'); }
     const state = validateDriveAppDataState(value);
-    const after = await this.getMetadata(fileId, token, shouldContinue, context);
+    const after = await this.getMetadata(fileId, token, shouldContinue, context, false);
     this.assertStateFile(after);
     if (!sameFileVersion(before, after)) {
       throw new DriveAppDataError('unknown-outcome', 'Drive app state changed while it was being read; the version could not be verified.');
@@ -251,6 +363,7 @@ export class DriveAppDataStore {
     }
 
     let response: Response;
+    await options.beforePatch?.();
     assertCanContinue(shouldContinue);
     options.onPatchStart?.();
     try {
@@ -263,8 +376,12 @@ export class DriveAppDataStore {
       if (!shouldContinue()) throw new DOMException('Drive app state update belongs to an older session.', 'AbortError');
       return this.reconcileUncertainUpdate(snapshot, normalized, token, shouldContinue, context);
     }
-    if (response.status === 412 || response.status === 401 || response.status === 403
-      || !response.ok && response.status < 500 && response.status !== 429) options.onPatchSettled?.();
+    const definitivelyRejected = response.status === 412
+      || !response.ok && response.status < 500 && response.status !== 408 && response.status !== 429;
+    if (definitivelyRejected) {
+      await options.onPatchRejected?.(response.status);
+      options.onPatchSettled?.();
+    }
     assertCanContinue(shouldContinue);
     if (response.status === 412) {
       const latest = await this.readFile(snapshot.file.id, token, snapshot.duplicateCount, shouldContinue, context);
@@ -275,7 +392,7 @@ export class DriveAppDataStore {
     if (response.status === 401 || response.status === 403) {
       throw new DriveAppDataError('permission', `Google Drive denied app state access (${response.status}).`, response.status);
     }
-    if (response.status === 429 || response.status >= 500) {
+    if (response.status === 408 || response.status === 429 || response.status >= 500) {
       return this.reconcileUncertainUpdate(updateSnapshot, normalized, token, shouldContinue, context);
     }
     if (!response.ok) throw new DriveAppDataError('http', `Google Drive app state update failed (${response.status}).`, response.status);
@@ -284,7 +401,7 @@ export class DriveAppDataStore {
 
     let readback: DriveAppDataSnapshot;
     try { readback = await this.readFile(updateSnapshot.file.id, token, updateSnapshot.duplicateCount, shouldContinue, context); }
-    catch { throw new DriveAppDataError('unknown-outcome', 'Drive app state update could not be verified; it was not retried.'); }
+    catch (error) { throw new DriveAppDataReadbackError(error); }
     if (serializedState(readback.state) !== serializedState(normalized)) {
       throw new DriveAppDataError('unknown-outcome', 'Drive app state readback did not match; the update was not retried.');
     }
@@ -295,16 +412,17 @@ export class DriveAppDataStore {
     baseline: DriveAppDataSnapshot, desired: DriveAppDataState, token: string, shouldContinue: () => boolean,
     logContext: LogOperationContext
   ): Promise<DriveAppDataSaveResult> {
-    try {
-      const latest = await this.readFile(baseline.file.id, token, baseline.duplicateCount, shouldContinue, logContext);
-      if (serializedState(latest.state) === serializedState(desired)) return { kind: 'saved', snapshot: latest };
-      throw new DriveAppDataError('unknown-outcome', 'Drive app state was not confirmed after the update; the pending state was kept and no retry was sent.');
-    } catch {
-      throw new DriveAppDataError('unknown-outcome', 'Drive app state update is unconfirmed; it was not retried.');
-    }
+    let latest: DriveAppDataSnapshot;
+    try { latest = await this.readFile(baseline.file.id, token, baseline.duplicateCount, shouldContinue, logContext); }
+    catch (error) { throw new DriveAppDataReadbackError(error); }
+    if (serializedState(latest.state) === serializedState(desired)) return { kind: 'saved', snapshot: latest };
+    throw new DriveAppDataError('unknown-outcome', 'Drive app state was not confirmed after the update; the pending state was kept and no retry was sent.');
   }
 
-  private async createInitial(initial: DriveAppDataState, shouldContinue: () => boolean, logContext: LogOperationContext): Promise<DriveAppDataSnapshot> {
+  private async createInitial(
+    initial: DriveAppDataState, shouldContinue: () => boolean, logContext: LogOperationContext,
+    createOptions: DriveAppDataCreateOptions
+  ): Promise<DriveAppDataSnapshot> {
     assertCanContinue(shouldContinue);
     const token = this.auth.tokenForRequest();
     const boundary = `guitardsl-appdata-${crypto.randomUUID()}`;
@@ -315,6 +433,8 @@ export class DriveAppDataStore {
       `\r\n--${boundary}--`
     ]);
     let response: Response;
+    await createOptions.beforePost?.();
+    assertCanContinue(shouldContinue);
     try {
       response = await this.fetchRequest(`${UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,createdTime,version,modifiedTime`, {
         method: 'POST',
@@ -326,10 +446,12 @@ export class DriveAppDataStore {
       return this.reconcileUncertainCreate(initial, shouldContinue, logContext);
     }
     assertCanContinue(shouldContinue);
+    const definitivelyRejected = !response.ok && response.status < 500 && response.status !== 408 && response.status !== 429;
+    if (definitivelyRejected) await createOptions.onPostRejected?.(response.status);
     if (response.status === 401 || response.status === 403) {
       throw new DriveAppDataError('permission', `Google Drive denied app state creation (${response.status}).`, response.status);
     }
-    if (response.status === 429 || response.status >= 500) return this.reconcileUncertainCreate(initial, shouldContinue, logContext);
+    if (response.status === 408 || response.status === 429 || response.status >= 500) return this.reconcileUncertainCreate(initial, shouldContinue, logContext);
     if (!response.ok) throw new DriveAppDataError('http', `Google Drive app state creation failed (${response.status}).`, response.status);
     let created: { id?: string };
     try { created = await response.json() as { id?: string }; }
@@ -337,7 +459,7 @@ export class DriveAppDataStore {
     if (!created.id) return this.reconcileUncertainCreate(initial, shouldContinue, logContext);
     let readback: DriveAppDataSnapshot;
     try { readback = await this.readFile(created.id, token, 1, shouldContinue, logContext); }
-    catch { throw new DriveAppDataError('unknown-outcome', 'The initial Drive app state file was created but could not be verified.'); }
+    catch (error) { throw new DriveAppDataReadbackError(error); }
     if (serializedState(readback.state) !== serializedState(initial)) {
       throw new DriveAppDataError('unknown-outcome', 'The initial Drive app state readback did not match.');
     }
@@ -347,17 +469,17 @@ export class DriveAppDataStore {
   private async reconcileUncertainCreate(
     initial: DriveAppDataState, shouldContinue: () => boolean = () => true, logContext?: LogOperationContext
   ): Promise<DriveAppDataSnapshot> {
+    let found: DriveAppDataSnapshot | undefined;
     try {
-      const found = await this.load(shouldContinue, logContext);
-      if (!found) throw new Error('missing');
-      if (serializedState(found.state) !== serializedState(initial)) {
-        throw new DriveAppDataError('conflict', 'A Drive app state file appeared during initial creation.');
-      }
-      return found;
+      found = await this.load(shouldContinue, logContext);
     } catch (error) {
-      if (error instanceof DriveAppDataError && error.code === 'conflict') throw error;
-      throw new DriveAppDataError('unknown-outcome', 'The initial Drive app state creation is unconfirmed; it was not retried.');
+      throw new DriveAppDataReadbackError(error);
     }
+    if (!found) throw new DriveAppDataError('unknown-outcome', 'The initial Drive app state creation is unconfirmed; it was not retried.');
+    if (serializedState(found.state) !== serializedState(initial)) {
+      throw new DriveAppDataError('conflict', 'A Drive app state file appeared during initial creation.');
+    }
+    return found;
   }
 
   private async listStateFiles(
@@ -386,10 +508,12 @@ export class DriveAppDataStore {
   }
 
   private async getMetadata(
-    fileId: string, token: string, shouldContinue: () => boolean = () => true, logContext?: LogOperationContext
+    fileId: string, token: string, shouldContinue: () => boolean = () => true, logContext?: LogOperationContext,
+    retryGet = true
   ): Promise<DriveAppDataFile> {
     return this.jsonRequest<DriveAppDataFile>(
-      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,createdTime,version,modifiedTime`, token, shouldContinue, logContext
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,createdTime,version,modifiedTime`,
+      token, shouldContinue, logContext, retryGet
     );
   }
 
@@ -400,9 +524,10 @@ export class DriveAppDataStore {
   }
 
   private async jsonRequest<T>(
-    url: string, token: string, shouldContinue: () => boolean = () => true, logContext?: LogOperationContext
+    url: string, token: string, shouldContinue: () => boolean = () => true, logContext?: LogOperationContext,
+    retryGet = true
   ): Promise<T> {
-    const response = await this.fetchRequest(url, { headers: { Authorization: `Bearer ${token}` } }, shouldContinue, logContext);
+    const response = await this.fetchRequest(url, { headers: { Authorization: `Bearer ${token}` } }, shouldContinue, logContext, retryGet);
     if (!response.ok) {
       const code = response.status === 401 || response.status === 403 ? 'permission' : 'http';
       throw new DriveAppDataError(code, `Google Drive app state request failed (${response.status}).`, response.status);
@@ -412,7 +537,8 @@ export class DriveAppDataStore {
   }
 
   private async fetchRequest(
-    url: string, init: RequestInit, shouldContinue: () => boolean = () => true, logContext?: LogOperationContext
+    url: string, init: RequestInit, shouldContinue: () => boolean = () => true, logContext?: LogOperationContext,
+    retryGet = true
   ): Promise<Response> {
     assertCanContinue(shouldContinue);
     const method = (String(init.method ?? 'GET').toUpperCase() === 'PATCH' ? 'PATCH'
@@ -420,34 +546,74 @@ export class DriveAppDataStore {
     const operation = method === 'GET' ? 'appdata.read' as const : 'appdata.write' as const;
     const context = operationContext(logContext);
     const { correlationId, generation, operationNumber } = context;
-    const startedAt = Date.now();
-    const startFields = { level: 'DEBUG' as const, operation, method, outcome: 'started' as const, correlationId, generation, operationNumber };
-    this.logger?.emit({ event: 'drive.http.result', ...startFields });
-    this.logger?.emit({ event: 'drive.appdata.result', ...startFields });
-    let response: Response;
-    try {
-      response = await this.fetcher(url, init);
-    }
-    catch (error) {
-      const aborted = error instanceof DOMException && error.name === 'AbortError';
-      const resultFields = { level: aborted ? 'DEBUG' as const : 'WARN' as const, operation, method, status: 0,
-        durationMs: Math.min(3_600_000, Date.now() - startedAt), retries: 0, outcome: aborted ? 'cancelled' as const : 'failure' as const,
-        code: aborted ? 'aborted' as const : 'network' as const, correlationId, generation, operationNumber };
+    for (let retry = 0; retry < (method === 'GET' && retryGet ? 3 : 1); retry += 1) {
+      assertCanContinue(shouldContinue);
+      const startedAt = Date.now();
+      const retries = context.readAttempt ?? retry;
+      this.logger?.emit({ event: 'drive.http.result', level: 'DEBUG', operation, method, outcome: 'started', retries,
+        readAttempt: context.readAttempt, correlationId, generation, operationNumber });
+      this.logger?.emit({ event: 'drive.appdata.result', level: 'DEBUG', operation, method, outcome: 'started', retries,
+        readAttempt: context.readAttempt, correlationId, generation, operationNumber });
+      let response: Response | undefined;
+      let failure: unknown;
+      let timedOut = false;
+      const controller = new AbortController();
+      const externalSignal = init.signal;
+      const abortFromCaller = (): void => controller.abort(externalSignal?.reason);
+      if (externalSignal?.aborted) abortFromCaller();
+      else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
+      const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, APPDATA_REQUEST_TIMEOUT_MS);
+      try { response = await this.fetcher(url, { ...init, signal: controller.signal }); }
+      catch (error) { failure = error; }
+      finally {
+        clearTimeout(timeout);
+        externalSignal?.removeEventListener('abort', abortFromCaller);
+      }
+      const stillCurrent = shouldContinue();
+      const aborted = failure instanceof DOMException && failure.name === 'AbortError' && !timedOut;
+      const retryableStatus = response !== undefined && (response.status === 408 || response.status === 429 || response.status >= 500);
+      const retryableNetwork = failure !== undefined && !aborted && !timedOut;
+      const shouldRetry = method === 'GET' && retryGet && retry < 2 && stillCurrent
+        && (retryableStatus || retryableNetwork || timedOut);
+      const resultFields = { level: !stillCurrent || aborted ? 'DEBUG' as const : response?.ok ? 'INFO' as const : 'WARN' as const,
+        operation, method, status: response?.status ?? 0, durationMs: Math.min(3_600_000, Date.now() - startedAt), retries,
+        readAttempt: context.readAttempt,
+        outcome: !stillCurrent ? 'stale' as const : aborted ? 'cancelled' as const : response?.ok ? 'success' as const : 'failure' as const,
+        ...(!stillCurrent ? { code: 'generation-mismatch' as const } : aborted ? { code: 'aborted' as const }
+          : timedOut ? { code: 'timeout' as const } : retryableNetwork ? { code: 'network' as const }
+            : response && !response.ok ? { code: response.status === 408 ? 'timeout' as const : response.status === 429 ? 'quota' as const : response.status >= 500 ? 'http-5xx' as const : 'http-4xx' as const } : {}),
+        correlationId, generation, operationNumber };
       this.logger?.emit({ event: 'drive.http.result', ...resultFields });
       this.logger?.emit({ event: 'drive.appdata.result', ...resultFields });
-      if (aborted) throw error;
-      throw new DriveAppDataError('network', 'Google Drive app state is unavailable.');
+      if (!stillCurrent) throw new DOMException('Drive app state response belongs to an older session.', 'AbortError');
+      if (aborted) throw failure;
+      if (shouldRetry) {
+        await waitForRetry(retry === 0 ? 250 : 500, shouldContinue);
+        continue;
+      }
+      if (failure !== undefined) throw new DriveAppDataError(timedOut ? 'timeout' : 'network', 'Google Drive app state is unavailable.');
+      return response!;
     }
-    const stillCurrent = shouldContinue();
-    const resultFields = { level: !stillCurrent ? 'WARN' as const : response.ok ? 'INFO' as const : 'WARN' as const,
-      operation, method, status: response.status, durationMs: Math.min(3_600_000, Date.now() - startedAt), retries: 0,
-      outcome: !stillCurrent ? 'stale' as const : response.ok ? 'success' as const : 'failure' as const,
-      ...(!stillCurrent ? { code: 'generation-mismatch' as const }
-        : !response.ok ? { code: response.status === 429 ? 'quota' as const : response.status >= 500 ? 'http-5xx' as const : 'http-4xx' as const } : {}),
-      correlationId, generation, operationNumber };
-    this.logger?.emit({ event: 'drive.http.result', ...resultFields });
-    this.logger?.emit({ event: 'drive.appdata.result', ...resultFields });
-    if (!stillCurrent) throw new DOMException('Drive app state response belongs to an older session.', 'AbortError');
-    return response;
+    throw new DriveAppDataError('network', 'Google Drive app state is unavailable.');
   }
+}
+
+function isRetryableStableReadError(error: unknown): boolean {
+  if (!(error instanceof DriveAppDataError)) return false;
+  if (error.code === 'network' || error.code === 'timeout' || error.code === 'unknown-outcome') return true;
+  return error.code === 'http' && (error.status === 408 || error.status === 429 || (error.status ?? 0) >= 500);
+}
+
+function stableReadRetryReason(error: unknown): 'http-failure' | 'version-drift' | undefined {
+  if (error instanceof DriveAppDataError && error.code === 'unknown-outcome') return 'version-drift';
+  return isRetryableStableReadError(error) ? 'http-failure' : undefined;
+}
+
+async function waitForRetry(delayMs: number, shouldContinue: () => boolean): Promise<void> {
+  const until = Date.now() + delayMs;
+  while (Date.now() < until) {
+    assertCanContinue(shouldContinue);
+    await new Promise(resolve => setTimeout(resolve, Math.min(25, until - Date.now())));
+  }
+  assertCanContinue(shouldContinue);
 }

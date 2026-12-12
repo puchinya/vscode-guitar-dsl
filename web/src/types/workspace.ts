@@ -121,7 +121,7 @@ export interface WorkspaceViewSnapshot {
   driveBusy: boolean;
   saveDisabled: boolean;
   pwa: Readonly<PwaUpdateSnapshot>;
-  message?: { text: string; kind: 'info' | 'error' };
+  message?: { text: string; kind: 'info' | 'warning' | 'error' };
 }
 
 export type WorkspaceCommand =

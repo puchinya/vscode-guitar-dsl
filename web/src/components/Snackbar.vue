@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, watch } from 'vue';
 
-type WorkspaceNotice = { text: string; kind: 'info' | 'error' };
+type WorkspaceNotice = { text: string; kind: 'info' | 'warning' | 'error' };
 
 const props = defineProps<{ message?: WorkspaceNotice }>();
 const emit = defineEmits<{ dismiss: [] }>();
@@ -20,7 +20,7 @@ watch(() => props.message, message => {
   dismissTimer = window.setTimeout(() => {
     dismissTimer = undefined;
     if (props.message === currentMessage) emit('dismiss');
-  }, message.kind === 'error' ? 8_000 : 4_000);
+  }, message.kind === 'error' ? 8_000 : message.kind === 'warning' ? 7_000 : 4_000);
 }, { immediate: true });
 
 onBeforeUnmount(clearDismissTimer);
@@ -32,6 +32,6 @@ onBeforeUnmount(clearDismissTimer);
     id="app-message"
     class="app-message"
     :data-kind="message.kind"
-    :role="message.kind === 'error' ? 'alert' : 'status'"
+    :role="message.kind === 'error' || message.kind === 'warning' ? 'alert' : 'status'"
   >{{ message.text }}</div>
 </template>
