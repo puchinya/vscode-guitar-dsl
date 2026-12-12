@@ -10296,6 +10296,7 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
   const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
   const initial = 'title: Before\nbpm: 120\n\n[Verse]\n| C | G | Am | F |\n';
   await editor.fill(initial);
+  await waitForInitialPreviewToSettle(page);
   const propertiesTab = page.locator('#inspector-tab-document');
   await propertiesTab.click();
   await expect(propertiesTab).toHaveAttribute('aria-selected', 'true');
