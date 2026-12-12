@@ -10434,6 +10434,19 @@ test('Issue #212 captures the Web Inspector width, tab, empty, and validation ev
         await setInspectorWidth(width);
         await page.locator('#inspector-tab-document').click();
         await expect(page.locator('#inspector-tab-document')).toHaveAttribute('aria-selected', 'true');
+        const editableControlStyles = await page.locator('#property-title, #property-key').evaluateAll(controls => controls.map(control => {
+          const style = getComputedStyle(control);
+          return { disabled: control.matches(':disabled'), background: style.backgroundColor, color: style.color,
+            border: style.borderTopColor };
+        }));
+        expect(editableControlStyles).toHaveLength(2);
+        const expectedColors = theme === 'dark'
+          ? { background: 'rgb(49, 49, 49)', color: 'rgb(160, 160, 160)', border: 'rgb(60, 60, 60)' }
+          : { background: 'rgb(255, 255, 255)', color: 'rgb(102, 102, 102)', border: 'rgb(209, 209, 209)' };
+        for (const style of editableControlStyles) {
+          expect(style.disabled).toBe(false);
+          expect({ background: style.background, color: style.color, border: style.border }).toEqual(expectedColors);
+        }
         await capture(`properties-${width}-${locale}-${theme}`, width);
         if (width === 300) {
           for (const tab of ['variables', 'settings', 'progression', 'analysis'] as const) {

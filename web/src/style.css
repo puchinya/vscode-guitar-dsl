@@ -124,7 +124,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app-shell .property-row:last-child { border-bottom: 0; }
 .app-shell .property-label { min-width: 0; color: #394150; font-size: 11px; line-height: 1.2; overflow-wrap: anywhere; }
 .app-shell .property-control { display: grid; grid-template-columns: minmax(0, 1fr) 20px; align-items: center; min-width: 0; gap: 3px; }
-.app-shell .property-control input:not([type=checkbox]), .app-shell .property-control select { width: 100%; min-width: 0; height: 24px; min-height: 24px; padding: 1px 6px; border: 1px solid #cfd4de; border-radius: 2px; background: #fff; color: #252a33; font: inherit; font-size: 11px; }
+.app-shell .property-control input:not([type=checkbox]), .app-shell .property-control select { width: 100%; min-width: 0; height: 24px; min-height: 24px; padding: 1px 6px; border: 1px solid #d1d1d1; border-radius: 2px; background: #fff; color: #333; font: inherit; font-size: 11px; }
 .app-shell .property-control input:focus, .app-shell .property-control select:focus { outline: 1px solid #4657c4; }
 .app-shell .property-control select { padding-right: 2px; }
 .app-shell .property-control:has(.property-checkbox) { grid-template-columns: minmax(0, 1fr) 20px; }
@@ -158,14 +158,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app-shell .analysis-frequency-row > strong { text-align: right; }
 .app-shell .analysis-section-list { margin: 0; padding: 0; list-style: none; }
 .app-shell .analysis-unavailable { margin: 0; padding: 7px 11px; color: #77808e; font-size: 11px; }
-.app-shell .property-row.is-defaulted .property-control input:not(:focus), .app-shell .property-row.is-defaulted .property-control select:not(:focus), .app-shell .property-row.is-defaulted .property-checkbox span { color: #77808e; }
+.app-shell .property-row.is-defaulted .property-control input:not(:focus), .app-shell .property-row.is-defaulted .property-control select:not(:focus), .app-shell .property-row.is-defaulted .property-checkbox span { color: #666; }
 .app-shell[data-theme="dark"] .shared-inspector-tabs { border-color: #3a3f4a; }
 .app-shell[data-theme="dark"] .shared-inspector-tabs button { color: #aeb5c2; }
 .app-shell[data-theme="dark"] .shared-inspector-tabs button[aria-selected="true"] { border-bottom-color: #91a0ff; color: #dce0ff; background: transparent; }
 .app-shell[data-theme="dark"] .property-group-heading, .app-shell[data-theme="dark"] .analysis-group-heading { border-color: #3a3f4a; background: #2c3039; color: #e4e7ee; }
 .app-shell[data-theme="dark"] .property-row, .app-shell[data-theme="dark"] .property-file-info { border-color: #3a3f4a; }
 .app-shell[data-theme="dark"] .property-label, .app-shell[data-theme="dark"] .property-checkbox, .app-shell[data-theme="dark"] .analysis-metrics dt { color: #e4e7ee; }
-.app-shell[data-theme="dark"] .property-control input:not([type=checkbox]), .app-shell[data-theme="dark"] .property-control select { border-color: #454c59; background: #1e2127; color: #e4e7ee; }
 .app-shell[data-theme="dark"] .property-control input:focus, .app-shell[data-theme="dark"] .property-control select:focus { outline-color: #91a0ff; }
 .app-shell[data-theme="dark"] .property-capo-link, .app-shell[data-theme="dark"] .analysis-link { color: #91a0ff; }
 .app-shell[data-theme="dark"] .property-error { color: #ff8e8e; }
@@ -523,6 +522,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app-shell[data-theme="dark"] .inspector-content select, .app-shell[data-theme="dark"] .inspector-content input,
 .app-shell[data-theme="dark"] .inspector-content textarea {
   background: #2e333d; color: #e4e7ee; border-color: #454c59;
+}
+.app-shell[data-theme="dark"] #inspector-content .property-control input:not([type=checkbox]),
+.app-shell[data-theme="dark"] #inspector-content .property-control select {
+  border-color: #3c3c3c; background: #313131; color: #ccc;
+}
+.app-shell[data-theme="dark"] #inspector-content .property-row.is-defaulted .property-control input:not(:focus),
+.app-shell[data-theme="dark"] #inspector-content .property-row.is-defaulted .property-control select:not(:focus),
+.app-shell[data-theme="dark"] #inspector-content .property-row.is-defaulted .property-checkbox span {
+  color: #a0a0a0;
 }
 .app-shell[data-theme="dark"] .file-action:hover, .app-shell[data-theme="dark"] .quiet-button:hover { background: #3a414d; }
 .app-shell[data-theme="dark"] .tool-window-bar button[aria-expanded="true"] { background: #343b6f; color: #e4e7ee; box-shadow: none; }
