@@ -3320,7 +3320,7 @@ function dispatchInspectorActionCurrent(action: SurfaceAction, identity: Inspect
     if (state.inspectorTab !== 'document' || !request
       || !SCORE_PROPERTY_DEFINITIONS.some(definition => definition.id === request.key)
       || (request.kind !== 'set' && request.kind !== 'reset')
-      || (request.kind === 'set' && typeof request.value !== 'string' && typeof request.value !== 'boolean')) return;
+      || (request.kind === 'set' && typeof request.value !== 'string')) return;
     if (typeof payload.expectedValue !== 'string' || typeof payload.expectedDefined !== 'boolean') return;
     const expectedSource = tab.source;
     const expectedRevision = tab.revision;

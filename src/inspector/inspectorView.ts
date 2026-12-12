@@ -205,7 +205,7 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
       if (context.kind !== 'document' || this.activeTab !== 'document' || !request
         || !SCORE_PROPERTY_DEFINITIONS.some(definition => definition.id === request.key)
         || (request.kind !== 'set' && request.kind !== 'reset')
-        || (request.kind === 'set' && typeof request.value !== 'string' && typeof request.value !== 'boolean')) return;
+        || (request.kind === 'set' && typeof request.value !== 'string')) return;
       if (typeof payload.expectedValue !== 'string' || typeof payload.expectedDefined !== 'boolean') return;
       const document = vscode.workspace.textDocuments.find(item => item.uri.toString() === uri);
       if (!document || document.version !== version) return;

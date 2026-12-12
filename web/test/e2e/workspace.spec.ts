@@ -10345,6 +10345,11 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
   await importedBpm.press('Tab');
   await expectEditorSource(page, 'bpm: 120\n\n| C |');
 
+  await page.locator('#property-show_rhythm').uncheck();
+  await expectEditorSource(page, 'bpm: 120\n\nshow_rhythm: false\n| C |');
+  await page.getByRole('button', { name: 'Reset Rhythm staff' }).click();
+  await expectEditorSource(page, 'bpm: 120\n\n| C |');
+
   await page.locator('.property-capo-link').click();
   await expect(page.locator('#inspector-tab-settings')).toHaveAttribute('aria-selected', 'true');
   await expectEditorSource(page, 'bpm: 120\n\n| C |');

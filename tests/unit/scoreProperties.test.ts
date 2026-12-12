@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'mocha';
 import { parseGuitarDsl } from '../../packages/core/src/compiler';
 import { buildScoreAnalysis } from '../../packages/core/src/scoreAnalysis';
-import { buildScoreProperties, getScorePropertyValues, planScorePropertyEdit, SCORE_PROPERTY_DEFINITIONS } from '../../packages/core/src/scoreProperties';
+import { buildScoreProperties, getScorePropertyValues, planScorePropertyEdit, SCORE_PROPERTY_DEFINITIONS, type ScorePropertyEditRequest } from '../../packages/core/src/scoreProperties';
 import { spliceSourceOffsets } from '../../packages/core/src/sourceEdits';
 
-function plan(source: string, key: Parameters<typeof planScorePropertyEdit>[2]['key'], value?: string | boolean) {
+function plan(source: string, key: Parameters<typeof planScorePropertyEdit>[2]['key'], value?: unknown) {
   const score = parseGuitarDsl(source);
-  return planScorePropertyEdit(source, score, value === undefined
-    ? { key, kind: 'reset' }
-    : { key, kind: 'set', value });
+  const request = value === undefined ? { key, kind: 'reset' as const }
+    : { key, kind: 'set' as const, value } as unknown as ScorePropertyEditRequest;
+  return planScorePropertyEdit(source, score, request);
 }
 
 function analysis(source: string) {
@@ -32,7 +32,7 @@ describe('score properties', () => {
     const entries = [
       ['title', 'Song Ω'], ['artist', 'Writer'], ['memo', 'Session note'], ['key', 'D'], ['bpm', '123'],
       ['time', '3/4'], ['feel', 'swing'], ['pickup', '8'], ['tuning', 'Drop D'],
-      ['measures_per_row', '6'], ['show_rhythm', false], ['style_font_size', '11pt'],
+      ['measures_per_row', '6'], ['show_rhythm', 'false'], ['style_font_size', '11pt'],
       ['style_title_size', '22pt'], ['style_chord_size', '16px'], ['style_lyric_size', '12px'],
       ['style_section_size', '10px']
     ] as const;

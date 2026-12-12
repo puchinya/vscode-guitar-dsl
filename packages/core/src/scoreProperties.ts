@@ -11,7 +11,7 @@ export type PropertyKey = 'title' | 'artist' | 'memo' | 'key' | 'bpm' | 'time' |
   | 'style_chord_size' | 'style_lyric_size' | 'style_section_size';
 export type ScorePropertyId = PropertyKey;
 
-export type ScorePropertyInput = string | boolean;
+export type ScorePropertyInput = string;
 export type ScorePropertyControl = 'text' | 'number' | 'select' | 'checkbox';
 
 export interface ScorePropertyDefinition {
@@ -132,9 +132,7 @@ export type ScorePropertyEditResult =
   | { readonly ok: false; readonly code: ScorePropertyValidationCode; readonly detail: string };
 
 function validateValue(id: ScorePropertyId, value: ScorePropertyInput, score: ParsedScore): string | undefined {
-  if (typeof value === 'boolean' && id !== 'show_rhythm') return 'This property requires a text value.';
-  const text = typeof value === 'boolean' ? String(value) : value;
-  if (typeof value !== 'string' && typeof value !== 'boolean') return 'Property value must be text or a checkbox value.';
+  const text = value;
   if (/\r|\n/.test(text)) return 'A property value must fit on one line.';
   if (['title', 'artist', 'memo'].includes(id)) return /\s+#/.test(text) ? 'A value containing a trailing comment marker cannot be represented.' : undefined;
   if (id === 'key') return parseKeySignature(text) === null ? 'Enter a supported major or minor key.' : undefined;
@@ -184,7 +182,8 @@ export function planScorePropertyEdit(source: string, score: ParsedScore, reques
   const definition = definitionById.get(id);
   if (!definition || definition.readOnly) return { ok: false, code: 'invalidProperty', detail: 'This property cannot be edited directly.' };
   const removing = input === undefined;
-  const text = removing ? '' : typeof input === 'boolean' ? String(input) : input;
+  if (!removing && typeof input !== 'string') return { ok: false, code: 'invalidValue', detail: 'Property value must be text.' };
+  const text = removing ? '' : input;
   if (!removing) {
     const reason = validateValue(id, input!, score);
     if (reason) return { ok: false, code: 'invalidValue', detail: reason };
