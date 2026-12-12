@@ -10,6 +10,7 @@
 - Related Issue: [Issue #145](https://github.com/puchinya/vscode-guitar-dsl/issues/145)
 - Related Issue: [Issue #158](https://github.com/puchinya/vscode-guitar-dsl/issues/158)
 - Related Issue: [Issue #164](https://github.com/puchinya/vscode-guitar-dsl/issues/164)
+- Related Issue: [Issue #212](https://github.com/puchinya/vscode-guitar-dsl/issues/212)
 - Related design: [Design index](../design/README.md), [VS Code editor experience](../design/vscode-editor-experience.md), [AI integration](../design/ai-integration.md), [Preview, rendering, and export](../design/preview-rendering-and-export.md), [Score editing](../design/score-editing.md), [Audio transcription](../design/audio-transcription.md), [TAB notation](../design/tab-notation.md)
 
 本書は、Visual Studio Code 拡張機能 **GuitarDSL Previewer** (`vscode-guitar-dsl`) の機能仕様、コマンド、エディタ統合、プレビュー画面およびPDFエクスポート等の外部振る舞いを定義する規範的仕様書（Normative Public Contract）である。
@@ -707,7 +708,7 @@ Compact は共通15×47 SVG masterを使い、grid8 / grid16では参照小節�
 
 ## 4D. 共通 Inspector (GuitarDSL Inspector)
 
-Inspector は編集補助機能を同じ場所へ段階的に集約するための単一 Webview View である。共通文書コンテキスト、コード進行候補、楽譜設定の3セクション（§4B）を表示する。設定や進行候補の一時選択はソースを変更せず、ソース編集は明示確認後の Apply だけが行う。既存の Activity Bar サイドバー（§4C）と標準 TextEditor、Preview はそれぞれの役割を維持する。
+Inspector は編集補助機能を同じ場所へ段階的に集約するための単一 Webview View である。プロパティ、再利用パターン、変換、コード進行、分析の5タブを表示する。既存の内部ID `document` / `variables` / `settings` / `progression` とコマンド互換を維持し、`analysis` を追加する。プロパティと分析は同じ対象文書投影を共有する。選択候補や分析表示はソースを変更せず、プロパティの確定と既存変換の Apply だけが既存のHost編集境界を通る。既存の Activity Bar サイドバー（§4C）と標準 TextEditor、Preview はそれぞれの役割を維持する。
 
 ### 4D.1 貢献と表示
 - 楽譜設定コマンドは §3.9 の対象をこの View に表示し、コード進行 CodeLens は進行セッションを表示する。どちらもこの View を再利用し、新しい Panel、タブ、View を作らない。
@@ -718,6 +719,7 @@ Inspector は編集補助機能を同じ場所へ段階的に集約するため�
 ### 4D.2 コンテキストと境界
 - ホストは `{kind:'empty'}`、`{kind:'document'; uri:string; version:number}`、設定対象 URI/version/session generation/revision/セクションとモデルを含む `{kind:'settings'}`、または URI/version/session generation と対象・操作・候補一覧・選択・A/B・速度を含む `{kind:'progression'}` のいずれか一つの現在コンテキストを所有する。テキスト変更ではアクティブ文書の version を更新し、該当する設定・進行セッションを失効する。文書切替・クローズでは古い URI の状態を無効化する。通常の文書状態更新はビューを表示しない。設定コマンドまたは CodeLens からの明示操作だけがセッションを表示する。
 - View の再解決時にはホストの最新スナップショットだけを描画する。解決済み View へのコンテキスト更新は単調増加 generation 付きで送り、Webview は古い更新を無視する。文書コンテキストは一時状態で、保存・編集・Undo を作らない。適用可能な操作も提供しない。
+- プロパティと分析は同じ文書 URI / version / generation から投影する。分析タブは独立した編集・session owner を持たず、タブを開くだけでソース、再生、保存状態を変更しない。新規表示の初期タブはプロパティとし、同一文書のrevision更新では選択タブを維持する。
 - 現在の文書・revision・有効な設定/進行セッションが変わらない snapshot 更新では、Inspector のフォーカス、スクロール、選択、入力値、編集中 draft を維持する。対象文書・revision・session generation が変わった場合は既存の失効規則を適用し、古い draft や操作を現行文書へ適用しない。
 - 通常再生と Practice は Preview が所有し、コード進行の試聴は Inspector の一時 AudioContext / scheduler が所有する。Extension Host の排他 lease は片方だけが音を出せるようにし、Preview の停止確認後にだけ Inspector を許可する。Inspector はホスト生成 `PlaybackTimeline` のイベントを使い、候補を正規化する独自タイムラインを作らない。適用はホストで再検証し単一 undoable edit とし、既存 Preview / Practice / PDF / コードエディタの動作を維持する。
 - 進行セッションの Webview メッセージはコマンド、session generation、対象 URI/version、および選択候補 ID をホスト状態と照合する。長さ・操作の変更はホストが再計算し、Webview から候補 DSL を受け取らない。Cancel、ビュー破棄、文書切替、Preview 破棄では試聴を止め、セッションと Decoration を破棄する。
@@ -739,6 +741,17 @@ Inspector は編集補助機能を同じ場所へ段階的に集約するため�
 - Inspectorは新規、定義編集、名前変更、複製、未使用削除の草稿とrevisionをHost sessionに保持する。変更を適用するまで文書、Preview、PDF、音声は変えない。ApplyはURI/version/session generation/revision/expected bytesを再確認し、一回のWorkspaceEditにする。使用中の定義は削除できない。
 - 名前変更は衝突、無効名、循環を検証し、一致する定義名とすべての直接 $name token（前方・後方・入れ子を含む）だけを置換する。コメントや部分一致する別名は変更しない。参照ジャンプは元文書のsource spanへ移動する。
 - Webview messageはgeneration、session URI/version/generation、revision、variable id、操作種別とpayloadをHostで検証する。stale / malformed / duplicate Apply、Cancel、対象文書切替、View破棄は0編集とする。ドラフトと状態はWebview永続stateへ保存しない。
+
+### 4D.5 プロパティ、パターン、分析（Issue #212）
+
+- 上位タブは順に「プロパティ / パターン / 変換 / コード進行 / 分析」（英語 `Properties / Patterns / Transform / Progression / Analysis`）とする。既存IDは文書=`document`、変数=`variables`、楽譜設定=`settings`、コード進行=`progression`を維持し、分析=`analysis`だけを追加する。初期タブはプロパティ。コード進行の既存有効化条件とセッション所有者は変更せず、タブ切替だけで候補を生成しない。
+- プロパティは「楽曲情報」「音楽設定」「楽譜レイアウト」「フォントサイズ」「ファイル情報」の順に表示する。最初の3カテゴリは初期展開、後ろ2つは初期折りたたみ。曲名、artist、memo、冒頭key、BPM、拍子、feel、pickup、capo、tuning、段あたり小節数、リズム譜表、および5種のフォントサイズを既存DSLヘッダーから投影する。対応キーとalias、許容値、構文、既定値は言語構文仕様 §4 のままとし、UI追加のためにDSL規則を変えない。省略値と明示値を区別して既定値を表示し、省略値の表示だけではヘッダーを作らない。
+- カポの値変更・解除は既存の響き維持変換を経由する。キーは冒頭の調号指定、tuningは調弦だけを変更する。BPM、拍子、key、feel、pickupの変更は本文のスコアイベントや音符を自動書換えしない。ファイル名と保存先は読み取り専用で、曲名編集から独立する。
+- テキスト・数値入力はEnterまたはフォーカス離脱で一度だけ確定し、選択・checkboxは変更時に確定する。Escは未確定入力を破棄し、IME変換中Enterは確定操作として扱わない。DSLでそのまま表現できない値はインラインエラーにし、ソースを書かない。同値の再入力はno-op、既定値へのresetは対象指定を解除する。各確定は一つのsource-preserving編集・一回のUndoとして既存保存経路へ渡す。
+- Hostは対象URI、document version、session/generation、expected sourceを再確認する。別文書、外部編集、close、dispose、古いイベントと競合した編集は拒否する。既存行は有効値のsource spanのみを変更し、alias、大文字小文字、空白、コメント、改行、未知ヘッダー、本文を保つ。新規ヘッダーは合法な曲頭領域に挿入し、reset時はコメントを残す。重複など対象を一意にできない場合は編集を拒否する。DSL全体の再シリアライズ、Drive等への直接保存は禁止する。
+- パターンはDSL上の既存 `let` 再利用フラグメントを表示し、既存の定義編集、使用箇所への移動、参照編集、適用・取消を保つ。分類は既存解析結果と利用可能な文脈を使い、曖昧な定義は複数文脈または未分類とする。新規ライブラリ、ファイル横断共有、構文変更、新規作成操作は追加しない。
+- 分析は確定済みDSLの読み取り専用投影とし、Preview一時カポ・初心者設定を混ぜない。記譜小節数はparser measures、コード種類数は既存 `usedChords`、演奏小節数は有効な展開済み演奏順、演奏時間は既存テンポtimeline（練習速度・count-in・loopを除外）から求める。記譜小節は一度だけ集計し、コード頻度は解決済みコードイベントの `chordKey` による記譜回数で、同数は初出順とする。構成は明示されたセクションと1-based記譜小節範囲だけを表示する。弾きやすさと推奨カポは既存score/playability APIを再利用し、適用は変換タブへの導線だけとする。計算不能は理由付きの `—` とし、0や別文書の古い値で代替しない。
+- WebとVS Codeは同じVue UI・型付きsnapshot/commandを使う。通常幅は正式ラベル、360 CSS px以下は等幅5列と短縮ラベルを使い、260pxで収まらない場合はアイコンだけにする。正式名称は `aria-label` / `title` に保持し、横スクロールを作らない。既存テーマtoken、focus、キーボード操作、英日、Light/Darkを維持する。変換・コード進行の内部UIは変更しない。
 
 ## 5. アウトライン仕様 (DocumentSymbol Specification)
 

@@ -1,0 +1,1452 @@
+[
+  {
+    "name": "properties-260-ja-light",
+    "sha256": "1544b03e6c370ab67c8c088e21027fcce51efc383fe53af98f4fde08bfffefab",
+    "imageWidth": 520,
+    "imageHeight": 1398,
+    "viewportWidth": 260,
+    "documentWidth": 260,
+    "rootWidth": 220,
+    "tabsWidth": 196,
+    "tabsScrollWidth": 196,
+    "selected": "document",
+    "rows": [
+      {
+        "id": "property-title",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "id": "property-artist",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "id": "property-memo",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "id": "property-key",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "id": "property-bpm",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "id": "property-time",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "id": "property-feel",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "id": "property-pickup",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "id": "property-tuning",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "id": "property-measures_per_row",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      },
+      {
+        "id": "property-show_rhythm",
+        "label": {
+          "left": 43,
+          "right": 127
+        },
+        "control": {
+          "left": 127,
+          "right": 223
+        }
+      }
+    ]
+  },
+  {
+    "name": "properties-300-ja-light",
+    "sha256": "754dc8d969ab9af0a0b0d76baf109bb2abd8cd12fec73efba0a2024d8a535591",
+    "imageWidth": 600,
+    "imageHeight": 1398,
+    "viewportWidth": 300,
+    "documentWidth": 300,
+    "rootWidth": 260,
+    "tabsWidth": 236,
+    "tabsScrollWidth": 236,
+    "selected": "document",
+    "rows": [
+      {
+        "id": "property-title",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-artist",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-memo",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-key",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-bpm",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-time",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-feel",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-pickup",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-tuning",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-measures_per_row",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-show_rhythm",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      }
+    ]
+  },
+  {
+    "name": "variables-300-ja-light",
+    "sha256": "1806330a23ecf05f5b3f8c69387fa9b0161a9575039bbb3e513d43c0b22b5246",
+    "imageWidth": 600,
+    "imageHeight": 1398,
+    "viewportWidth": 300,
+    "documentWidth": 300,
+    "rootWidth": 260,
+    "tabsWidth": 236,
+    "tabsScrollWidth": 236,
+    "selected": "variables",
+    "rows": [
+      {
+        "id": "property-title",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-artist",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-memo",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-key",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-bpm",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-time",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-feel",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-pickup",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-tuning",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-measures_per_row",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-show_rhythm",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      }
+    ]
+  },
+  {
+    "name": "settings-300-ja-light",
+    "sha256": "e02833466988e5c641534d674cbb5ceb4767e772e3b95db5a4c16ed632166e41",
+    "imageWidth": 600,
+    "imageHeight": 1398,
+    "viewportWidth": 300,
+    "documentWidth": 300,
+    "rootWidth": 260,
+    "tabsWidth": 236,
+    "tabsScrollWidth": 236,
+    "selected": "settings",
+    "rows": [
+      {
+        "id": "property-title",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-artist",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-memo",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-key",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-bpm",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-time",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-feel",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-pickup",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-tuning",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-measures_per_row",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-show_rhythm",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      }
+    ]
+  },
+  {
+    "name": "progression-300-ja-light",
+    "sha256": "9bdc244396686e9b594c426c8763ebb681909cd7a877dcf979b32db2613a37ec",
+    "imageWidth": 600,
+    "imageHeight": 1398,
+    "viewportWidth": 300,
+    "documentWidth": 300,
+    "rootWidth": 260,
+    "tabsWidth": 236,
+    "tabsScrollWidth": 236,
+    "selected": "progression",
+    "rows": [
+      {
+        "id": "property-title",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-artist",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-memo",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-key",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-bpm",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-time",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-feel",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-pickup",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-tuning",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-measures_per_row",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-show_rhythm",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      }
+    ]
+  },
+  {
+    "name": "analysis-300-ja-light",
+    "sha256": "c067d42e373451548698f68ef82e43abf7f03483fda4a759668b85648c06dd36",
+    "imageWidth": 600,
+    "imageHeight": 1398,
+    "viewportWidth": 300,
+    "documentWidth": 300,
+    "rootWidth": 260,
+    "tabsWidth": 236,
+    "tabsScrollWidth": 236,
+    "selected": "analysis",
+    "rows": [
+      {
+        "id": "property-title",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-artist",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-memo",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-key",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-bpm",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-time",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-feel",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-pickup",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-tuning",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-measures_per_row",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-show_rhythm",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      }
+    ]
+  },
+  {
+    "name": "validation-error-300-ja-light",
+    "sha256": "328faa3ac4ba34e0d27e227df20cf78215c920aaedbd933eaf5e9f8199212f1a",
+    "imageWidth": 600,
+    "imageHeight": 1398,
+    "viewportWidth": 300,
+    "documentWidth": 300,
+    "rootWidth": 260,
+    "tabsWidth": 236,
+    "tabsScrollWidth": 236,
+    "selected": "document",
+    "rows": [
+      {
+        "id": "property-title",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-artist",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-memo",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-key",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-bpm",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-time",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-feel",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-pickup",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-tuning",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-measures_per_row",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      },
+      {
+        "id": "property-show_rhythm",
+        "label": {
+          "left": 43,
+          "right": 131
+        },
+        "control": {
+          "left": 131,
+          "right": 263
+        }
+      }
+    ]
+  },
+  {
+    "name": "properties-360-ja-light",
+    "sha256": "ed4892516e45f8e1abb3a879dfe540a98bf04d0d91a34282653f492f935ecc1b",
+    "imageWidth": 720,
+    "imageHeight": 1398,
+    "viewportWidth": 360,
+    "documentWidth": 360,
+    "rootWidth": 320,
+    "tabsWidth": 296,
+    "tabsScrollWidth": 296,
+    "selected": "document",
+    "rows": [
+      {
+        "id": "property-title",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "id": "property-artist",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "id": "property-memo",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "id": "property-key",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "id": "property-bpm",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "id": "property-time",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "id": "property-feel",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "id": "property-pickup",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "id": "property-tuning",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "id": "property-measures_per_row",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      },
+      {
+        "id": "property-show_rhythm",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 323
+        }
+      }
+    ]
+  },
+  {
+    "name": "properties-480-ja-light",
+    "sha256": "4f8e5340f65001b32aff66c53144394d2e1e68adbbbadaee112ca3a44bfca300",
+    "imageWidth": 960,
+    "imageHeight": 1398,
+    "viewportWidth": 480,
+    "documentWidth": 480,
+    "rootWidth": 440,
+    "tabsWidth": 416,
+    "tabsScrollWidth": 416,
+    "selected": "document",
+    "rows": [
+      {
+        "id": "property-title",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "id": "property-artist",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "id": "property-memo",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "id": "property-key",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "id": "property-bpm",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "id": "property-time",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "id": "property-feel",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "id": "property-pickup",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "id": "property-tuning",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "id": "property-measures_per_row",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      },
+      {
+        "id": "property-show_rhythm",
+        "label": {
+          "left": 43,
+          "right": 147
+        },
+        "control": {
+          "left": 147,
+          "right": 443
+        }
+      }
+    ]
+  },
+  {
+    "name": "analysis-empty-300-ja-light",
+    "sha256": "65efd251a7e2c3cb2688059f608505e815d55059a4bae303d144fe8ba48835af",
+    "imageWidth": 600,
+    "imageHeight": 1398,
+    "viewportWidth": 300,
+    "documentWidth": 300,
+    "rootWidth": 260,
+    "tabsWidth": 236,
+    "tabsScrollWidth": 236,
+    "selected": "analysis",
+    "rows": [
+      {
+        "id": "property-title",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-artist",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-memo",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-key",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-bpm",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-time",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-feel",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-pickup",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-tuning",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-measures_per_row",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      },
+      {
+        "id": "property-show_rhythm",
+        "label": {
+          "left": 0,
+          "right": 0
+        },
+        "control": {
+          "left": 0,
+          "right": 0
+        }
+      }
+    ]
+  }
+]

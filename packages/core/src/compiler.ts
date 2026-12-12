@@ -684,7 +684,7 @@ interface TabSourceGroup {
 }
 
 const DIRECTIVE_LINE_RE = /^(\s*@)([A-Za-z_]+)(\s*:)(.*)$/;
-const HEADER_LINE_RE = /^(title|artist|capo|tuning|key|original_key|tempo|bpm|memo|show_rhythm|rhythm|measures_per_row|bars_per_row|time|time_signature|meter|feel|pickup|expand_page_break_repeats|expand_page_break_repeat|expand_page_repeats|expand_page_repeat|(?:style_)?(?:chord_size|lyric_size|title_size|section_size|font_size)):\s*(.*)$/i;
+const HEADER_LINE_RE = /^(title|artist|capo|tuning|key|original_key|tempo|bpm|memo|show_rhythm|rhythm|measures_per_row|bars_per_row|time|time_signature|meter|feel|pickup|expand_page_break_repeats|expand_page_break_repeat|expand_page_repeats|expand_page_repeat|(?:style_)?(?:chord_size|lyric_size|title_size|section_size|font_size|text_size))\s*:\s*(.*)$/i;
 const SECTION_LABEL_RE = /^\[([^\]]+)\]$/;
 const MELODY_LINE_RE = /^(\s*mel:)(.*)$/i;
 const LYRICS_LINE_RE = /^(\s*lyr:)(.*)$/i;
@@ -1280,7 +1280,7 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
     // Headers
     const headerMatch = line.match(HEADER_LINE_RE);
     if (headerMatch) {
-      const key = headerMatch[1].toLowerCase().replace(/^style_/, '');
+      const key = headerMatch[1].toLowerCase().replace(/^style_/, '').replace(/^text_size$/, 'font_size');
       const parts = splitHeaderValue(headerMatch[2]);
       const valueStart = lineEnd - headerMatch[2].length;
       headerLines.push({ key: headerMatch[1].toLowerCase(), line: lineIdx, valueStart, valueEnd: valueStart + parts.source.length });

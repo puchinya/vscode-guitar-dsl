@@ -76,7 +76,7 @@ export type InspectorContext =
   | InspectorVariablesContext
   | InspectorProgressionContext;
 
-export type InspectorTopTab = 'document' | 'variables' | 'settings' | 'progression';
+export type InspectorTopTab = 'document' | 'variables' | 'settings' | 'progression' | 'analysis';
 export interface InspectorTopTabRequest {
   readonly tab: InspectorTopTab;
   readonly generation: number;
@@ -514,7 +514,7 @@ function isInspectorTopTabRequest(value: unknown): value is InspectorTopTabReque
   if (typeof value !== 'object' || value === null || !('command' in value)) return false;
   const message = value as Record<string, unknown>;
   return message.command === 'inspectorSelectTab'
-    && ['document', 'variables', 'settings', 'progression'].includes(String(message.tab))
+    && ['document', 'variables', 'settings', 'progression', 'analysis'].includes(String(message.tab))
     && Number.isSafeInteger(message.generation) && Number.isSafeInteger(message.documentVersion)
     && typeof message.documentUri === 'string' && message.documentUri.length > 0
     && (message.sessionGeneration === undefined || Number.isSafeInteger(message.sessionGeneration));
@@ -561,7 +561,8 @@ function isProgressionAudioAcknowledgement(message: unknown): message is Inspect
  */
 export function registerGuitarDslInspector(
   context: vscode.ExtensionContext,
-  locale: SupportedLocale
+  locale: SupportedLocale,
+  resolveActiveDocument?: () => InspectorActiveDocument | undefined
 ): GuitarDslInspectorController {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const vscodeApi = require('vscode') as typeof import('vscode');
@@ -573,12 +574,12 @@ export function registerGuitarDslInspector(
   const view = new GuitarDslInspectorView(locale, context.extensionUri);
   const controller = new GuitarDslInspectorController(
     view,
-    () => {
+    resolveActiveDocument ?? (() => {
       const document = vscodeApi.window.activeTextEditor?.document;
       return isGuitarDslDocument(document)
         ? { uri: document.uri.toString(), version: document.version }
         : undefined;
-    },
+    }),
     async () => {
       await vscodeApi.commands.executeCommand(INSPECTOR_VIEW_CONTAINER_COMMAND);
       return vscodeApi.commands.executeCommand(INSPECTOR_VIEW_FOCUS_COMMAND);

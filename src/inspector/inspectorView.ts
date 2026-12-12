@@ -1,5 +1,8 @@
 import * as vscode from 'vscode';
+import { parseGuitarDsl, type ParsedScore } from '@guitardsl/core/compiler';
 import { getMessages, getScoreSettingsEditorMessages, type SupportedLocale } from '../i18n';
+import { buildScoreAnalysis } from '@guitardsl/core/scoreAnalysis';
+import { buildScoreProperties, planScorePropertyEdit, SCORE_PROPERTY_DEFINITIONS, type ScorePropertyEditRequest } from '@guitardsl/core/scoreProperties';
 import { renderSurfaceShell, VSCodeSurfaceHost } from '../adapters/vscodeSurface';
 import type { InspectorContext, InspectorPresentation } from './inspectorController';
 import type { InspectorSnapshot, InspectorIdentity, SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
@@ -27,6 +30,7 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
   private onViewDisposed: () => void = () => {};
   private surfaceHost: VSCodeSurfaceHost | undefined;
   private activeTab: InspectorSnapshot['activeTab'] = 'document';
+  private propertyError: { uri: string; version: number; id: string; message: string } | undefined;
   private shellInitialized = false;
 
   constructor(private readonly locale: SupportedLocale, private readonly extensionUri: vscode.Uri) {}
@@ -144,20 +148,27 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
     };
     const status = context.kind === 'document' ? messages.inspectorDocumentStatus
       : context.kind === 'progression' ? messages.uiProgressionTitle
-        : context.kind === 'variables' ? messages.inspectorVariablesTitle
+        : context.kind === 'variables' ? (this.locale === 'ja' ? 'パターン' : 'Patterns')
           : context.kind === 'settings' ? context.status : messages.inspectorEmptyStatus;
     const description = context.kind === 'document' ? messages.inspectorDocumentDescription
       : context.kind === 'progression' ? messages.uiProgressionDescription
         : context.kind === 'variables' ? messages.inspectorVariablesDescription
           : context.kind === 'settings' ? context.description : messages.inspectorEmptyDescription;
-    const snapshotContext = makeContextSnapshot(context, status, description, this.locale);
-    const availableTabs: InspectorSnapshot['availableTabs'] = ['document', 'variables', 'settings', 'progression'];
+    const availableTabs: InspectorSnapshot['availableTabs'] = ['document', 'variables', 'settings', 'progression', 'analysis'];
     const disabledTabs: NonNullable<InspectorSnapshot['disabledTabs']> = [
-      ...(context.kind === 'empty' ? ['document', 'variables', 'settings'] as const : []),
+      ...(context.kind === 'empty' ? ['document', 'variables', 'settings', 'analysis'] as const : []),
       ...(!this.getProgressionTabAvailable() && context.kind !== 'progression' ? ['progression'] as const : [])
     ];
     this.activeTab = context.kind === 'variables' ? 'variables' : context.kind === 'settings' ? 'settings'
       : context.kind === 'progression' ? 'progression' : context.kind === 'empty' ? 'document' : this.activeTab;
+    const sourceDocument = context.kind === 'document'
+      ? vscode.workspace.textDocuments.find(item => item.uri.toString() === context.uri && item.version === context.version)
+      : undefined;
+    const source = sourceDocument?.getText() ?? '';
+    const parsedScore = sourceDocument ? parseGuitarDsl(source) : undefined;
+    const snapshotContext = context.kind === 'document' && this.activeTab === 'analysis'
+      ? makeAnalysisSnapshot(parsedScore ?? parseGuitarDsl(source), source, status, description, this.locale)
+      : makeContextSnapshot(context, status, description, this.locale, sourceDocument, parsedScore, this.propertyError);
     const snapshot = {
       surface: 'inspector', identity, locale: this.locale, activeTab: this.activeTab, availableTabs, disabledTabs,
       context: snapshotContext, labels: inspectorLabels(messages, this.locale),
@@ -189,6 +200,57 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
     const base = { generation: this.generation, documentUri: uri, documentVersion: version,
       sessionUri: uri, sessionVersion: version, ...(sessionGeneration === undefined ? {} : { sessionGeneration }) };
     const payload = action.payload ?? {};
+    if (action.command === 'properties.commit') {
+      const request = payload.request as ScorePropertyEditRequest | undefined;
+      if (context.kind !== 'document' || this.activeTab !== 'document' || !request
+        || !SCORE_PROPERTY_DEFINITIONS.some(definition => definition.id === request.key)
+        || (request.kind !== 'set' && request.kind !== 'reset')
+        || (request.kind === 'set' && typeof request.value !== 'string')) return;
+      if (typeof payload.expectedValue !== 'string' || typeof payload.expectedDefined !== 'boolean') return;
+      const document = vscode.workspace.textDocuments.find(item => item.uri.toString() === uri);
+      if (!document || document.version !== version) return;
+      const source = document.getText();
+      const score = parseGuitarDsl(source);
+      const expectedProperty = buildScoreProperties(source, score).find(item => item.id === request.key);
+      if (!expectedProperty || expectedProperty.value !== payload.expectedValue || expectedProperty.defined !== payload.expectedDefined) {
+        this.propertyError = { uri, version, id: request.key, message: this.locale === 'ja' ? 'ソースが更新されたため、もう一度入力してください。' : 'The source changed; edit this value again.' };
+        this.postCurrentContext();
+        return;
+      }
+      const expectedSource = source;
+      const result = planScorePropertyEdit(source, score, request);
+      if (!result.ok) {
+        this.propertyError = { uri, version, id: request.key, message: scorePropertyErrorMessage(result.code, this.locale) };
+        this.postCurrentContext();
+        return;
+      }
+      if (result.resultingSource === source) {
+        this.propertyError = undefined;
+        return;
+      }
+      if (document.version !== version || document.getText() !== expectedSource) return;
+      let prefix = 0;
+      while (prefix < source.length && prefix < result.resultingSource.length && source[prefix] === result.resultingSource[prefix]) prefix++;
+      let suffix = 0;
+      while (suffix < source.length - prefix && suffix < result.resultingSource.length - prefix
+        && source[source.length - 1 - suffix] === result.resultingSource[result.resultingSource.length - 1 - suffix]) suffix++;
+      const workspaceEdit = new vscode.WorkspaceEdit();
+      workspaceEdit.replace(document.uri,
+        new vscode.Range(document.positionAt(prefix), document.positionAt(source.length - suffix)),
+        result.resultingSource.slice(prefix, result.resultingSource.length - suffix));
+      this.propertyError = undefined;
+      const applied = await vscode.workspace.applyEdit(workspaceEdit);
+      if (!applied) {
+        this.propertyError = { uri, version, id: request.key, message: this.locale === 'ja' ? '変更を文書へ適用できませんでした。' : 'The edit could not be applied to the document.' };
+        this.postCurrentContext();
+      }
+      return;
+    }
+    if (action.command === 'properties.openCapo' && context.kind === 'document' && this.activeTab === 'document') {
+      this.activeTab = 'settings';
+      await this.handleMessage({ ...base, command: 'inspectorSelectTab', tab: 'settings' });
+      return;
+    }
     if (action.command === 'variables.apply' && context.kind === 'variables') {
       const draft = variablesDraftFromOperation(payload.operation);
       if (!draft) return;
@@ -199,7 +261,7 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
     }
     let message: Record<string, unknown> | undefined;
     if (action.command === 'inspector.tab' && typeof payload.tab === 'string'
-      && ['document', 'variables', 'settings', 'progression'].includes(payload.tab)) {
+      && ['document', 'variables', 'settings', 'progression', 'analysis'].includes(payload.tab)) {
       this.activeTab = payload.tab as InspectorSnapshot['activeTab'];
       message = { ...base, command: 'inspectorSelectTab', tab: payload.tab };
     } else if (action.command.startsWith('variables.') && context.kind === 'variables') {
@@ -307,11 +369,47 @@ function isSurfaceMessage(message: unknown): message is Record<string, unknown> 
     && ['surfaceReady', 'snapshotApplied', 'action'].includes(String((message as Record<string, unknown>).type));
 }
 
-function makeContextSnapshot(context: InspectorContext, status: string, description: string, locale: SupportedLocale): InspectorSnapshot['context'] {
+function scorePropertyErrorMessage(code: string, locale: SupportedLocale): string {
+  const ja = locale === 'ja';
+  switch (code) {
+    case 'invalidValue': return ja ? '入力値が無効です。対応する形式を確認してください。' : 'Invalid value. Check the supported format.';
+    case 'invalidProperty': return ja ? 'この項目は直接編集できません。' : 'This property cannot be edited directly.';
+    case 'duplicateHeader': return ja ? '同じ項目のヘッダーが複数あります。ソースで整理してください。' : 'Multiple headers define this property. Resolve them in the source.';
+    case 'headerInsideBody': return ja ? '対象のヘッダーが楽譜本文内にあります。ソースで修正してください。' : 'The matching header is inside the score body. Fix it in the source.';
+    case 'postconditionFailed': return ja ? '変更後の値を確認できませんでした。ソースを確認してください。' : 'The edited value could not be verified. Check the source.';
+    case 'staleSource': return ja ? '文書が更新されたため変更を適用できませんでした。' : 'The document changed before the edit could be applied.';
+    default: return ja ? '変更を適用できませんでした。' : 'The change could not be applied.';
+  }
+}
+
+function makeContextSnapshot(
+  context: InspectorContext,
+  status: string,
+  description: string,
+  locale: SupportedLocale,
+  sourceDocument?: vscode.TextDocument,
+  parsedScore?: ParsedScore,
+  propertyError?: { uri: string; version: number; id: string; message: string }
+): InspectorSnapshot['context'] {
   const messages = getMessages(locale);
   const settingsMessages = getScoreSettingsEditorMessages(locale);
   if (context.kind === 'empty') return { kind: 'empty', status, description };
-  if (context.kind === 'document') return { kind: 'document', status, description, values: [] };
+  if (context.kind === 'document') {
+    const source = sourceDocument?.getText() ?? '';
+    const propertyLabels = propertyLabelMap(locale);
+    return {
+      kind: 'document', status, description, values: [],
+      properties: buildScoreProperties(source, parsedScore ?? parseGuitarDsl(source)).map(property => ({
+        ...property, label: propertyLabels[`property.${property.id}`] ?? property.id,
+        options: property.options?.map(value => ({ value, label: propertyOptionLabel(property.id, value, locale) })),
+        ...(propertyError?.uri === context.uri && propertyError.version === context.version && propertyError.id === property.id
+          ? { error: propertyError.message } : property.invalid ? { error: propertyLabels.propertyValidationError } : {})
+      })),
+      fileName: sourceDocument?.uri.path.split('/').filter(Boolean).pop() ?? '—',
+      saveLocation: sourceDocument ? sourceDocument.uri.scheme === 'file'
+        ? vscode.workspace.asRelativePath(sourceDocument.uri, false) : sourceDocument.uri.scheme : '—'
+    };
+  }
   if (context.kind === 'variables') return {
     kind: 'variables', status, description, draftRevision: context.draftRevision,
     ...(context.selectedName ? { selectedName: context.selectedName } : {}),
@@ -321,6 +419,7 @@ function makeContextSnapshot(context: InspectorContext, status: string, descript
     variables: context.definitions.map(item => ({
       name: item.name, value: item.value, line: item.line, nameStartCol: item.nameStartCol, nameEndCol: item.nameEndCol,
       valid: item.valid, duplicate: item.duplicate, allowedContexts: item.allowedContexts,
+      patternKind: classifyPatternKind(item.allowedContexts),
       usageCount: item.usageLocations.length,
       directReferences: item.directReferences.map(reference => ({ line: reference.line, startCol: reference.startCol,
         endCol: reference.endCol, kind: reference.kind, ...(reference.via ? { via: reference.via } : {}),
@@ -373,13 +472,107 @@ function makeContextSnapshot(context: InspectorContext, status: string, descript
     details: { ...model, candidates } };
 }
 
+function makeAnalysisSnapshot(score: ParsedScore, source: string, status: string, description: string, locale: SupportedLocale): InspectorSnapshot['context'] {
+  const result = buildScoreAnalysis(score, source);
+  const ja = locale === 'ja';
+  const metricLabels: Record<string, string> = {
+    notationMeasures: ja ? '記譜小節数' : 'Notation measures',
+    performanceMeasures: ja ? '演奏小節数' : 'Performance measures',
+    chordTypes: ja ? '使用コード種類数' : 'Chord types',
+    duration: ja ? '演奏時間' : 'Duration'
+  };
+  return {
+    kind: 'analysis',
+    status: ja ? '分析' : 'Analysis',
+    description,
+    groups: [
+      { id: 'metrics', label: ja ? '統計情報' : 'Statistics', metrics: result.metrics.map(metric => ({ ...metric, ...(metric.reason ? { reason: analysisReasonLabel(metric.reason, locale) } : {}), label: metricLabels[metric.id] ?? metric.id })) },
+      { id: 'playability', label: ja ? '弾きやすさ' : 'Playability',
+        ...(result.playability ? { playability: result.playability } : {}), ...(result.playabilityReason ? { reason: analysisReasonLabel(result.playabilityReason, locale) } : {}) },
+      { id: 'frequency', label: ja ? 'コード使用頻度（記譜上）' : 'Chord frequency (notation)',
+        frequencies: result.chordFrequencies.map(item => ({ key: item.key, name: item.label ? `${item.name}@${item.label}` : item.name, count: item.count })) },
+      { id: 'sections', label: ja ? '楽曲構成' : 'Song structure', sections: result.sections }
+    ]
+  };
+}
+
+function analysisReasonLabel(reason: string, locale: SupportedLocale): string {
+  if (locale !== 'ja') return reason;
+  return ({
+    'Invalid play order': '再生順序が無効です',
+    'Tempo cannot be resolved': 'テンポを解決できません',
+    'No chords are used.': 'コードがありません',
+    'The score or capo is invalid.': '譜面またはカポの指定が無効です'
+  } as Record<string, string>)[reason] ?? reason;
+}
+
+function classifyPatternKind(contexts: readonly string[]): 'rhythm' | 'melody' | 'tab' | 'combined' | 'unknown' {
+  const known = new Set(['measure', 'rhythm', 'melody', 'tab']);
+  if (contexts.length === 0 || contexts.some(value => !known.has(value))) return 'unknown';
+  const normalized = new Set(contexts.map(value => value === 'measure' ? 'rhythm' : value));
+  if (normalized.size > 1) return 'combined';
+  const value = [...normalized][0];
+  return value === 'rhythm' || value === 'melody' || value === 'tab' ? value : 'unknown';
+}
+
+function propertyLabelMap(locale: SupportedLocale): Record<string, string> {
+  const ja = locale === 'ja';
+  return {
+    propertySong: ja ? '楽曲情報' : 'Song information',
+    propertyMusic: ja ? '音楽設定' : 'Music settings',
+    propertyLayout: ja ? '楽譜レイアウト' : 'Score layout',
+    propertyFonts: ja ? 'フォントサイズ' : 'Font sizes',
+    propertyFile: ja ? 'ファイル情報' : 'File information',
+    'property.title': ja ? '曲名' : 'Title', 'property.artist': ja ? 'アーティスト' : 'Artist',
+    'property.memo': ja ? 'メモ' : 'Memo', 'property.key': ja ? 'キー（冒頭）' : 'Key (opening)',
+    'property.bpm': ja ? 'テンポ（BPM）' : 'Tempo (BPM)', 'property.time': ja ? '拍子（冒頭）' : 'Meter (opening)',
+    'property.feel': ja ? 'フィール' : 'Feel', 'property.pickup': ja ? '弱起' : 'Pickup',
+    'property.capo': ja ? 'カポ' : 'Capo', 'property.tuning': ja ? 'チューニング' : 'Tuning',
+    'property.measures_per_row': ja ? '段あたり小節数' : 'Measures per row',
+    'property.show_rhythm': ja ? 'リズム譜表' : 'Rhythm staff',
+    'property.style_font_size': ja ? '本文' : 'Body', 'property.style_title_size': ja ? 'タイトル' : 'Title',
+    'property.style_chord_size': ja ? 'コード' : 'Chord', 'property.style_lyric_size': ja ? '歌詞' : 'Lyrics',
+    'property.style_section_size': ja ? 'セクション' : 'Section',
+    propertyShow: ja ? '表示' : 'Show', propertyCustom: ja ? 'カスタム…' : 'Custom…',
+    propertyUnspecified: ja ? '指定なし' : 'Unspecified', propertyReset: ja ? '指定を解除' : 'Reset',
+    propertyDefault: ja ? '既定値' : 'Default value',
+    propertyValidationError: ja ? '入力値が無効です。対応する形式を確認してください。' : 'Invalid value. Check the supported format.',
+    propertyTransform: ja ? '変換' : 'Transform', propertyOpenTransform: ja ? '変換を開く' : 'Open Transform',
+    propertyFileName: ja ? 'ファイル名' : 'File name', propertySaveLocation: ja ? '保存場所' : 'Save location',
+    analysisStatistics: ja ? '統計情報' : 'Statistics', analysisPlayability: ja ? '弾きやすさ' : 'Playability',
+    analysisChordFrequency: ja ? 'コード使用頻度（記譜上）' : 'Chord frequency (notation)',
+    analysisSongStructure: ja ? '楽曲構成' : 'Song structure',
+    analysisRecommendedCapo: ja ? '推奨カポ' : 'Recommended capo',
+    analysisOpenTransform: ja ? 'カポ変換を開く' : 'Open capo transform',
+    analysisUnavailable: ja ? '算出できません' : 'Unavailable',
+    analysisNoChords: ja ? 'コードがありません' : 'No chords are used',
+    analysisNoSections: ja ? '明示されたセクションはありません' : 'No explicit sections',
+    'playability.veryEasy': ja ? 'とても簡単' : 'Very easy',
+    'playability.easy': ja ? '簡単' : 'Easy', 'playability.moderate': ja ? '普通' : 'Moderate',
+    'playability.hard': ja ? '難しい' : 'Hard', 'playability.veryHard': ja ? 'とても難しい' : 'Very hard',
+    patternName: ja ? '名前' : 'Name', patternType: ja ? '種類' : 'Type', patternUse: ja ? '使用' : 'Use',
+    'patternKind.rhythm': ja ? 'リズム' : 'Rhythm', 'patternKind.melody': ja ? 'メロディ' : 'Melody',
+    'patternKind.tab': 'TAB', 'patternKind.combined': ja ? '複合' : 'Combined', 'patternKind.unknown': ja ? '不明' : 'Unknown'
+  };
+}
+
+function propertyOptionLabel(id: string, value: string, locale: SupportedLocale): string {
+  const ja = locale === 'ja';
+  if (id === 'feel') return ({ straight: ja ? 'ストレート' : 'Straight', swing: 'Swing', shuffle: 'Shuffle' } as Record<string, string>)[value] ?? value;
+  if (id === 'pickup' && value === '') return ja ? 'なし' : 'None';
+  if (id === 'tuning') return value;
+  return value;
+}
+
 function inspectorLabels(messages: ReturnType<typeof getMessages>, locale: SupportedLocale): Readonly<Record<string, string>> {
   const settings = getScoreSettingsEditorMessages(locale);
+  const ja = locale === 'ja';
   return {
-    document: messages.inspectorTabDocument, variables: messages.inspectorTabVariables,
-    settings: messages.inspectorTabSettings, progression: messages.inspectorTabProgression,
-    documentCompact: messages.inspectorTabDocumentCompact, variablesCompact: messages.inspectorTabVariablesCompact,
-    settingsCompact: messages.inspectorTabSettingsCompact, progressionCompact: messages.inspectorTabProgressionCompact,
+    ...propertyLabelMap(locale),
+    document: ja ? 'プロパティ' : 'Properties', variables: ja ? 'パターン' : 'Patterns',
+    settings: ja ? '変換' : 'Transform', progression: ja ? 'コード進行' : 'Progression', analysis: ja ? '分析' : 'Analysis',
+    documentCompact: ja ? '属性' : 'Props', variablesCompact: ja ? 'パターン' : 'Patterns',
+    settingsCompact: ja ? '変換' : 'Xform', progressionCompact: ja ? '進行' : 'Chords', analysisCompact: ja ? '分析' : 'Analysis',
     heading: messages.inspectorHeading, inspectorTablistLabel: messages.inspectorTablistLabel,
     progressionTitle: messages.uiProgressionTitle, lengthPrompt: messages.progressionLengthPrompt,
     lengthFour: messages.progressionLengthFour, lengthEight: messages.progressionLengthEight,

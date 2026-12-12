@@ -1,5 +1,5 @@
 export type SurfaceKind = 'preview' | 'inspector' | 'chord';
-export type InspectorTabId = 'document' | 'variables' | 'settings' | 'progression';
+export type InspectorTabId = 'document' | 'variables' | 'settings' | 'progression' | 'analysis';
 
 export interface PreviewIdentity {
   readonly surface: 'preview';
@@ -85,9 +85,40 @@ export interface PreviewSnapshot extends SurfaceSnapshotBase {
   readonly preferences?: Partial<PreviewPreferences>;
 }
 
+export interface InspectorPropertySnapshot {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+  readonly defaultValue: string;
+  readonly defined: boolean;
+  readonly control: 'text' | 'number' | 'select' | 'checkbox';
+  readonly options?: readonly { readonly value: string; readonly label: string }[];
+  readonly readOnly?: boolean;
+  readonly invalid?: boolean;
+  readonly error?: string;
+}
+
+export interface InspectorAnalysisMetricSnapshot {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+  readonly reason?: string;
+}
+
+export interface InspectorAnalysisGroupSnapshot {
+  readonly id: string;
+  readonly label: string;
+  readonly metrics?: readonly InspectorAnalysisMetricSnapshot[];
+  readonly frequencies?: readonly { readonly key: string; readonly name: string; readonly count: number }[];
+  readonly sections?: readonly { readonly name: string; readonly startMeasure: number; readonly endMeasure: number }[];
+  readonly playability?: { readonly score: number; readonly level: string; readonly recommendedCapo?: number };
+  readonly reason?: string;
+}
+
 export type InspectorContextSnapshot =
   | { readonly kind: 'empty'; readonly status: string; readonly description: string }
-  | { readonly kind: 'document'; readonly status: string; readonly description: string; readonly values: readonly { label: string; value: string }[]; readonly actions?: readonly { id: string; label: string }[] }
+  | { readonly kind: 'document'; readonly status: string; readonly description: string; readonly values: readonly { label: string; value: string }[]; readonly properties?: readonly InspectorPropertySnapshot[]; readonly fileName?: string; readonly saveLocation?: string; readonly actions?: readonly { id: string; label: string }[]; readonly error?: string }
+  | { readonly kind: 'analysis'; readonly status: string; readonly description: string; readonly groups: readonly InspectorAnalysisGroupSnapshot[] }
   | { readonly kind: 'variables'; readonly status: string; readonly description: string; readonly variables: readonly VariableDefinitionSnapshot[]; readonly draftRevision: number; readonly selectedName?: string; readonly requiresReferenceChoice?: boolean; readonly referenceSelection?: string; readonly error?: string }
   | { readonly kind: 'settings'; readonly status: string; readonly description: string; readonly sections: readonly { id: string; label: string; fields: readonly { id: string; label: string; value: string | boolean; options?: readonly { value: string; label: string }[] }[] }[]; readonly details?: Readonly<Record<string, unknown>> }
   | { readonly kind: 'progression'; readonly status: string; readonly description: string; readonly bars: number; readonly operation: 'replace' | 'append'; readonly candidates: readonly { id: string; label: string; detail?: string }[]; readonly selectedCandidateId?: string; readonly auditionMode?: string; readonly side?: 'A' | 'B'; readonly speed?: number; readonly error?: string; readonly audioStatus?: string; readonly busy?: boolean };
@@ -110,6 +141,7 @@ export interface VariableDefinitionSnapshot {
   readonly valid: boolean;
   readonly duplicate?: boolean;
   readonly allowedContexts: readonly string[];
+  readonly patternKind?: 'rhythm' | 'melody' | 'tab' | 'combined' | 'unknown';
   readonly usageCount: number;
   readonly directReferences?: readonly VariableReferenceSnapshot[];
   readonly references: readonly VariableReferenceSnapshot[];
