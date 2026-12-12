@@ -111,6 +111,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .inspector-tabs button { white-space: nowrap; padding: 7px 8px; }
 .shared-inspector-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 0 0 12px; padding: 0; overflow: hidden; border-bottom: 1px solid #dfe2e7; }
 .shared-inspector-tabs button { display: flex; align-items: center; justify-content: center; width: 100%; min-width: 0; min-height: 34px; padding: 8px 3px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: #68717f; white-space: nowrap; }
+.shared-inspector-tabs .inspector-tab-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; }
 .shared-inspector-tabs button[aria-selected="true"] { border-bottom-color: #4657c4; color: #3444b8; background: transparent; font-weight: 600; }
 .inspector-tab-label-compact { display: none; }
 @container (max-width: 300px) {

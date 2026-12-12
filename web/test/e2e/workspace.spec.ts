@@ -10300,6 +10300,16 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
   const propertiesTab = page.locator('#inspector-tab-document');
   await propertiesTab.click();
   await expect(propertiesTab).toHaveAttribute('aria-selected', 'true');
+  const inspectorIconStyles = await page.locator('#inspector-context-tabs .inspector-tab-icon').evaluateAll(icons => icons.map(icon => {
+    const style = getComputedStyle(icon);
+    return { width: style.width, height: style.height, fill: style.fill, strokeWidth: style.strokeWidth,
+      linecap: style.strokeLinecap, linejoin: style.strokeLinejoin, display: style.display };
+  }));
+  expect(inspectorIconStyles).toHaveLength(5);
+  for (const style of inspectorIconStyles) {
+    expect(style).toEqual({ width: '16px', height: '16px', fill: 'none', strokeWidth: '1.35px',
+      linecap: 'round', linejoin: 'round', display: 'block' });
+  }
   const title = page.locator('#property-title');
   await expect(title).toHaveValue('Before');
   await expect(page.locator('#property-feel')).toHaveAttribute('aria-describedby', 'property-default-feel');
