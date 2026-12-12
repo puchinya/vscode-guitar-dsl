@@ -1,0 +1,265 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1004" height="866" viewBox="0 0 1004 866" role="img" aria-labelledby="title desc" font-family="Noto Sans CJK JP, Yu Gothic, sans-serif"><title id="title">Issue #212 Inspector GUI design dark</title><desc id="desc">300px Inspector mockups for Properties, Patterns and Analysis. Transform and Progression retain existing UI.</desc>
+<rect x="0" y="0" width="1004" height="866" rx="0" fill="#171717"/>
+<text x="24" y="32" fill="#cccccc" font-size="21" font-weight="600" text-anchor="start">GuitarDSL  /  Inspector GUI design</text>
+<text x="24" y="54" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">Issue #212 · 300 CSS px / 日本語 · Dark · 静的デザイン案</text>
+<text x="24" y="79" fill="#cccccc" font-size="13" font-weight="600" text-anchor="start">01  プロパティ</text>
+<rect x="24" y="86" width="300" height="672" rx="0" fill="#252526" stroke="#3c3c3c"/>
+<text x="36" y="109" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">インスペクタ</text>
+<text x="310" y="109" fill="#cccccc" font-size="17" font-weight="400" text-anchor="end">⋯</text>
+<path d="M24 121 L324 121" stroke="#3c3c3c" fill="none"/>
+<path transform="translate(55.6 129)" d="M2 4H14 M5 2V6 M2 8H14 M11 6V10 M2 12H14 M7 10V14" fill="none" stroke="#cccccc" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="63.6" y="159" fill="#cccccc" font-size="11" font-weight="600" text-anchor="middle">属性</text>
+<rect x="36.0" y="166" width="55.2" height="2" rx="0" fill="#3794ff"/>
+<path transform="translate(110.80000000000001 129)" d="M2 5L8 2L14 5L8 8Z M2 8L8 11L14 8 M2 11L8 14L14 11" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="118.80000000000001" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">パターン</text>
+<path transform="translate(166.0 129)" d="M2 5H14 M10 1L14 5L10 9 M14 11H2 M6 7L2 11L6 15" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="174.0" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">変換</text>
+<path transform="translate(221.20000000000002 129)" d="M6 12V3L13 2V10 M6 12C6 14 2 15 2 12S6 9 6 12 M13 10C13 12 9 13 9 10S13 7 13 10" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="229.20000000000002" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">進行</text>
+<path transform="translate(276.4 129)" d="M2 14V9H5V14 M7 14V5H10V14 M12 14V1H15V14" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="284.4" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">分析</text>
+<path d="M36 168 L312 168" stroke="#3c3c3c" fill="none"/>
+<text x="352" y="79" fill="#cccccc" font-size="13" font-weight="600" text-anchor="start">02  パターン</text>
+<rect x="352" y="86" width="300" height="672" rx="0" fill="#252526" stroke="#3c3c3c"/>
+<text x="364" y="109" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">インスペクタ</text>
+<text x="638" y="109" fill="#cccccc" font-size="17" font-weight="400" text-anchor="end">⋯</text>
+<path d="M352 121 L652 121" stroke="#3c3c3c" fill="none"/>
+<path transform="translate(383.6 129)" d="M2 4H14 M5 2V6 M2 8H14 M11 6V10 M2 12H14 M7 10V14" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="391.6" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">属性</text>
+<path transform="translate(438.8 129)" d="M2 5L8 2L14 5L8 8Z M2 8L8 11L14 8 M2 11L8 14L14 11" fill="none" stroke="#cccccc" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="446.8" y="159" fill="#cccccc" font-size="11" font-weight="600" text-anchor="middle">パターン</text>
+<rect x="419.2" y="166" width="55.2" height="2" rx="0" fill="#3794ff"/>
+<path transform="translate(494.0 129)" d="M2 5H14 M10 1L14 5L10 9 M14 11H2 M6 7L2 11L6 15" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="502.0" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">変換</text>
+<path transform="translate(549.2 129)" d="M6 12V3L13 2V10 M6 12C6 14 2 15 2 12S6 9 6 12 M13 10C13 12 9 13 9 10S13 7 13 10" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="557.2" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">進行</text>
+<path transform="translate(604.4 129)" d="M2 14V9H5V14 M7 14V5H10V14 M12 14V1H15V14" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="612.4" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">分析</text>
+<path d="M364 168 L640 168" stroke="#3c3c3c" fill="none"/>
+<text x="680" y="79" fill="#cccccc" font-size="13" font-weight="600" text-anchor="start">03  分析</text>
+<rect x="680" y="86" width="300" height="672" rx="0" fill="#252526" stroke="#3c3c3c"/>
+<text x="692" y="109" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">インスペクタ</text>
+<text x="966" y="109" fill="#cccccc" font-size="17" font-weight="400" text-anchor="end">⋯</text>
+<path d="M680 121 L980 121" stroke="#3c3c3c" fill="none"/>
+<path transform="translate(711.6 129)" d="M2 4H14 M5 2V6 M2 8H14 M11 6V10 M2 12H14 M7 10V14" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="719.6" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">属性</text>
+<path transform="translate(766.8 129)" d="M2 5L8 2L14 5L8 8Z M2 8L8 11L14 8 M2 11L8 14L14 11" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="774.8" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">パターン</text>
+<path transform="translate(822.0 129)" d="M2 5H14 M10 1L14 5L10 9 M14 11H2 M6 7L2 11L6 15" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="830.0" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">変換</text>
+<path transform="translate(877.2 129)" d="M6 12V3L13 2V10 M6 12C6 14 2 15 2 12S6 9 6 12 M13 10C13 12 9 13 9 10S13 7 13 10" fill="none" stroke="#a0a0a0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="885.2" y="159" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="middle">進行</text>
+<path transform="translate(932.4 129)" d="M2 14V9H5V14 M7 14V5H10V14 M12 14V1H15V14" fill="none" stroke="#cccccc" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="940.4" y="159" fill="#cccccc" font-size="11" font-weight="600" text-anchor="middle">分析</text>
+<rect x="912.8" y="166" width="55.2" height="2" rx="0" fill="#3794ff"/>
+<path d="M692 168 L968 168" stroke="#3c3c3c" fill="none"/>
+<rect x="25" y="180" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M35 190 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="49" y="197" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">楽曲情報</text>
+<path d="M25 205 L323 205" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="225" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">曲名</text>
+<rect x="140" y="208" width="158" height="24" rx="2" fill="#313131" stroke="#3794ff"/>
+<text x="147" y="224" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">風のコンパス</text>
+<path d="M316 215 a5 5 0 1 0 1 7 M307 214 v5 h5" stroke="#a0a0a0" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M36 234 L312 234" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="253" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">アーティスト</text>
+<rect x="140" y="236" width="158" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="147" y="252" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">GuitarDSL Original</text>
+<path d="M316 243 a5 5 0 1 0 1 7 M307 242 v5 h5" stroke="#a0a0a0" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M36 262 L312 262" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="281" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">メモ</text>
+<rect x="140" y="264" width="158" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="147" y="280" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">軽快な8ビート</text>
+<path d="M316 271 a5 5 0 1 0 1 7 M307 270 v5 h5" stroke="#a0a0a0" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M36 290 L312 290" stroke="#3c3c3c" fill="none"/>
+<rect x="25" y="290" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M35 300 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="49" y="307" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">音楽設定</text>
+<path d="M25 315 L323 315" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="335" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">キー（冒頭）</text>
+<rect x="140" y="318" width="158" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="147" y="334" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">C</text>
+<path d="M282 326 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<path d="M316 325 a5 5 0 1 0 1 7 M307 324 v5 h5" stroke="#a0a0a0" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M36 344 L312 344" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="363" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">テンポ（BPM）</text>
+<rect x="140" y="346" width="158" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="147" y="362" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">104</text>
+<path d="M316 353 a5 5 0 1 0 1 7 M307 352 v5 h5" stroke="#a0a0a0" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M36 372 L312 372" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="391" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">拍子（冒頭）</text>
+<rect x="140" y="374" width="158" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="147" y="390" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">4/4</text>
+<path d="M282 382 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<path d="M316 381 a5 5 0 1 0 1 7 M307 380 v5 h5" stroke="#a0a0a0" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M36 400 L312 400" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="419" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">フィール</text>
+<rect x="140" y="402" width="158" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="147" y="418" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">Straight</text>
+<path d="M282 410 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<path d="M316 409 a5 5 0 1 0 1 7 M307 408 v5 h5" stroke="#a0a0a0" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M36 428 L312 428" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="447" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">弱起</text>
+<rect x="140" y="430" width="158" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="147" y="446" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">なし</text>
+<path d="M282 438 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<path d="M316 437 a5 5 0 1 0 1 7 M307 436 v5 h5" stroke="#a0a0a0" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M36 456 L312 456" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="475" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">カポ</text>
+<text x="145" y="475" fill="#3794ff" font-size="12" font-weight="400" text-anchor="start">0 → 変換</text>
+<text x="307" y="475" fill="#3794ff" font-size="16" font-weight="400" text-anchor="end">›</text>
+<path d="M36 484 L312 484" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="503" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">チューニング</text>
+<rect x="140" y="486" width="158" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="147" y="502" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">Standard</text>
+<path d="M282 494 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<path d="M316 493 a5 5 0 1 0 1 7 M307 492 v5 h5" stroke="#a0a0a0" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M36 512 L312 512" stroke="#3c3c3c" fill="none"/>
+<rect x="25" y="512" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M35 522 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="49" y="529" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">楽譜レイアウト</text>
+<path d="M25 537 L323 537" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="557" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">段あたり小節数</text>
+<rect x="140" y="540" width="158" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="147" y="556" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">4</text>
+<path d="M282 548 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<path d="M316 547 a5 5 0 1 0 1 7 M307 546 v5 h5" stroke="#a0a0a0" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M36 566 L312 566" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="585" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">リズム譜表</text>
+<rect x="140" y="571" width="17" height="17" rx="2" fill="#0e639c"/>
+<text x="148.5" y="584" fill="#ffffff" font-size="13" font-weight="600" text-anchor="middle">✓</text>
+<text x="164" y="585" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">表示</text>
+<path d="M36 594 L312 594" stroke="#3c3c3c" fill="none"/>
+<rect x="25" y="594" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M35 604 l4 4 l-4 4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="49" y="611" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">フォントサイズ</text>
+<path d="M25 619 L323 619" stroke="#3c3c3c" fill="none"/>
+<rect x="25" y="619" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M35 629 l4 4 l-4 4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="49" y="636" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">ファイル情報</text>
+<path d="M25 644 L323 644" stroke="#3c3c3c" fill="none"/>
+<text x="36" y="664" fill="#a0a0a0" font-size="10" font-weight="400" text-anchor="start">灰色：既定値　右端：指定を解除</text>
+<text x="36" y="681" fill="#a0a0a0" font-size="10" font-weight="400" text-anchor="start">Enter / フォーカス離脱で確定</text>
+<rect x="353" y="180" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M363 190 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="377" y="197" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">パターン一覧</text>
+<path d="M353 205 L651 205" stroke="#3c3c3c" fill="none"/>
+<text x="364" y="226" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">名前</text>
+<text x="494" y="226" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">種類</text>
+<text x="640" y="226" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="end">使用</text>
+<rect x="364" y="232" width="276" height="30" rx="2" fill="#094771"/>
+<text x="372" y="251" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">basic8</text>
+<text x="494" y="251" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">リズム</text>
+<text x="630" y="251" fill="#cccccc" font-size="11" font-weight="400" text-anchor="end">12</text>
+<path d="M364 262 L640 262" stroke="#3c3c3c" fill="none"/>
+<text x="372" y="282" fill="#cccccc" font-size="12" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">riff</text>
+<text x="494" y="282" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">メロディ</text>
+<text x="630" y="282" fill="#cccccc" font-size="11" font-weight="400" text-anchor="end">4</text>
+<path d="M364 293 L640 293" stroke="#3c3c3c" fill="none"/>
+<text x="372" y="313" fill="#cccccc" font-size="12" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">picking</text>
+<text x="494" y="313" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">TAB</text>
+<text x="630" y="313" fill="#cccccc" font-size="11" font-weight="400" text-anchor="end">2</text>
+<path d="M364 324 L640 324" stroke="#3c3c3c" fill="none"/>
+<text x="372" y="344" fill="#cccccc" font-size="12" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">intro</text>
+<text x="494" y="344" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">複合</text>
+<text x="630" y="344" fill="#cccccc" font-size="11" font-weight="400" text-anchor="end">1</text>
+<path d="M364 355 L640 355" stroke="#3c3c3c" fill="none"/>
+<rect x="353" y="366" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M363 376 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="377" y="383" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">パターン編集</text>
+<path d="M353 391 L651 391" stroke="#3c3c3c" fill="none"/>
+<text x="364" y="414" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">名前</text>
+<rect x="364" y="421" width="276" height="27" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="372" y="439" fill="#cccccc" font-size="12" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">basic8</text>
+<text x="364" y="471" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">定義</text>
+<rect x="364" y="479" width="276" height="57" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="372" y="499" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">8.d 8.u 4.d 8.d 8.u 4.d</text>
+<text x="364" y="560" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">使用箇所：12件（直接 12 / 間接 0）</text>
+<rect x="364" y="569" width="276" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="372" y="585" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">直接 · L12:5</text>
+<rect x="364" y="597" width="276" height="24" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="372" y="613" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">直接 · L18:5</text>
+<text x="364" y="638" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">参照編集：定義全体を変更</text>
+<rect x="364" y="652" width="106" height="29" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="417.0" y="671" fill="#cccccc" font-size="11" font-weight="400" text-anchor="middle">定義へ移動</text>
+<rect x="476" y="652" width="76" height="29" rx="2" fill="#0e639c"/>
+<text x="514.0" y="671" fill="#ffffff" font-size="11" font-weight="400" text-anchor="middle">適用</text>
+<rect x="558" y="652" width="82" height="29" rx="2" fill="#313131" stroke="#3c3c3c"/>
+<text x="599.0" y="671" fill="#cccccc" font-size="11" font-weight="400" text-anchor="middle">取消</text>
+<rect x="681" y="180" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M691 190 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="705" y="197" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">統計情報</text>
+<path d="M681 205 L979 205" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="224" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">記譜小節数</text>
+<text x="968" y="224" fill="#cccccc" font-size="12" font-weight="600" text-anchor="end">32</text>
+<path d="M692 233 L968 233" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="251" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">演奏小節数</text>
+<text x="968" y="251" fill="#cccccc" font-size="12" font-weight="600" text-anchor="end">48</text>
+<path d="M692 260 L968 260" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="278" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">使用コード種類数</text>
+<text x="968" y="278" fill="#cccccc" font-size="12" font-weight="600" text-anchor="end">6</text>
+<path d="M692 287 L968 287" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="305" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">演奏時間</text>
+<text x="968" y="305" fill="#cccccc" font-size="12" font-weight="600" text-anchor="end">1:51</text>
+<path d="M692 314 L968 314" stroke="#3c3c3c" fill="none"/>
+<rect x="681" y="314" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M691 324 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="705" y="331" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">弾きやすさ</text>
+<path d="M681 339 L979 339" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="368" fill="#89d185" font-size="26" font-weight="600" text-anchor="start">82</text>
+<text x="726" y="368" fill="#a0a0a0" font-size="12" font-weight="400" text-anchor="start">/ 100</text>
+<text x="968" y="365" fill="#89d185" font-size="12" font-weight="600" text-anchor="end">簡単</text>
+<rect x="692" y="378" width="276" height="6" rx="2" fill="#3c3c3c"/>
+<rect x="692" y="378" width="226" height="6" rx="2" fill="#89d185"/>
+<text x="692" y="407" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">推奨カポ</text>
+<text x="968" y="407" fill="#cccccc" font-size="12" font-weight="600" text-anchor="end">2</text>
+<path d="M692 416 L968 416" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="432" fill="#3794ff" font-size="11" font-weight="400" text-anchor="start">カポ変換を開く ›</text>
+<rect x="681" y="442" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M691 452 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="705" y="459" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">コード使用頻度（記譜上）</text>
+<path d="M681 467 L979 467" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="486" fill="#cccccc" font-size="12" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">C</text>
+<rect x="732" y="476" width="200" height="10" rx="1" fill="#3c3c3c"/>
+<rect x="732" y="476" width="200.0" height="10" rx="1" fill="#5f88ad"/>
+<text x="968" y="486" fill="#cccccc" font-size="11" font-weight="400" text-anchor="end">16</text>
+<text x="692" y="509" fill="#cccccc" font-size="12" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">G</text>
+<rect x="732" y="499" width="200" height="10" rx="1" fill="#3c3c3c"/>
+<rect x="732" y="499" width="150.0" height="10" rx="1" fill="#5f88ad"/>
+<text x="968" y="509" fill="#cccccc" font-size="11" font-weight="400" text-anchor="end">12</text>
+<text x="692" y="532" fill="#cccccc" font-size="12" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">Am</text>
+<rect x="732" y="522" width="200" height="10" rx="1" fill="#3c3c3c"/>
+<rect x="732" y="522" width="100.0" height="10" rx="1" fill="#5f88ad"/>
+<text x="968" y="532" fill="#cccccc" font-size="11" font-weight="400" text-anchor="end">8</text>
+<text x="692" y="555" fill="#cccccc" font-size="12" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">F</text>
+<rect x="732" y="545" width="200" height="10" rx="1" fill="#3c3c3c"/>
+<rect x="732" y="545" width="75.0" height="10" rx="1" fill="#5f88ad"/>
+<text x="968" y="555" fill="#cccccc" font-size="11" font-weight="400" text-anchor="end">6</text>
+<text x="692" y="578" fill="#cccccc" font-size="12" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">Em</text>
+<rect x="732" y="568" width="200" height="10" rx="1" fill="#3c3c3c"/>
+<rect x="732" y="568" width="50.0" height="10" rx="1" fill="#5f88ad"/>
+<text x="968" y="578" fill="#cccccc" font-size="11" font-weight="400" text-anchor="end">4</text>
+<text x="692" y="601" fill="#cccccc" font-size="12" font-weight="400" text-anchor="start" font-family="Noto Sans Mono CJK JP, monospace">Dm</text>
+<rect x="732" y="591" width="200" height="10" rx="1" fill="#3c3c3c"/>
+<rect x="732" y="591" width="25.0" height="10" rx="1" fill="#5f88ad"/>
+<text x="968" y="601" fill="#cccccc" font-size="11" font-weight="400" text-anchor="end">2</text>
+<rect x="681" y="617" width="298" height="25" rx="0" fill="#313131"/>
+<path d="M691 627 l4 4 l4 -4" stroke="#a0a0a0" fill="none" stroke-width="1.3"/>
+<text x="705" y="634" fill="#cccccc" font-size="12" font-weight="600" text-anchor="start">楽曲構成</text>
+<path d="M681 642 L979 642" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="661" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">Intro</text>
+<text x="968" y="661" fill="#cccccc" font-size="12" font-weight="600" text-anchor="end">1–4</text>
+<path d="M692 670 L968 670" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="688" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">Verse</text>
+<text x="968" y="688" fill="#cccccc" font-size="12" font-weight="600" text-anchor="end">5–16</text>
+<path d="M692 697 L968 697" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="715" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">Chorus</text>
+<text x="968" y="715" fill="#cccccc" font-size="12" font-weight="600" text-anchor="end">17–28</text>
+<path d="M692 724 L968 724" stroke="#3c3c3c" fill="none"/>
+<text x="692" y="742" fill="#cccccc" font-size="11" font-weight="400" text-anchor="start">Outro</text>
+<text x="968" y="742" fill="#cccccc" font-size="12" font-weight="600" text-anchor="end">29–32</text>
+<path d="M692 751 L968 751" stroke="#3c3c3c" fill="none"/>
+<text x="24" y="781" fill="#a0a0a0" font-size="12" font-weight="400" text-anchor="start">幅260–360px：等幅5列＋短縮ラベル（必要時はアイコンのみ）。361px以上：正式ラベル。</text>
+<text x="24" y="803" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">変換／コード進行の内部UIは維持。値は例示。分析は読み取り専用。テーマ色は既存トークンを使用。</text>
+<text x="24" y="827" fill="#a0a0a0" font-size="11" font-weight="400" text-anchor="start">新規画面のモックアップであり、実装済み画面やテスト証拠ではない。</text>
+</svg>

@@ -98,11 +98,24 @@ function selectDefinition(item: VariableDefinitionSnapshot): void {
   <section id="variables-state" role="tabpanel" tabindex="0" aria-labelledby="inspector-tab-variables" :hidden="!active">
     <h2 id="variables-heading">{{ model.status }}</h2>
     <p id="variables-description" class="description">{{ model.description }}</p>
-    <ul id="variables-list" class="variable-list" :aria-label="model.status">
-      <li v-for="item in model.variables" :key="item.name">
-        <button type="button" :aria-pressed="selected?.name === item.name" @click="selectDefinition(item)">{{ item.valid ? '' : '⚠ ' }}{{ item.name }}</button>
-      </li>
-    </ul>
+    <div class="pattern-list-table" role="table" :aria-label="model.status">
+      <div role="rowgroup">
+        <div class="pattern-list-heading" role="row">
+          <span role="columnheader">{{ labels.patternName ?? 'Name' }}</span>
+          <span role="columnheader">{{ labels.patternType ?? 'Type' }}</span>
+          <span role="columnheader">{{ labels.patternUse ?? 'Use' }}</span>
+        </div>
+      </div>
+      <div id="variables-list" class="variable-list pattern-list" role="rowgroup">
+        <div v-for="item in model.variables" :key="item.name" class="pattern-list-row" role="row">
+          <span role="cell"><button class="pattern-name-button" type="button" :aria-pressed="selected?.name === item.name" @click="selectDefinition(item)">
+            <span class="pattern-name">{{ item.valid ? '' : '⚠ ' }}{{ item.name }}</span>
+          </button></span>
+          <span class="pattern-kind" role="cell">{{ labels[`patternKind.${item.patternKind ?? 'unknown'}`] ?? 'Unknown' }}</span>
+          <span class="pattern-usage" role="cell">{{ item.usageCount }}</span>
+        </div>
+      </div>
+    </div>
     <p id="variables-meta" class="variable-meta" role="status">{{ selected ? usageSummary : '' }}</p>
     <ul id="variables-usages" class="variable-usage-list" :aria-label="labels.usage ?? 'Variable usages'">
       <li v-for="(item, index) in references" :key="`${item.line}:${item.startCol}:${item.endCol}`">

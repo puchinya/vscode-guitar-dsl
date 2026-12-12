@@ -4,7 +4,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { activateInspectorControlWithKeyboard, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateChordWebview, evaluateInspectorWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
+import { activateInspectorControlWithKeyboard, captureInspectorWebviewScreenshot, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateChordWebview, evaluateInspectorWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
 import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, getWorkbenchFocusTrace, isDocumentActiveInColumn, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
 import { captureWorkbenchSnapshot, matchesWorkbenchSnapshot, restoreDefaultPreviewPreferencesForIsolatedTest,
   restoreWorkbenchSnapshot, withWorkbenchSnapshotRestored } from './workbenchState';
@@ -123,7 +123,7 @@ if (process.env.GUITARDSL_E2E_NATIVE_CAPO_CAPTURE === '1') {
         language: 'guitardsl',
         content: source
       });
-      await showAndFocus(doc);
+      const editor = await showAndFocus(doc);
       await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
       await waitForPreviewDocument();
       const preview = require('../../previewCapo').previewLifecycleProbe as {
@@ -488,6 +488,186 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     if (!ext.isActive) {
       await ext.activate();
     }
+  });
+
+  test('Issue #212 Inspector property edits update Preview as one undo step and analysis stays read-only', async function () {
+    this.timeout(45000);
+    await withWorkbenchSnapshotRestored(async () => {
+      const source = 'title: Before\nbpm: 120\n\n[Verse]\n| C | G | Am | F |';
+      const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+      await showAndFocus(doc);
+      await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+      await waitForPreviewDocument();
+      await vscode.commands.executeCommand('guitardsl.openInspector');
+      let titleFieldReady = false;
+      for (let attempt = 0; attempt < 100 && !titleFieldReady; attempt++) {
+        titleFieldReady = await evaluateInspectorWebview<boolean>("document.querySelector('#property-title') instanceof HTMLInputElement");
+        if (!titleFieldReady) await settle(20);
+      }
+      assert.strictEqual(titleFieldReady, true, `Inspector property projection is ready: ${await evaluateInspectorWebview<string>("JSON.stringify({context:document.getElementById('inspector-state')?.dataset.contextKind, selected:document.querySelector('#inspector-context-tabs [aria-selected=true]')?.getAttribute('data-inspector-tab'), html:document.getElementById('inspector-content')?.innerHTML.slice(0,200)})")}`);
+      await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+      await evaluateInspectorWebview<void>(`(() => {
+        const input = document.getElementById('property-title');
+        if (!(input instanceof HTMLInputElement)) throw new Error('Title property input is unavailable');
+        input.value = 'After';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      })()`);
+      const changed = source.replace('title: Before', 'title: After');
+      for (let attempt = 0; attempt < 100 && doc.getText() !== changed; attempt++) await settle(20);
+      assert.strictEqual(doc.getText(), changed, 'the Inspector commits the title through a host WorkspaceEdit');
+      let previewTitle = false;
+      for (let attempt = 0; attempt < 100 && !previewTitle; attempt++) {
+        previewTitle = await evaluatePreviewWebview<boolean>("[...document.querySelectorAll('svg text')].some(node => node.textContent?.includes('After'))");
+        if (!previewTitle) await settle(20);
+      }
+      assert.strictEqual(previewTitle, true, 'the ordinary Preview source update renders the new title');
+
+      await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-analysis").click()');
+      const analysis = await evaluateInspectorWebview<string>(`JSON.stringify({
+        selected: document.getElementById('inspector-tab-analysis')?.getAttribute('aria-selected'),
+        visible: document.getElementById('analysis-state')?.hidden === false,
+        text: document.getElementById('analysis-state')?.textContent
+      })`);
+      const analysisState = JSON.parse(analysis) as { selected: string; visible: boolean; text: string };
+      assert.strictEqual(analysisState.selected, 'true');
+      assert.strictEqual(analysisState.visible, true);
+      assert.match(analysisState.text, /Notation measures/u);
+      assert.strictEqual(doc.getText(), changed, 'switching to analysis leaves the source unchanged');
+
+      await undoIn(doc);
+      assert.strictEqual(doc.getText(), source, 'one Undo reverses the single property commit');
+      await showAndFocus(doc);
+      await vscode.commands.executeCommand('redo');
+      for (let attempt = 0; attempt < 100 && doc.getText() !== changed; attempt++) await settle(10);
+      assert.strictEqual(doc.getText(), changed, 'Redo reapplies the same property commit');
+
+      await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+      await evaluateInspectorWebview<void>(`(() => {
+        const input = document.getElementById('property-bpm');
+        if (!(input instanceof HTMLInputElement)) throw new Error('BPM property input is unavailable');
+        input.value = '0';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      })()`);
+      let validationError = false;
+      for (let attempt = 0; attempt < 100 && !validationError; attempt++) {
+        validationError = await evaluateInspectorWebview<boolean>("!!document.querySelector('.property-error[role=alert]')");
+        if (!validationError) await settle(20);
+      }
+      assert.strictEqual(validationError, true, 'invalid values stay in the field with an inline error');
+      assert.strictEqual(doc.getText(), changed, 'invalid property input creates no source or undo change');
+    });
+  });
+
+  test('Issue #212 captures the production Inspector width, tab, empty, and validation evidence', async function () {
+    this.timeout(120000);
+    if (process.env.GUITARDSL_E2E_CAPTURE_ISSUE212 !== '1'
+      || process.env.GUITARDSL_E2E_CAPTURE_SCREENSHOTS !== '1') this.skip();
+    await withWorkbenchSnapshotRestored(async () => {
+      const locale = (process.env.GUITARDSL_E2E_LOCALE ?? vscode.env.language).toLowerCase().split('-')[0];
+      assert.ok(locale === 'en' || locale === 'ja', `unsupported Inspector evidence locale: ${locale}`);
+      assert.ok(vscode.env.language.toLowerCase().startsWith(locale),
+        `the Inspector evidence locale ${locale} must match the workbench locale ${vscode.env.language}`);
+      const themeName = process.env.GUITARDSL_E2E_THEME ?? 'Default Dark Modern';
+      const theme = /light/i.test(themeName) ? 'light' : 'dark';
+      await vscode.workspace.getConfiguration('workbench').update('colorTheme', themeName, vscode.ConfigurationTarget.Global);
+      const source = ['let strum = 4.d 4.u 4.d 4.u', '', '[Verse]', '| C | G | Am | F |'].join('\n');
+      const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+      const editor = await showAndFocus(doc);
+      editor.selection = new vscode.Selection(new vscode.Position(3, 3), new vscode.Position(3, 3));
+      await vscode.commands.executeCommand('guitardsl.suggestChordProgression');
+      await settle(250);
+      await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+      await waitForPreviewDocument();
+      await vscode.commands.executeCommand('guitardsl.openInspector');
+      await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+
+      const evidenceDir = path.resolve(__dirname, '../../../docs/status/evidence/issue-212');
+      const geometry: Array<Record<string, unknown>> = [];
+      const resizeInspectorToWidth = async (expectedWidth: number): Promise<void> => {
+        let targetSidebarWidth = expectedWidth + 2;
+        let actualWidth = await evaluateInspectorWebview<number>('window.innerWidth');
+        for (let resizeAttempt = 0; resizeAttempt < 4; resizeAttempt++) {
+          await resizeAuxiliarySidebarToWidth(targetSidebarWidth);
+          for (let waitAttempt = 0; waitAttempt < 100; waitAttempt++) {
+            actualWidth = await evaluateInspectorWebview<number>('window.innerWidth');
+            if (Math.abs(actualWidth - expectedWidth) <= 0.5) return;
+            await settle(20);
+          }
+          targetSidebarWidth += Math.round(expectedWidth - actualWidth);
+        }
+        assert.ok(Math.abs(actualWidth - expectedWidth) <= 0.5,
+          `Inspector viewport settles at ${expectedWidth}px after sash calibration (actual=${actualWidth})`);
+      };
+      const capture = async (name: string, width?: number): Promise<void> => {
+        const measured = JSON.parse(await evaluateInspectorWebview<string>(`JSON.stringify((() => {
+          const root = document.getElementById('inspector-state');
+          const tabs = document.getElementById('inspector-context-tabs');
+          const rowRects = [...document.querySelectorAll('.property-row')].map(row => {
+            const label = row.querySelector('.property-label')?.getBoundingClientRect();
+            const control = row.querySelector('.property-control')?.getBoundingClientRect();
+            const reset = row.querySelector('.property-reset')?.getBoundingClientRect();
+            return { id: row.querySelector('input,select')?.id, label: label && { left: label.left, right: label.right },
+              control: control && { left: control.left, right: control.right }, reset: reset && { left: reset.left, right: reset.right } };
+          });
+          const rect = root?.getBoundingClientRect();
+          return { viewportWidth: innerWidth, documentWidth: document.documentElement.scrollWidth,
+            rootWidth: rect?.width, tabsWidth: tabs?.clientWidth, tabsScrollWidth: tabs?.scrollWidth,
+            selected: document.querySelector('#inspector-context-tabs [aria-selected="true"]')?.getAttribute('data-inspector-tab'),
+            rows: rowRects };
+        })())`));
+        if (width !== undefined) assert.ok(Math.abs(Number(measured.viewportWidth) - width) <= 1,
+          `${name} Inspector CSS width: ${JSON.stringify(measured)}`);
+        assert.ok(Number(measured.documentWidth) <= Number(measured.viewportWidth), `${name} has no horizontal document overflow`);
+        if (measured.tabsWidth !== undefined) assert.ok(Number(measured.tabsScrollWidth) <= Number(measured.tabsWidth), `${name} has no tab-strip overflow`);
+        for (const row of measured.rows as Array<{ label?: { right: number }; control?: { left: number; right: number }; reset?: { left: number; right: number } }>) {
+          if (row.control && row.reset) assert.ok(row.control.right <= row.reset.left + 1, `${name} reset does not overlap its input`);
+          if (row.label && row.control) assert.ok(row.label.right <= row.control.left + 1, `${name} label does not overlap its control`);
+        }
+        await captureInspectorWebviewScreenshot(`vscode-inspector-${name}.png`, 212);
+        const png = await fs.readFile(path.join(evidenceDir, `vscode-inspector-${name}.png`));
+        geometry.push({ name, sha256: createHash('sha256').update(png).digest('hex'),
+          imageWidth: png.readUInt32BE(16), imageHeight: png.readUInt32BE(20), ...measured });
+      };
+
+      for (const width of [260, 300, 360, 480]) {
+        await resizeInspectorToWidth(width);
+        const actualWidth = await evaluateInspectorWebview<number>('window.innerWidth');
+        assert.ok(Math.abs(actualWidth - width) <= 1, `Inspector host width ${actualWidth}px must match ${width}px`);
+        await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+        await capture(`properties-${width}-${locale}-${theme}`, width);
+        if (width === 300) {
+          for (const [tab, state] of [['variables', 'variables-state'], ['settings', 'settings-state'],
+            ['progression', 'progression-state'], ['analysis', 'analysis-state']] as const) {
+            await evaluateInspectorWebview<void>(`document.getElementById("inspector-tab-${tab}").click()`);
+            await settle(250);
+            assert.strictEqual(await evaluateInspectorWebview<boolean>(`document.getElementById("${state}")?.hidden === false`), true,
+              `the ${tab} tab is visible in the production Inspector`);
+            await capture(`${tab}-300-${locale}-${theme}`, width);
+          }
+          await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+          await evaluateInspectorWebview<void>(`(() => {
+            const bpm = document.getElementById('property-bpm');
+            if (!(bpm instanceof HTMLInputElement)) throw new Error('BPM field is unavailable');
+            bpm.value = '0'; bpm.dispatchEvent(new Event('input', { bubbles: true }));
+            bpm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          })()`);
+          for (let attempt = 0; attempt < 100 && !(await evaluateInspectorWebview<boolean>("!!document.querySelector('.property-error[role=alert]')")); attempt++) await settle(20);
+          assert.strictEqual(await evaluateInspectorWebview<boolean>("!!document.querySelector('.property-error[role=alert]')"), true);
+          await capture(`validation-error-300-${locale}-${theme}`, width);
+        }
+      }
+      await resizeInspectorToWidth(300);
+      await showAndFocus(doc);
+      await editor.edit(edit => edit.delete(new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length))));
+      await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-analysis").click()');
+      await settle(200);
+      await capture(`analysis-empty-300-${locale}-${theme}`, 300);
+      await fs.mkdir(evidenceDir, { recursive: true });
+      await fs.writeFile(path.join(evidenceDir, `vscode-geometry-${locale}-${theme}.json`), `${JSON.stringify(geometry, null, 2)}\n`, 'utf8');
+      await vscode.commands.executeCommand('guitardsl.progression.close');
+    });
   });
 
   test('Issue #164 Practice guide is Compact-only and keeps its playback controls', async function () {

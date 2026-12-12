@@ -11,6 +11,7 @@
 - Related Issue: [Issue #158](https://github.com/puchinya/vscode-guitar-dsl/issues/158)
 - Related Issue: [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203)
 - Related Issue: [Issue #208](https://github.com/puchinya/vscode-guitar-dsl/issues/208)
+- Related Issue: [Issue #212](https://github.com/puchinya/vscode-guitar-dsl/issues/212)
 - Related specification: [Extension specification](../specs/extension.md), [GuitarDSL syntax specification](../specs/guitardsl-syntax.md)
 - System context: [Architecture](architecture.md)
 
@@ -28,6 +29,7 @@
 | ストロークパターンの適用 | 拡張機能仕様 §3.10、§8.7 |
 | Code Actions によるソース保持編集 | Issue #87、拡張機能仕様 §5B |
 | コード進行候補の span 編集と再検証 | Issue #129、拡張機能仕様 §3.17、§4.8 |
+| Inspector の17ヘッダー編集、分析投影、5タブ共通UI | Issue #212、拡張機能仕様 §4D、言語構文仕様 §4、§16、§17 |
 
 ## Architecture
 
@@ -168,3 +170,37 @@ Variable rename updates the matching definition name and parser-owned references
 ### Verification strategy
 
 Unit tests cover parser-owned definitions and visual bindings, direct/indirect reference counts, name validation, global rename, definition editing, safe local detach, line-ending and comment preservation, semantic postconditions, and zero-edit failure results. Host tests cover URI/version/generation/revision guards, non-reentrancy, audio acknowledgement failures, cancellation, disposal, and Inspector tab transitions including draft rollback and retained progression candidates. Webview E2E covers keyboard and pointer editing, one Undo per gesture, repeat/arrangement read-only behavior, scroll restoration, fixed-dock overlap across the required widths and short heights, shared edit-mode toggles, and variable draft/apply/cancel.
+
+## Issue #212 Inspector properties, patterns, and analysis design
+
+### Ownership and projections
+
+`packages/core/src/scoreProperties.ts` owns the canonical property key set, header value projection, and pure set/reset planning. It receives the exact source and its already parsed `ParsedScore`; it returns a typed failure or a source-offset edit plan plus candidate source. It does not own document identity, persistence, or VS Code/Web APIs. The parser retains existing `headerLines` span meaning for all current consumers. Any trimmed effective-value range is additional metadata, not a change to existing spans.
+
+`packages/core/src/scoreAnalysis.ts` computes one read-only model from the parsed score and source revision. It reuses `buildPlaybackTimeline`, existing playability/capo APIs, resolved measure/chord events, and existing section data. It does not implement a second parser, infer missing sections, or include Preview-only capo/Beginner overrides. Hosts cache the projection by source revision and do not recalculate it on playback frames.
+
+`PropertiesPanel.vue` and `AnalysisPanel.vue` are leaf views mounted by the existing `Inspector.vue` root. The typed Inspector snapshot adds the properties model, analysis model, and `analysis` tab while preserving the existing internal tab IDs and commands. The shared UI emits only `properties.commit` requests (`set` or `reset`) and `properties.openCapo`; it never constructs DSL edits. `VariableEditor.vue` adds a display label and classification from parser-owned usage context without changing `let` parsing, reference resolution, draft ownership, or operations.
+
+The VS Code Extension Host projects the active `TextDocument` into the snapshot and revalidates URI, version, session/generation, selected context, and expected source immediately before applying the Core plan as one `WorkspaceEdit`. The Web Controller performs the equivalent check against the captured tab identity and revision and submits the candidate through the existing one-undo source-edit path. Both hosts feed the normal source-change route so Preview, Inspector, diagnostics, and persistence observe the same revision. Neither host writes a separate property store.
+
+### Source-preserving header edit plan
+
+The canonical property mapping follows syntax specification §4. Existing key aliases are compared case-insensitively by canonical header. `text_size` is accepted as the already specified alias, and the header recognizer permits the whitespace before `:` that the syntax contract allows. Existing `headerLines` value spans remain unchanged; the planner separately locates effective values and preserves leading/trailing spacing and inline comments. Existing headers are changed only within the trimmed value span. Missing headers are inserted after the last legal header, or at the document head after a BOM; local LF/CRLF style is used. Reset removes an uncommented header or retains an indented comment-only line. All bytes outside the selected header's value or the exact insertion/reset range are preserved.
+
+Before returning success, the planner reparses the candidate and verifies the intended header value or absence. It rejects duplicate aliases, a target header in the body, invalid value syntax, unrepresentable text, stale spans, and any source splice whose expected bytes do not match. Equal explicit values, equal reset values, and reset of an unspecified property are no-ops. A default value is not inserted merely because it is displayed. Capo set/reset is refused here and routed through the existing sounding-preserving capo transformation.
+
+The parser and existing validators remain authoritative for key, time signature, pickup, tuning, feel, layout, rhythm, and style values. The planner accepts only a UI value that can be represented exactly by the existing DSL. It does not tighten parser acceptance for files edited outside the UI. `title`, `artist`, and `memo` accept explicit empty text; reset remains a separate action. The Host applies at most one edit per committed control action, so VS Code and CodeMirror each record a single Undo step.
+
+### Analysis semantics and session boundaries
+
+Recorded measure count is `ParsedScore.measures.length`; recorded chord-kind count reuses `usedChords`. Performance measure count uses only a valid expanded `playOrder`; elapsed duration comes from the existing tempo timeline and excludes practice speed, count-in, and loops. Invalid play order suppresses both performance fields; unresolved tempo suppresses duration alone. Recorded chord frequency visits each resolved notation measure once, expands `%` with the shared measure expansion helper, counts resolved chord events by `chordKey`, sorts descending and breaks ties by first occurrence. Section ranges use explicit section starts and 1-based notation measure numbers. No section names or range are inferred for unnamed material.
+
+Playability and recommended capo reuse the existing score and capo functions. Unavailable computations project as a reasoned empty result, never zero or a stale previous document's value. Analysis has no edit, playback, storage, or audio-lease owner. It does not change the source or Undo history when selected.
+
+Property drafts bind to the document identity, source revision, field, and expected source. A changed document, revision, generation, session, disposal, or late action invalidates the draft before dispatch. Unrelated snapshots preserve the current draft, focus, scroll, and expanded categories. IME composition blocks Enter/blur commit until composition ends; a pending input is committed at most once. A stale or malformed message, ambiguous source target, edit rejection, or parse failure yields no partial write.
+
+### Verification strategy
+
+Core unit tests cover all 17 properties, defaults and aliases, explicit and absent headers, case and spacing, BOM, LF/CRLF, Unicode, comments, `text_size`, reset and insertion, duplicate/body-header rejection, invalid text, no-op semantics, exact unchanged-source bytes, and property edits that leave body events untouched. Analysis tests cover arrangement/repeats, mid-score tempo, chord frequencies, empty and invalid scores, and explicit section ranges.
+
+Host tests cover one edit/one Undo, Preview title refresh without filename rename, Undo/Redo projection, IME, stale identity/revision, external edits, document A-to-B, close/disposal, failed apply, focused-draft retention, settings/pattern discard, progression Stop ACK, and audio lease release. Web and VS Code E2E cover the shared snapshot and equivalent analysis values. Visual evidence compares the actual shared Inspector to the approved Issue #212 SVGs at the contracted widths, locales, and themes; the SVG files themselves are not implementation evidence.

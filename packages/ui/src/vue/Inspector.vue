@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import type { InspectorContextSnapshot, InspectorSnapshot, SurfaceAction } from './model/protocol';
 import VariableEditor from './VariableEditor.vue';
 import ScoreSettings from './ScoreSettings.vue';
 import ProgressionPanel from './ProgressionPanel.vue';
+import PropertiesPanel from './PropertiesPanel.vue';
+import AnalysisPanel from './AnalysisPanel.vue';
 
 const props = withDefaults(defineProps<{ snapshot: InspectorSnapshot; showHeading?: boolean; playbackOwner?: 'vscode' | 'web' }>(), { showHeading: true, playbackOwner: 'web' });
 const emit = defineEmits<{ action: [value: SurfaceAction] }>();
@@ -13,6 +15,9 @@ type ProgressionContext = Extract<InspectorContextSnapshot, { kind: 'progression
 const variablesModel = shallowRef<VariablesContext>();
 const settingsModel = shallowRef<SettingsContext>();
 const progressionModel = shallowRef<ProgressionContext>();
+const documentModel = shallowRef<Extract<InspectorContextSnapshot, { kind: 'document' }>>();
+const analysisModel = shallowRef<Extract<InspectorContextSnapshot, { kind: 'analysis' }>>();
+const propertiesPanel = ref<{ discardDrafts?: () => void }>();
 const audioState = shallowRef<'idle' | 'starting' | 'playing'>('idle');
 const audioStatus = shallowRef('');
 const context = computed(() => props.snapshot.context);
@@ -263,6 +268,7 @@ if (props.playbackOwner === 'vscode') {
 }
 
 onBeforeUnmount(() => {
+  propertiesPanel.value?.discardDrafts?.();
   if (props.playbackOwner === 'vscode') {
     stopLocalAudio();
     window.removeEventListener('guitardsl-vscode-host-message', handleAudioMessage);
@@ -285,6 +291,8 @@ watch(() => [props.snapshot.context, props.snapshot.identity] as const, ([value,
   auditionContext = next;
   if (value.kind === 'variables') variablesModel.value = value;
   else if (value.kind === 'settings') settingsModel.value = value;
+  else if (value.kind === 'document') documentModel.value = value;
+  else if (value.kind === 'analysis') analysisModel.value = value;
   else if (value.kind === 'progression') {
     progressionModel.value = value;
     if (audioState.value === 'idle') audioStatus.value = value.audioStatus ?? '';
@@ -295,15 +303,20 @@ const progressionPanelModel = computed(() => {
   if (!model || props.playbackOwner !== 'vscode') return model;
   return { ...model, busy: Boolean(model.busy || audioState.value !== 'idle'), audioStatus: audioStatus.value || model.audioStatus };
 });
+watch(activeTab, next => { if (next !== 'document') propertiesPanel.value?.discardDrafts?.(); });
 
-const tabLabels: Readonly<Record<string, string>> = { document: 'Document', variables: 'Variables', settings: 'Settings', progression: 'Progression' };
-const compactTabLabels: Readonly<Record<string, string>> = { document: 'Doc', variables: 'Vars', settings: 'Set', progression: 'Progress' };
+const tabLabels: Readonly<Record<string, string>> = { document: 'Properties', variables: 'Patterns', settings: 'Transform', progression: 'Progression', analysis: 'Analysis' };
+const compactTabLabels: Readonly<Record<string, string>> = { document: 'Props', variables: 'Patterns', settings: 'Xform', progression: 'Chords', analysis: 'Analysis' };
 const label = (tab: string): string => props.snapshot.labels?.[tab] ?? (props.snapshot.locale === 'ja'
-  ? ({ document: '文書', variables: '変数', settings: '設定', progression: '進行' } as Record<string, string>)[tab]
+  ? ({ document: 'プロパティ', variables: 'パターン', settings: '変換', progression: 'コード進行', analysis: '分析' } as Record<string, string>)[tab]
   : tabLabels[tab] ?? tab);
 const compactLabel = (tab: string): string => props.snapshot.labels?.[`${tab}Compact`]
-  ?? (props.snapshot.locale === 'ja' ? label(tab) : compactTabLabels[tab] ?? label(tab));
+  ?? (props.snapshot.locale === 'ja'
+    ? ({ document: '属性', variables: 'パターン', settings: '変換', progression: '進行', analysis: '分析' } as Record<string, string>)[tab]
+    : compactTabLabels[tab] ?? label(tab));
+const tabIcon: Readonly<Record<string, string>> = { document: 'properties', variables: 'patterns', settings: 'transform', progression: 'progression', analysis: 'analysis' };
 const send = (command: string, payload?: Record<string, unknown>) => emit('action', { command, payload });
+function openTransform(): void { send('inspector.tab', { tab: 'settings' }); }
 
 function navigateTabs(event: KeyboardEvent): void {
   if (!['ArrowRight', 'ArrowLeft', 'Home', 'End', 'Enter', ' '].includes(event.key)) return;
@@ -326,11 +339,13 @@ function navigateTabs(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <main id="inspector-state" :data-generation="snapshot.identity.inspectorGeneration" :data-context-kind="context.kind"
+  <main id="inspector-state" :data-locale="snapshot.locale" :data-generation="snapshot.identity.inspectorGeneration" :data-context-kind="context.kind"
     :data-document-uri="snapshot.identity.documentUri" :data-document-version="snapshot.identity.documentVersion"
     :data-session-generation="snapshot.identity.sessionGeneration ?? ''" :data-audio-state="playbackOwner === 'vscode' ? audioState : undefined" :aria-label="snapshot.labels?.region ?? 'Inspector'"
     :aria-labelledby="showHeading ? 'inspector-heading' : undefined">
     <h1 v-if="showHeading" id="inspector-heading">{{ snapshot.labels?.heading ?? 'Inspector' }}</h1>
+    <p id="inspector-status" class="sr-only" role="status" aria-live="polite">{{ context.status }}</p>
+    <p id="inspector-description" class="sr-only">{{ context.description }}</p>
     <div id="inspector-tabs-host">
       <div id="inspector-context-tabs" class="inspector-context-tabs shared-inspector-tabs" role="tablist"
         :aria-label="snapshot.labels?.inspectorTablistLabel ?? (snapshot.locale === 'ja' ? 'インスペクターの項目' : 'Inspector sections')" @keydown="navigateTabs">
@@ -338,24 +353,23 @@ function navigateTabs(event: KeyboardEvent): void {
           :data-inspector-tab="tab" :data-inspector="tab" :data-inspector-key="tab" :aria-label="label(tab)" :title="label(tab)"
           :aria-controls="`${tab}-state`" :aria-selected="activeTab === tab" :tabindex="activeTab === tab ? 0 : -1"
           :disabled="snapshot.disabledTabs?.includes(tab) ?? (context.kind === 'empty' && tab !== 'progression')" @click="send('inspector.tab', { tab })">
+          <svg class="inspector-tab-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <template v-if="tabIcon[tab] === 'properties'"><path d="M2 4h12M5 2v4M2 8h12m-3-2v4M2 12h12m-5-2v4" /></template>
+            <template v-else-if="tabIcon[tab] === 'patterns'"><path d="M2 5 8 2l6 3-6 3-6-3Zm0 3 6 3 6-3M2 11l6 3 6-3" /></template>
+            <template v-else-if="tabIcon[tab] === 'transform'"><path d="M2 4h12m-4-3 4 3-4 3M14 12H2m4-3-4 3 4 3" /></template>
+            <template v-else-if="tabIcon[tab] === 'progression'"><path d="M6 12V3l7-1v8M6 12c0 2-4 3-4 0s4-3 4 0Zm7-2c0 2-4 3-4 0s4-3 4 0Z" /></template>
+            <template v-else><path d="M2 14V9h3v5M7 14V5h3v9m2 0V1h3v13" /></template>
+          </svg>
           <span class="inspector-tab-label-full">{{ label(tab) }}</span><span class="inspector-tab-label-compact" aria-hidden="true">{{ compactLabel(tab) }}</span>
         </button>
       </div>
     </div>
     <div id="inspector-content" :class="showHeading ? '' : 'inspector-content'">
-      <div id="document-state" role="tabpanel" tabindex="0" aria-labelledby="inspector-tab-document" :hidden="activeTab !== 'document'">
-        <p id="inspector-status" class="status" role="status" aria-live="polite">{{ context.status }}</p>
-        <p id="inspector-description" class="description">{{ context.description }}</p>
-        <dl v-if="context.kind === 'document'" class="inspector-document-values">
-          <template v-for="item in context.values" :key="item.label"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></template>
-        </dl>
-        <div v-if="context.kind === 'document'" class="inspector-actions">
-          <button v-for="item in context.actions ?? []" :key="item.id" type="button" @click="send(`document.${item.id}`)">{{ item.label }}</button>
-        </div>
-      </div>
+      <PropertiesPanel ref="propertiesPanel" :model="documentModel" :identity="snapshot.identity" :labels="snapshot.labels ?? {}" :active="activeTab === 'document'" @action="emit('action', $event)" />
       <VariableEditor v-if="variablesModel" v-show="activeTab === 'variables'" :model="variablesModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'variables'" @action="emit('action', $event)" />
       <ScoreSettings v-if="settingsModel" v-show="activeTab === 'settings'" :model="settingsModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'settings'" @action="emit('action', $event)" />
       <ProgressionPanel v-if="progressionPanelModel" v-show="activeTab === 'progression'" :model="progressionPanelModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'progression'" @action="handleProgressionAction" />
+      <AnalysisPanel :model="analysisModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'analysis'" @open-transform="openTransform" />
     </div>
   </main>
 </template>

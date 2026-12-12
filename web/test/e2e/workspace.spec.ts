@@ -4355,9 +4355,9 @@ test('opens a local-first GuitarDSL workspace', async ({ page }) => {
   await expect(page.getByRole('main', { name: 'GuitarDSL' })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'GuitarDSL source editor' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Variables' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Patterns' })).toBeVisible();
   const inspectorTabs = page.locator('.shared-inspector-tabs');
-  await expect(inspectorTabs.getByRole('tab')).toHaveCount(4);
+  await expect(inspectorTabs.getByRole('tab')).toHaveCount(5);
   expect(await inspectorTabs.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await expect(page.getByRole('button', { name: 'New score' })).toBeVisible();
   await expect(page.locator('#file-items').getByRole('button', { name: 'Untitled.guitardsl' })).toHaveCount(1);
@@ -4453,7 +4453,7 @@ test('opens a local-first GuitarDSL workspace', async ({ page }) => {
       });
     };
     const chooseSetting = async (locale: 'en' | 'ja', item: string): Promise<void> => {
-      await page.getByRole('button', { name: locale === 'ja' ? '設定' : 'Settings' }).click();
+      await page.getByRole('button', { name: locale === 'ja' ? '設定' : 'Settings', exact: true }).click();
       await page.getByRole('menuitemradio', { name: item }).click();
     };
     for (const locale of ['en', 'ja'] as const) {
@@ -4513,7 +4513,7 @@ test('opens a local-first GuitarDSL workspace', async ({ page }) => {
     await page.keyboard.press('Escape');
     await page.locator('#app-message').evaluate(element => { (element as HTMLElement).hidden = true; });
     await expect(page.locator('#file-items .file-item[aria-current="page"]')).toHaveText('Reference.guitardsl');
-    await expect(page.getByRole('tab', { name: '変数' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: 'パターン' })).toHaveAttribute('aria-selected', 'true');
     await capture('reference-state-1600x900-ja-dark.png');
 
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -4531,7 +4531,7 @@ test('opens a local-first GuitarDSL workspace', async ({ page }) => {
     await capture('menu-view-ja.png');
     await page.keyboard.press('Escape');
 
-    await page.getByRole('button', { name: '設定' }).click();
+    await page.getByRole('button', { name: '設定', exact: true }).click();
     await expect(page.getByRole('menu')).toBeVisible();
     await capture('menu-settings-ja.png');
     await page.keyboard.press('Escape');
@@ -4623,11 +4623,11 @@ test('uses CodeMirror for source editing and GuitarDSL syntax highlighting', asy
   await expect.poll(() => layer.locator('.gds-comment').allTextContents().then(parts => parts.join(''))).toBe('# comment');
   await expectEditorSource(page, source);
 
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Theme: Light' }).click();
   await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', 'light');
   const lightChordColor = await layer.locator('.gds-chord').first().evaluate(element => getComputedStyle(element).color);
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Theme: Dark' }).click();
   await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', 'dark');
   const darkChordColor = await layer.locator('.gds-chord').first().evaluate(element => getComputedStyle(element).color);
@@ -4650,7 +4650,7 @@ test('resolves system theme and keeps Problems and document tabs readable', asyn
   expect(await activeTab.evaluate(element => getComputedStyle(element).color)).toBe('rgb(228, 231, 238)');
 
   const chooseTheme = async (label: string): Promise<void> => {
-    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('menuitemradio', { name: label }).click();
   };
 
@@ -4672,7 +4672,7 @@ test('resolves system theme and keeps Problems and document tabs readable', asyn
 
   await page.emulateMedia({ colorScheme: 'dark' });
   await chooseTheme('Theme: System');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Language: 日本語' }).click();
   await expect(shell).toHaveAttribute('data-theme', 'dark');
   if (process.env.GUITARDSL_CAPTURE_ISSUE172 === '1'
@@ -5468,7 +5468,7 @@ test('opens Help, Settings, and host-owned context menus from workspace surfaces
   await expect(helpWindow.locator('nav a')).toHaveCount(5);
   await helpWindow.close();
 
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('menu')).toBeVisible();
   await page.getByRole('menuitemradio', { name: 'Theme: Dark' }).click();
   await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', 'dark');
@@ -8348,7 +8348,7 @@ for (const locale of ['en', 'ja'] as const) {
     if (locale === 'ja') {
       await page.getByRole('button', { name: copy.settings }).click();
       await page.getByRole('menuitemradio', { name: copy.language }).click();
-      await page.getByRole('button', { name: '設定' }).click();
+      await page.getByRole('button', { name: '設定', exact: true }).click();
       await page.getByRole('menuitemradio', { name: 'テーマ: ライト' }).click();
       await expect(page.locator('#app')).toHaveAttribute('data-theme', 'light');
     }
@@ -8459,9 +8459,9 @@ for (const locale of ['en', 'ja'] as const) {
 test('shows the connected Japanese Drive status in dark theme at 220px', async ({ page }) => {
   await installDriveBrowserMock(page, ['account-a']);
   await page.goto('/');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Language: 日本語' }).click();
-  await page.getByRole('button', { name: '設定' }).click();
+  await page.getByRole('button', { name: '設定', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'テーマ: ダーク' }).click();
   await expect(page.locator('#app')).toHaveAttribute('data-theme', 'dark');
   await page.locator('#workspace').evaluate(element => element.style.setProperty('--explorer-width', '220px'));
@@ -8854,7 +8854,7 @@ test('uses the shared score-settings model to apply one transposition edit', asy
   await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
   const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
   await editor.fill('key: C\n\n[Verse]\nC | G | Am | F |\n');
-  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.getByRole('tab', { name: 'Transform' }).click();
   await page.getByRole('tab', { name: 'Transpose' }).click();
   await page.getByRole('combobox', { name: 'Shift (semitones)' }).selectOption('2');
   page.once('dialog', dialog => dialog.accept());
@@ -8869,7 +8869,7 @@ test('applies the shared Capo section through the common settings renderer', asy
   const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
   const source = 'key: C\ncapo: 0\n\n[Verse]\nC | F | G | C |\n';
   await editor.fill(source);
-  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.getByRole('tab', { name: 'Transform' }).click();
   const candidate = page.locator('#settings-content .settings-candidate[data-inspector-key="2"]');
   await expect(candidate).toBeVisible();
   await candidate.click();
@@ -8888,7 +8888,7 @@ test('applies the shared Beginner section through the common settings renderer',
   const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
   const source = 'key: C\ncapo: 0\n\n[Verse]\nC | F |\n';
   await editor.fill(source);
-  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.getByRole('tab', { name: 'Transform' }).click();
   await page.locator('#settings-tabs [data-inspector-key="beginner"]').click();
   await expect(page.locator('#settings-content .settings-candidates')).toBeVisible();
   await expect(page.locator('#settings-content .settings-table tbody tr')).toHaveCount(2);
@@ -10201,16 +10201,16 @@ test('preserves original CRLF line endings when editing and exporting an importe
 test('localizes the Inspector, honors its theme, and supports keyboard tabs', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Language: 日本語' }).click();
-  await page.getByRole('button', { name: '設定' }).click();
+  await page.getByRole('button', { name: '設定', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'テーマ: ダーク' }).click();
   await expect(page.locator('#app')).toHaveAttribute('data-theme', 'dark');
   await expect(page.locator('#new-score')).toBeVisible();
 
-  await page.getByRole('tab', { name: '文書' }).focus();
+  await page.getByRole('tab', { name: 'プロパティ' }).focus();
   await page.keyboard.press('ArrowRight');
-  const variablesTab = page.getByRole('tab', { name: '変数' });
+  const variablesTab = page.getByRole('tab', { name: 'パターン' });
   await expect(variablesTab).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(variablesTab).toHaveAttribute('aria-selected', 'true');
@@ -10289,6 +10289,163 @@ test('keeps native text editing undoable', async ({ page }) => {
   await expectEditorSource(page, `${initial}!`);
 });
 
+test('Issue #212 Inspector properties use one source edit and the read-only analysis follows undo and redo', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const initial = 'title: Before\nbpm: 120\n\n[Verse]\n| C | G | Am | F |\n';
+  await editor.fill(initial);
+  const propertiesTab = page.locator('#inspector-tab-document');
+  await propertiesTab.click();
+  await expect(propertiesTab).toHaveAttribute('aria-selected', 'true');
+  const title = page.locator('#property-title');
+  await expect(title).toHaveValue('Before');
+  await expect(page.locator('#property-feel')).toHaveAttribute('aria-describedby', 'property-default-feel');
+  await expect(page.locator('#property-default-feel')).toContainText('straight');
+
+  await title.fill('After');
+  await title.press('Tab');
+  const changed = initial.replace('title: Before', 'title: After');
+  await expectEditorSource(page, changed);
+  const preview = page.frameLocator('#score-frame');
+  await expect.poll(async () => (await preview.locator('svg text').allTextContents()).some(text => text.includes('After'))).toBe(true);
+  const updatedTab = await readFirstWorkspaceTab(page);
+  await expect(preview.locator('body')).toHaveAttribute('data-preview-document-version', String(updatedTab!.revision));
+
+  await page.locator('#inspector-tab-analysis').click();
+  await expect(page.locator('#analysis-state')).toBeVisible();
+  await expect(page.locator('#analysis-state')).toContainText('Notation measures');
+  await expect(page.locator('#analysis-state')).toContainText('Chord frequency (notation)');
+  await expect(page.locator('#property-title')).toBeAttached();
+  await expect(page.locator('#property-title')).toBeHidden();
+  await expectEditorSource(page, changed);
+
+  const undo = await page.evaluate(() => (window as Window & { __guitarDslUndo?: () => boolean }).__guitarDslUndo?.() ?? false);
+  expect(undo).toBe(true);
+  await expectEditorSource(page, initial);
+  const redo = await page.evaluate(() => (window as Window & { __guitarDslRedo?: () => boolean }).__guitarDslRedo?.() ?? false);
+  expect(redo).toBe(true);
+  await expectEditorSource(page, changed);
+
+  await propertiesTab.click();
+  const bpm = page.locator('#property-bpm');
+  await bpm.fill('0');
+  await bpm.press('Enter');
+  await expect(page.locator('.property-error[role="alert"]')).toContainText('Invalid value');
+  await expectEditorSource(page, changed);
+
+  const importedInvalid = 'bpm: Infinity\n\n| C |';
+  await editor.fill(importedInvalid);
+  const importedBpm = page.locator('#property-bpm');
+  await expect(importedBpm).toHaveAttribute('type', 'text');
+  await expect(importedBpm).toHaveValue('Infinity');
+  await expect(page.locator('.property-row').filter({ has: importedBpm })).toContainText('Invalid value');
+  await importedBpm.fill('120');
+  await importedBpm.press('Tab');
+  await expectEditorSource(page, 'bpm: 120\n\n| C |');
+
+  await page.locator('.property-capo-link').click();
+  await expect(page.locator('#inspector-tab-settings')).toHaveAttribute('aria-selected', 'true');
+  await expectEditorSource(page, 'bpm: 120\n\n| C |');
+});
+
+test('Issue #212 captures the Web Inspector width, tab, empty, and validation evidence', async ({ page }) => {
+  test.skip(process.env.GUITARDSL_CAPTURE_ISSUE212 !== '1', 'opt-in Issue #212 evidence capture');
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  const editor = page.getByRole('textbox', { name: /GuitarDSL (?:source editor|ソースエディター)/u });
+  const source = '[Verse]\n| C | G | Am | F |\n';
+  await editor.fill(source);
+  const evidenceDir = resolve(process.cwd(), '../docs/status/evidence/issue-212');
+  await mkdir(evidenceDir, { recursive: true });
+  const geometry: Array<Record<string, unknown>> = [];
+  const setLocale = async (locale: 'en' | 'ja'): Promise<void> => {
+    await page.locator('#settings-button').click();
+    await page.getByRole('menuitemradio', { name: locale === 'ja' ? 'Language: 日本語' : 'Language: English' }).click();
+    await expect(page.locator('html')).toHaveAttribute('lang', locale);
+  };
+  const setTheme = async (locale: 'en' | 'ja', theme: 'light' | 'dark'): Promise<void> => {
+    await page.locator('#settings-button').click();
+    await page.getByRole('menuitemradio', { name: locale === 'ja'
+      ? `テーマ: ${theme === 'light' ? 'ライト' : 'ダーク'}`
+      : `Theme: ${theme === 'light' ? 'Light' : 'Dark'}` }).click();
+    await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', theme);
+  };
+  const setInspectorWidth = async (width: number): Promise<void> => {
+    const splitter = page.locator('#inspector-splitter');
+    await splitter.focus();
+    await page.keyboard.press('Home');
+    for (let current = 260; current < width; current += 10) await page.keyboard.press('ArrowLeft');
+    await expect(splitter).toHaveAttribute('aria-valuenow', String(width));
+    expect(await page.locator('aside.inspector').evaluate(element => element.getBoundingClientRect().width)).toBeCloseTo(width, 0);
+  };
+  const capture = async (name: string, width: number): Promise<void> => {
+    const measured = await page.locator('aside.inspector').evaluate(element => {
+      const tabs = element.querySelector<HTMLElement>('#inspector-context-tabs');
+      const rows = [...element.querySelectorAll<HTMLElement>('#document-state .property-row')].map(row => {
+        const label = row.querySelector<HTMLElement>('.property-label')?.getBoundingClientRect();
+        const control = row.querySelector<HTMLElement>('.property-control')?.getBoundingClientRect();
+        const reset = row.querySelector<HTMLElement>('.property-reset')?.getBoundingClientRect();
+        return { id: row.querySelector<HTMLInputElement | HTMLSelectElement>('input,select')?.id,
+          label: label && { left: label.left, right: label.right }, control: control && { left: control.left, right: control.right },
+          reset: reset && { left: reset.left, right: reset.right } };
+      });
+      return { panelWidth: element.getBoundingClientRect().width, tabsWidth: tabs?.clientWidth, tabsScrollWidth: tabs?.scrollWidth,
+        selected: tabs?.querySelector('[aria-selected="true"]')?.getAttribute('data-inspector-tab'), rows };
+    });
+    expect(measured.panelWidth).toBeCloseTo(width, 0);
+    expect(measured.tabsScrollWidth).toBeLessThanOrEqual(measured.tabsWidth ?? 0);
+    for (const row of measured.rows as Array<{ label?: { right: number }; control?: { left: number; right: number }; reset?: { left: number } }>) {
+      if (row.control && row.reset) expect(row.control.right).toBeLessThanOrEqual(row.reset.left + 1);
+      if (row.label && row.control) expect(row.label.right).toBeLessThanOrEqual(row.control.left + 1);
+    }
+    const file = `web-inspector-${name}.png`;
+    const panel = page.locator('aside.inspector');
+    await panel.screenshot({ path: resolve(evidenceDir, file) });
+    const bytes = await readFile(resolve(evidenceDir, file));
+    geometry.push({ name, sha256: (await import('node:crypto')).createHash('sha256').update(bytes).digest('hex'),
+      imageWidth: bytes.readUInt32BE(16), imageHeight: bytes.readUInt32BE(20), ...measured });
+  };
+
+  for (const locale of ['en', 'ja'] as const) {
+    if (locale === 'ja') await setLocale('ja');
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(locale, theme);
+      for (const width of [260, 300, 360, 480]) {
+        await setInspectorWidth(width);
+        await page.locator('#inspector-tab-document').click();
+        await expect(page.locator('#inspector-tab-document')).toHaveAttribute('aria-selected', 'true');
+        await capture(`properties-${width}-${locale}-${theme}`, width);
+        if (width === 300) {
+          for (const tab of ['variables', 'settings', 'progression', 'analysis'] as const) {
+            await page.locator(`#inspector-tab-${tab}`).click();
+            await expect(page.locator(`#inspector-tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
+            await expect(page.locator(`#${tab === 'variables' ? 'variables' : tab === 'settings' ? 'settings' : tab}-state`)).toBeAttached();
+            await page.waitForTimeout(200);
+            await capture(`${tab}-300-${locale}-${theme}`, width);
+          }
+          await page.locator('#inspector-tab-document').click();
+          const bpm = page.locator('#property-bpm');
+          await bpm.fill('0');
+          await bpm.press('Enter');
+          await expect(page.locator('.property-error[role="alert"]')).toBeVisible();
+          await expectEditorSource(page, source);
+          await capture(`validation-error-300-${locale}-${theme}`, width);
+          await editor.fill('');
+          await page.locator('#inspector-tab-analysis').click();
+          await expect(page.locator('#analysis-state')).toContainText(locale === 'ja' ? 'コードがありません' : 'No chords are used');
+          await capture(`analysis-empty-300-${locale}-${theme}`, width);
+          await editor.fill(source);
+        }
+      }
+    }
+  }
+  await writeFile(resolve(evidenceDir, 'web-geometry.json'), `${JSON.stringify(geometry, null, 2)}\n`, 'utf8');
+});
+
 test('shows compiler diagnostics and moves the source selection to one', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
@@ -10337,7 +10494,7 @@ test('edits and renames let variables through the same shared Inspector controls
   await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
   const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
   await editor.fill('let riff = 4.d 4.d\nkey: C\n| C $riff |\n');
-  await page.getByRole('tab', { name: 'Variables' }).click();
+  await page.getByRole('tab', { name: 'Patterns' }).click();
   await expect(page.locator('#variables-list button')).toHaveText('riff');
   await page.locator('#variables-operation').selectOption('rename');
   await page.locator('#variables-name').fill('pulse');
@@ -10385,7 +10542,7 @@ test('clones a let variable and detaches one reference through the Web Inspector
   const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
   const source = 'let riff = 4.d 4.d\n| C $riff |\n| G $riff |\n';
   await editor.fill(source);
-  await page.getByRole('tab', { name: 'Variables' }).click();
+  await page.getByRole('tab', { name: 'Patterns' }).click();
   await expect(page.locator('#variables-list button')).toHaveText('riff');
   await page.getByRole('button', { name: 'riff', exact: true }).click();
 
@@ -11109,7 +11266,7 @@ test('Developer Log records real compiler, Preview, Inspector, and PDF operation
   await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill('key: C\n\n[Verse]\nC | G | Am | F |\n');
   await expect.poll(async () => Number(await preview.locator('body').getAttribute('data-preview-document-version')))
     .toBeGreaterThan(priorVersion);
-  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.getByRole('tab', { name: 'Transform' }).click();
   const download = page.waitForEvent('download');
   await page.locator('#download-pdf').click();
   expect((await download).suggestedFilename()).toBe('Untitled.pdf');

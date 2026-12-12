@@ -1,4 +1,6 @@
 import { parseGuitarDsl, type ParsedScore } from '@guitardsl/core/compiler';
+import { buildScoreAnalysis } from '@guitardsl/core/scoreAnalysis';
+import { buildScoreProperties, planScorePropertyEdit, SCORE_PROPERTY_DEFINITIONS, type ScorePropertyEditRequest } from '@guitardsl/core/scoreProperties';
 import { createWorkspaceScoreCache } from './controllers/workspaceScoreCache';
 import { canOpenDriveFile, createLatestRequestSequence, readLocalExplorerRowsIfCurrent } from './controllers/workspaceAsyncGuards';
 import { formatDiagnostic, getMessages, getScoreSettingsEditorMessages } from '@guitardsl/core/i18n';
@@ -365,7 +367,7 @@ let unsubscribePwaRuntime = () => {};
 app.inert = true;
 app.setAttribute('aria-busy', 'true');
 const state: AppState = {
-  tabs: [], activeKey: null, activeStorage: 'local', inspectorTab: 'variables', mobilePane: 'source',
+  tabs: [], activeKey: null, activeStorage: 'local', inspectorTab: 'document', mobilePane: 'source',
   locale: navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en', theme: 'system', pageSize: 'A4',
     orientation: 'portrait', expandPageBreakRepeats: true, storageReady: false,
     welcomeOpen: false, activeView: 'document', welcomeSuppressed: false,
@@ -915,6 +917,8 @@ let inspectorGeneration = 0;
 let inspectorSessionKey = '';
 let inspectorSessionGeneration = 0;
 let inspectorVariableError: string | undefined;
+let inspectorPropertyError: { tabKey: string; revision: number; id: string; message: string } | undefined;
+let inspectorAnalysisCache: { tabKey: string; revision: number; source: string; result: ReturnType<typeof buildScoreAnalysis> } | undefined;
 const inspectorSurfaceEpoch = crypto.randomUUID();
 let auditionAudioContext: AudioContext | undefined;
 let auditionMasterGain: GainNode | undefined;
@@ -1096,6 +1100,60 @@ function driveLibraryEntriesSnapshot(): DriveLibraryEntrySnapshot[] {
   return entries;
 }
 
+function webInspectorLabels(locale: 'en' | 'ja'): Record<string, string> {
+  const ja = locale === 'ja';
+  return {
+    document: ja ? 'プロパティ' : 'Properties', variables: ja ? 'パターン' : 'Patterns',
+    settings: ja ? '変換' : 'Transform', progression: ja ? 'コード進行' : 'Progression', analysis: ja ? '分析' : 'Analysis',
+    documentCompact: ja ? '属性' : 'Props', variablesCompact: ja ? 'パターン' : 'Patterns',
+    settingsCompact: ja ? '変換' : 'Xform', progressionCompact: ja ? '進行' : 'Chords', analysisCompact: ja ? '分析' : 'Analysis',
+    propertySong: ja ? '楽曲情報' : 'Song information', propertyMusic: ja ? '音楽設定' : 'Music settings',
+    propertyLayout: ja ? '楽譜レイアウト' : 'Score layout', propertyFonts: ja ? 'フォントサイズ' : 'Font sizes',
+    propertyFile: ja ? 'ファイル情報' : 'File information',
+    'property.title': ja ? '曲名' : 'Title', 'property.artist': ja ? 'アーティスト' : 'Artist',
+    'property.memo': ja ? 'メモ' : 'Memo', 'property.key': ja ? 'キー（冒頭）' : 'Key (opening)',
+    'property.bpm': ja ? 'テンポ（BPM）' : 'Tempo (BPM)', 'property.time': ja ? '拍子（冒頭）' : 'Meter (opening)',
+    'property.feel': ja ? 'フィール' : 'Feel', 'property.pickup': ja ? '弱起' : 'Pickup',
+    'property.capo': ja ? 'カポ' : 'Capo', 'property.tuning': ja ? 'チューニング' : 'Tuning',
+    'property.measures_per_row': ja ? '段あたり小節数' : 'Measures per row',
+    'property.show_rhythm': ja ? 'リズム譜表' : 'Rhythm staff',
+    'property.style_font_size': ja ? '本文' : 'Body', 'property.style_title_size': ja ? 'タイトル' : 'Title',
+    'property.style_chord_size': ja ? 'コード' : 'Chord', 'property.style_lyric_size': ja ? '歌詞' : 'Lyrics',
+    'property.style_section_size': ja ? 'セクション' : 'Section',
+    propertyShow: ja ? '表示' : 'Show', propertyCustom: ja ? 'カスタム…' : 'Custom…',
+    propertyUnspecified: ja ? '指定なし' : 'Unspecified', propertyReset: ja ? '指定を解除' : 'Reset',
+    propertyDefault: ja ? '既定値' : 'Default value',
+    propertyTransform: ja ? '変換' : 'Transform', propertyOpenTransform: ja ? '変換を開く' : 'Open Transform',
+    propertyFileName: ja ? 'ファイル名' : 'File name', propertySaveLocation: ja ? '保存場所' : 'Save location',
+    analysisStatistics: ja ? '統計情報' : 'Statistics', analysisPlayability: ja ? '弾きやすさ' : 'Playability',
+    analysisChordFrequency: ja ? 'コード使用頻度（記譜上）' : 'Chord frequency (notation)',
+    analysisSongStructure: ja ? '楽曲構成' : 'Song structure',
+    analysisRecommendedCapo: ja ? '推奨カポ' : 'Recommended capo',
+    analysisOpenTransform: ja ? 'カポ変換を開く' : 'Open capo transform',
+    analysisUnavailable: ja ? '算出できません' : 'Unavailable',
+    analysisNoChords: ja ? 'コードがありません' : 'No chords are used',
+    analysisNoSections: ja ? '明示されたセクションはありません' : 'No explicit sections',
+    'playability.veryEasy': ja ? 'とても簡単' : 'Very easy', 'playability.easy': ja ? '簡単' : 'Easy',
+    'playability.moderate': ja ? '普通' : 'Moderate', 'playability.hard': ja ? '難しい' : 'Hard',
+    'playability.veryHard': ja ? 'とても難しい' : 'Very hard',
+    patternName: ja ? '名前' : 'Name', patternType: ja ? '種類' : 'Type', patternUse: ja ? '使用' : 'Use',
+    'patternKind.rhythm': ja ? 'リズム' : 'Rhythm', 'patternKind.melody': ja ? 'メロディ' : 'Melody',
+    'patternKind.tab': 'TAB', 'patternKind.combined': ja ? '複合' : 'Combined', 'patternKind.unknown': ja ? '不明' : 'Unknown',
+    propertyValidationError: ja ? '入力値が無効です。対応する形式を確認してください。' : 'Invalid value. Check the supported format.',
+    propertyStaleError: ja ? '文書が更新されたため変更を適用できませんでした。' : 'The document changed before the edit could be applied.'
+  };
+}
+
+function inspectorAnalysisReasonLabel(reason: string, locale: 'en' | 'ja'): string {
+  if (locale !== 'ja') return reason;
+  return ({
+    'Invalid play order': '再生順序が無効です',
+    'Tempo cannot be resolved': 'テンポを解決できません',
+    'No chords are used.': 'コードがありません',
+    'The score or capo is invalid.': '譜面またはカポの指定が無効です'
+  } as Record<string, string>)[reason] ?? reason;
+}
+
 function inspectorSurfaceSnapshot(): InspectorSnapshot {
   const tab = activeTab();
   const score = tab ? currentScore(tab.source, tab) : undefined;
@@ -1108,10 +1166,7 @@ function inspectorSurfaceSnapshot(): InspectorSnapshot {
   const text = strings();
   const editorMessages = getScoreSettingsEditorMessages(state.locale);
   const labels: Record<string, string> = {
-    document: messages.inspectorTabDocument, variables: messages.inspectorTabVariables,
-    settings: messages.inspectorTabSettings, progression: messages.inspectorTabProgression,
-    documentCompact: messages.inspectorTabDocumentCompact, variablesCompact: messages.inspectorTabVariablesCompact,
-    settingsCompact: messages.inspectorTabSettingsCompact, progressionCompact: messages.inspectorTabProgressionCompact,
+    ...webInspectorLabels(state.locale),
     heading: messages.inspectorHeading, inspectorTablistLabel: messages.inspectorTablistLabel,
     progressionTitle: messages.uiProgressionTitle, lengthPrompt: messages.progressionLengthPrompt,
     lengthFour: messages.progressionLengthFour, lengthEight: messages.progressionLengthEight,
@@ -1192,24 +1247,30 @@ function inspectorSurfaceSnapshot(): InspectorSnapshot {
   if (!tab) {
     context = { kind: 'empty', status: state.locale === 'ja' ? '文書がありません' : 'No document', description: strings().createFirst };
   } else if (state.inspectorTab === 'document') {
+    const propertyError = inspectorPropertyError?.tabKey === sessionKey && inspectorPropertyError.revision === tab.revision
+      ? inspectorPropertyError : undefined;
     context = {
-      kind: 'document', status: text.document, description: '',
-      values: [
-        { label: text.title, value: score?.title || '—' }, { label: text.artist, value: score?.artist || '—' },
-        { label: text.tempo, value: score?.bpm || '96' }, { label: text.measures, value: String(score?.measures.length ?? 0) },
-        { label: text.chords, value: String(score?.usedChords.length ?? 0) }
-      ],
+      kind: 'document', status: text.document, description: '', values: [],
+      properties: buildScoreProperties(tab.source, score ?? parseGuitarDsl(tab.source)).map(property => ({
+        ...property,
+        label: labels[`property.${property.id}`] ?? property.id,
+        options: property.options?.map(value => ({ value, label: webPropertyOptionLabel(property.id, value, state.locale) })),
+        ...(propertyError?.id === property.id ? { error: propertyError.message } : property.invalid ? { error: labels.propertyValidationError } : {})
+      })),
+      fileName: tab.document.name,
+      saveLocation: tab.document.identity.storage === 'drive' ? (state.locale === 'ja' ? 'Google Drive' : 'Google Drive') : (state.locale === 'ja' ? 'ローカル' : 'Local'),
       actions: tab.document.identity.storage === 'local'
         ? [{ id: 'rename', label: labels.rename }, { id: 'delete', label: labels.delete }]
         : []
     };
   } else if (state.inspectorTab === 'variables') {
     context = {
-      kind: 'variables', status: messages.inspectorVariablesTitle, description: messages.inspectorVariablesDescription,
+      kind: 'variables', status: state.locale === 'ja' ? 'パターン' : 'Patterns', description: messages.inspectorVariablesDescription,
       variables: (score?.letDefinitions ?? []).map(item => {
         return {
           name: item.name, value: item.value, line: item.line, nameStartCol: item.nameStartCol, nameEndCol: item.nameEndCol,
           valid: item.valid, duplicate: item.duplicate, allowedContexts: item.allowedContexts,
+          patternKind: webPatternKind(item.allowedContexts),
           usageCount: item.usageLocations.length,
           directReferences: item.directReferences.map(reference => ({ line: reference.line, startCol: reference.startCol,
             endCol: reference.endCol, kind: reference.kind, ...(reference.via ? { via: reference.via } : {}),
@@ -1277,6 +1338,30 @@ function inspectorSurfaceSnapshot(): InspectorSnapshot {
         { id: 'advanced', label: editorMessages.panelTitle, fields }
       ]
     };
+  } else if (state.inspectorTab === 'analysis') {
+    let result = inspectorAnalysisCache;
+    if (!result || result.tabKey !== sessionKey || result.revision !== tab.revision || result.source !== tab.source) {
+      result = { tabKey: sessionKey, revision: tab.revision, source: tab.source, result: buildScoreAnalysis(score ?? parseGuitarDsl(tab.source), tab.source) };
+      inspectorAnalysisCache = result;
+    }
+    const analysis = result.result;
+    const metricLabels: Record<string, string> = {
+      notationMeasures: state.locale === 'ja' ? '記譜小節数' : 'Notation measures',
+      performanceMeasures: state.locale === 'ja' ? '演奏小節数' : 'Performance measures',
+      chordTypes: state.locale === 'ja' ? '使用コード種類数' : 'Chord types',
+      duration: state.locale === 'ja' ? '演奏時間' : 'Duration'
+    };
+    context = {
+      kind: 'analysis', status: state.locale === 'ja' ? '分析' : 'Analysis', description: '',
+      groups: [
+        { id: 'metrics', label: labels.analysisStatistics, metrics: analysis.metrics.map(metric => ({ ...metric, ...(metric.reason ? { reason: inspectorAnalysisReasonLabel(metric.reason, state.locale) } : {}), label: metricLabels[metric.id] ?? metric.id })) },
+        { id: 'playability', label: labels.analysisPlayability,
+          ...(analysis.playability ? { playability: analysis.playability } : {}), ...(analysis.playabilityReason ? { reason: inspectorAnalysisReasonLabel(analysis.playabilityReason, state.locale) } : {}) },
+        { id: 'frequency', label: labels.analysisChordFrequency,
+          frequencies: analysis.chordFrequencies.map(item => ({ key: item.key, name: item.label ? `${item.name}@${item.label}` : item.name, count: item.count })) },
+        { id: 'sections', label: labels.analysisSongStructure, sections: analysis.sections }
+      ]
+    };
   } else {
     const progression = state.lastProgression?.source === tab.source && state.lastProgression.revision === tab.revision
       ? state.lastProgression : undefined;
@@ -1297,8 +1382,22 @@ function inspectorSurfaceSnapshot(): InspectorSnapshot {
   return {
     surface: 'inspector', surfaceEpoch: inspectorSurfaceEpoch, attemptId: `inspector-${inspectorGeneration}`,
     identity, revision: inspectorGeneration, locale: state.locale, activeTab: state.inspectorTab,
-    availableTabs: ['document', 'variables', 'settings', 'progression'], labels, context
+    availableTabs: ['document', 'variables', 'settings', 'progression', 'analysis'], labels, context
   };
+}
+
+function webPropertyOptionLabel(id: string, value: string, locale: 'en' | 'ja'): string {
+  if (id === 'feel') return ({ straight: locale === 'ja' ? 'ストレート' : 'Straight', swing: 'Swing', shuffle: 'Shuffle' } as Record<string, string>)[value] ?? value;
+  if (id === 'pickup' && value === '') return locale === 'ja' ? 'なし' : 'None';
+  return value;
+}
+
+function webPatternKind(contexts: readonly string[]): 'rhythm' | 'melody' | 'tab' | 'combined' | 'unknown' {
+  const known = new Set(['measure', 'rhythm', 'melody', 'tab']);
+  if (contexts.length === 0 || contexts.some(value => !known.has(value))) return 'unknown';
+  const normalized = new Set(contexts.map(value => value === 'measure' ? 'rhythm' : value));
+  if (normalized.size > 1) return 'combined';
+  return [...normalized][0] as 'rhythm' | 'melody' | 'tab';
 }
 
 function workspaceSnapshot(): Readonly<WorkspaceViewSnapshot> {
@@ -3200,7 +3299,7 @@ function dispatchInspectorActionCurrent(action: SurfaceAction, identity: Inspect
   const payload = action.payload ?? {};
   if (action.command === 'inspector.tab') {
     const next = payload.tab;
-    if (next === 'document' || next === 'variables' || next === 'settings' || next === 'progression') {
+    if (next === 'document' || next === 'variables' || next === 'settings' || next === 'progression' || next === 'analysis') {
       if (next !== 'progression' && state.inspectorTab === 'progression' && progressionAudioLease.activeLeaseId) void stopCandidateAudition();
       state.inspectorTab = next;
       if (next === 'progression' && tab && (!state.lastProgression || state.lastProgression.source !== tab.source || state.lastProgression.revision !== tab.revision
@@ -3210,7 +3309,51 @@ function dispatchInspectorActionCurrent(action: SurfaceAction, identity: Inspect
     }
     return;
   }
+  if (action.command === 'properties.openCapo' && tab && state.inspectorTab === 'document') {
+    state.inspectorTab = 'settings';
+    renderInspector();
+    return;
+  }
   if (!tab) return;
+  if (action.command === 'properties.commit') {
+    const request = payload.request as ScorePropertyEditRequest | undefined;
+    if (state.inspectorTab !== 'document' || !request
+      || !SCORE_PROPERTY_DEFINITIONS.some(definition => definition.id === request.key)
+      || (request.kind !== 'set' && request.kind !== 'reset')
+      || (request.kind === 'set' && typeof request.value !== 'string' && typeof request.value !== 'boolean')) return;
+    if (typeof payload.expectedValue !== 'string' || typeof payload.expectedDefined !== 'boolean') return;
+    const expectedSource = tab.source;
+    const expectedRevision = tab.revision;
+    const score = parseGuitarDsl(expectedSource);
+    const expectedProperty = buildScoreProperties(expectedSource, score).find(item => item.id === request.key);
+    if (!expectedProperty || expectedProperty.value !== payload.expectedValue || expectedProperty.defined !== payload.expectedDefined) {
+      inspectorPropertyError = { tabKey: tabKey(tab), revision: expectedRevision, id: request.key,
+        message: state.locale === 'ja' ? 'ソースが更新されたため、もう一度入力してください。' : 'The source changed; edit this value again.' };
+      renderInspector();
+      return;
+    }
+    if (sourceEditor.hasPendingEdit() || sourceEditor.getSource() !== expectedSource) return;
+    const result = planScorePropertyEdit(expectedSource, score, request);
+    if (!result.ok) {
+      const validation = 'code' in result ? result.code : 'staleSource';
+      inspectorPropertyError = {
+        tabKey: tabKey(tab), revision: expectedRevision, id: request.key,
+        message: validation === 'invalidValue' ? (state.locale === 'ja' ? '入力値が無効です。対応する形式を確認してください。' : 'Invalid value. Check the supported format.')
+          : validation === 'duplicateHeader' ? (state.locale === 'ja' ? '同じ項目のヘッダーが複数あります。ソースで整理してください。' : 'Multiple headers define this property. Resolve them in the source.')
+            : validation === 'headerInsideBody' ? (state.locale === 'ja' ? '対象ヘッダーが楽譜本文内にあります。ソースで修正してください。' : 'The matching header is inside the score body. Fix it in the source.')
+              : (state.locale === 'ja' ? '文書が更新されたため変更を適用できませんでした。' : 'The document changed before the edit could be applied.')
+      };
+      renderInspector();
+      return;
+    }
+    inspectorPropertyError = undefined;
+    if (result.resultingSource !== expectedSource && activeTab() === tab && state.inspectorTab === 'document'
+      && tab.revision === expectedRevision && tab.source === expectedSource
+      && !sourceEditor.hasPendingEdit() && sourceEditor.getSource() === expectedSource) {
+      replaceEditorSourceWithUndo(result.resultingSource);
+    }
+    return;
+  }
   switch (action.command) {
     case 'document.rename': {
       if (tab.document.identity.storage !== 'local') return;

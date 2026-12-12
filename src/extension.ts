@@ -150,7 +150,18 @@ export function activate(context: vscode.ExtensionContext) {
   const msgs = getMessages(currentLocale);
   let previewPreferences: PreviewPreferences = normalizePreviewPreferences(context.globalState.get<unknown>('guitardsl.previewPreferences.v1'));
   let previewPreferencesWriteQueue: Promise<void> = Promise.resolve();
-  const inspector = registerGuitarDslInspector(context, currentLocale);
+  const inspector = registerGuitarDslInspector(context, currentLocale, () => {
+    const activeDocument = vscode.window.activeTextEditor?.document;
+    if (isGuitarDslDocument(activeDocument)) {
+      return { uri: activeDocument.uri.toString(), version: activeDocument.version };
+    }
+    const previewDocument = lastActiveGuitarDslDoc;
+    return currentPanel?.active === true && previewDocument
+      && vscode.workspace.textDocuments.includes(previewDocument)
+      && previewLifecycleProbe.currentDocumentUri === previewDocument.uri.toString()
+      ? { uri: previewDocument.uri.toString(), version: previewDocument.version }
+      : undefined;
+  });
   const visualEditingHost = new VisualEditingHostController();
   let variableSelectionName: string | undefined;
   type PreviewUiMode = 'normal' | 'edit' | 'practice';
@@ -397,16 +408,18 @@ export function activate(context: vscode.ExtensionContext) {
   });
   const refreshInspectorContext = (document?: vscode.TextDocument) => {
     settingsController?.invalidateIfDifferent(isGuitarDslDocument(document) ? document.uri.toString() : undefined);
+    const currentInspectorContext = inspector.currentContext;
+    const previewOwnsInspectorDocument = currentInspectorContext.kind !== 'empty'
+      && currentPanel?.active === true
+      && previewLifecycleProbe.currentDocumentUri === currentInspectorContext.uri;
     if (isGuitarDslDocument(document)) {
       if (inspector.currentContext.kind === 'variables' && inspector.currentContext.uri === document.uri.toString()) {
         if (inspector.currentContext.version !== document.version) setVariablesContext(document, false);
       } else inspector.showDocument(document.uri.toString(), document.version);
-    } else if (inspector.currentContext.kind === 'document') {
+    } else if (inspector.currentContext.kind === 'document' && !previewOwnsInspectorDocument) {
       inspector.invalidate(inspector.currentContext.uri);
     } else if (inspector.currentContext.kind === 'variables') {
-      const previewOwnsCurrentDocument = currentPanel?.active === true
-        && previewLifecycleProbe.currentDocumentUri === inspector.currentContext.uri;
-      if (!previewOwnsCurrentDocument) {
+      if (!previewOwnsInspectorDocument) {
         visualEditingHost.cancel('variables');
         inspector.invalidate(inspector.currentContext.uri);
       }
@@ -417,8 +430,9 @@ export function activate(context: vscode.ExtensionContext) {
   vscode.workspace.onDidChangeTextDocument(event => {
     const changedUri = event.document.uri.toString();
     settingsController?.invalidate(changedUri);
-    const inspectorTracksChangedDocument = inspector.currentContext.kind === 'variables'
-      && inspector.currentContext.uri === changedUri;
+    const inspectorTracksChangedDocument = inspector.currentContext.kind !== 'empty'
+      && inspector.currentContext.uri === changedUri
+      && (inspector.currentContext.kind === 'variables' || inspector.currentContext.kind === 'document');
     if (inspectorTracksChangedDocument
       || vscode.window.activeTextEditor?.document.uri.toString() === changedUri) {
       refreshInspectorContext(event.document);
@@ -824,7 +838,7 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     if (document.version !== request.documentVersion) return;
-    if (request.tab === 'document') {
+    if (request.tab === 'document' || request.tab === 'analysis') {
       inspector.showDocument(document.uri.toString(), document.version, true);
     } else if (request.tab === 'variables') {
       variableSelectionName = undefined;
