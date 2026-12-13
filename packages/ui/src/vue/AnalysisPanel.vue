@@ -7,7 +7,7 @@ const props = defineProps<{
   labels: Readonly<Record<string, string>>;
   active: boolean;
 }>();
-const emit = defineEmits<{ 'open-transform': [] }>();
+const emit = defineEmits<{ 'open-capo': [] }>();
 const open = reactive<Record<string, boolean>>({ metrics: true, playability: true, frequency: true, sections: true });
 const groups = computed(() => new Map((props.model?.groups ?? []).map(group => [group.id, group])));
 const metricGroup = computed(() => groups.value.get('metrics'));
@@ -35,7 +35,7 @@ function range(start: number, end: number): string { return start === end ? Stri
           <div class="analysis-playability-value"><strong>{{ playabilityGroup.playability.score }}</strong><span>/ 100</span><b>{{ label(`playability.${playabilityGroup.playability.level}`) }}</b></div>
           <div class="analysis-score-track" role="progressbar" :aria-label="label('analysisPlayability')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="playabilityGroup.playability.score"><span :style="{ width: `${playabilityGroup.playability.score}%` }"></span></div>
           <div class="analysis-recommended" v-if="playabilityGroup.playability.recommendedCapo !== undefined"><span>{{ label('analysisRecommendedCapo') }}</span><strong>{{ playabilityGroup.playability.recommendedCapo }}</strong></div>
-          <button type="button" class="analysis-link" @click="emit('open-transform')">{{ label('analysisOpenTransform') }} ›</button>
+          <button type="button" class="analysis-link" @click="emit('open-capo')">{{ label('analysisOpenTransform') }} ›</button>
         </template>
         <p v-else class="analysis-unavailable" :title="playabilityGroup?.reason">— · {{ playabilityGroup?.reason ?? label('analysisUnavailable') }}</p>
       </div>

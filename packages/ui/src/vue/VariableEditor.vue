@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { InspectorContextSnapshot, SurfaceAction, VariableDefinitionSnapshot } from './model/protocol';
 import type { LetOperation } from '@guitardsl/core/visualEditing/model';
 
-const props = defineProps<{ model: Extract<InspectorContextSnapshot, { kind: 'variables' }>; labels: Readonly<Record<string, string>>; active: boolean }>();
+const props = defineProps<{ model: Extract<InspectorContextSnapshot, { kind: 'variables' }>; labels: Readonly<Record<string, string>>; active: boolean; draftResetGeneration?: number }>();
 const emit = defineEmits<{ action: [value: SurfaceAction] }>();
 type OperationKind = 'chooseReference' | 'add' | 'editGlobal' | 'rename' | 'clone' | 'deleteUnused' | 'detachLocal';
 const operation = ref<OperationKind>('editGlobal');
@@ -11,6 +11,8 @@ const name = ref('');
 const value = ref('');
 const referenceIndex = ref('0');
 const error = ref('');
+type FormState = { operation: OperationKind; name: string; value: string; referenceIndex: string };
+const baseline = ref<FormState>();
 const selected = computed(() => props.model.variables.find(item => item.name === props.model.selectedName) ?? props.model.variables[0]);
 const references = computed(() => selected.value?.references ?? []);
 const directReferences = computed(() => (selected.value?.directReferences ?? references.value)
@@ -42,14 +44,24 @@ function resetForm(): void {
     `${item.line}:${item.startCol}:${item.endCol}` === props.model.referenceSelection);
   referenceIndex.value = String(referenceIndexForContext < 0 ? 0 : referenceIndexForContext);
   error.value = '';
+  baseline.value = { operation: operation.value, name: name.value, value: value.value, referenceIndex: referenceIndex.value };
 }
+
+const dirty = computed(() => {
+  const initial = baseline.value;
+  return Boolean(initial && (operation.value !== initial.operation || name.value !== initial.name
+    || value.value !== initial.value || referenceIndex.value !== initial.referenceIndex));
+});
 
 watch([
   () => props.model.draftRevision,
   () => props.model.selectedName,
   () => props.model.requiresReferenceChoice,
-  () => props.model.referenceSelection
+  () => props.model.referenceSelection,
+  () => props.draftResetGeneration
 ], () => resetForm(), { immediate: true });
+watch(dirty, value => emit('action', { command: 'inspector.draftState', payload: { kind: 'variables', dirty: value } }),
+  { immediate: true, flush: 'sync' });
 
 function selectOperation(): void {
   error.value = '';

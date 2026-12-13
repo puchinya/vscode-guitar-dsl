@@ -25,10 +25,8 @@ const fieldsByGroup = computed(() => ({
 }));
 const sectionLabels: Record<string, string> = { song: 'propertySong', music: 'propertyMusic', layout: 'propertyLayout', fonts: 'propertyFonts', file: 'propertyFile' };
 watch(() => [props.identity.documentUri, props.identity.documentVersion] as const, () => {
-  for (const key of Object.keys(drafts)) delete drafts[key];
-  dirty.clear();
-  for (const key of Object.keys(lastSent)) delete lastSent[key];
-});
+  discardDrafts();
+}, { flush: 'sync' });
 function value(item: InspectorPropertySnapshot): string {
   return dirty.has(item.id) ? drafts[item.id] ?? item.value : item.value;
 }

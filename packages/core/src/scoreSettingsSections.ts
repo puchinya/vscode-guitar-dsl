@@ -72,6 +72,10 @@ export class CapoSection implements ScoreSettingsSection {
     return this.selected ?? sourceCapo;
   }
 
+  hasDraft(sourceCapo: number | null): boolean {
+    return this.selected !== undefined && this.selected !== sourceCapo;
+  }
+
   buildModel(ctx: ScoreSettingsSectionContext): CapoSectionModel {
     const m = ctx.messages;
     const text = ctx.source;
@@ -187,6 +191,10 @@ export class BeginnerSection implements ScoreSettingsSection {
     return { barrePolicy: this.barrePolicy, targetCapo: this.selected };
   }
 
+  hasDraft(): boolean {
+    return this.barrePolicy !== 'forbid' || this.selected !== undefined;
+  }
+
   buildModel(ctx: ScoreSettingsSectionContext): BeginnerSectionModel {
     const m = ctx.messages;
     const text = ctx.source;
@@ -277,6 +285,10 @@ export class TransposeSection implements ScoreSettingsSection {
       ? { kind: 'explicit', capo: this.explicitCapo ?? sourceCapo ?? 0 }
       : { kind: this.capoMode };
     return { semitones: this.semitones, capoMode };
+  }
+
+  hasDraft(): boolean {
+    return this.semitones !== 0 || this.capoMode !== 'keep' || this.explicitCapo !== undefined;
   }
 
   setSemitones(semitones: number): boolean {

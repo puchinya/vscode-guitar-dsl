@@ -5718,5 +5718,16 @@
         }
       }
     ]
+  },
+  {
+    "name": "empty-300-ja-dark",
+    "sha256": "af4b9ba6619ddb45fcbd5f481ae86e2180e93ce8f35ec7656d40aadd8c30f070",
+    "imageWidth": 300,
+    "imageHeight": 730,
+    "panelWidth": 300,
+    "tabsWidth": 276,
+    "tabsScrollWidth": 276,
+    "selected": "document",
+    "rows": []
   }
 ]

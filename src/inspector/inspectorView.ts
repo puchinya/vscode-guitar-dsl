@@ -246,8 +246,8 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
       }
       return;
     }
-    if (action.command === 'properties.openCapo' && context.kind === 'document' && this.activeTab === 'document') {
-      this.activeTab = 'settings';
+    if (action.command === 'properties.openCapo' && context.kind === 'document'
+      && (this.activeTab === 'document' || this.activeTab === 'analysis')) {
       await this.handleMessage({ ...base, command: 'inspectorSelectTab', tab: 'settings' });
       return;
     }

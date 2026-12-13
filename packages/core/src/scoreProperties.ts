@@ -158,14 +158,24 @@ function validateValue(id: ScorePropertyId, value: ScorePropertyInput, score: Pa
   return undefined;
 }
 
-function lineOffsets(source: string): { starts: number[]; ends: number[]; eol: string } {
+function lineOffsets(source: string): { starts: number[]; ends: number[] } {
   const starts = [0];
   const ends: number[] = [];
   for (let i = 0; i < source.length; i++) {
     if (source[i] === '\n') { ends.push(i > 0 && source[i - 1] === '\r' ? i - 1 : i); starts.push(i + 1); }
   }
   ends.push(source.length);
-  return { starts, ends, eol: source.includes('\r\n') ? '\r\n' : '\n' };
+  return { starts, ends };
+}
+
+function lineEndingNear(source: string, offset: number): string {
+  for (let index = offset; index < source.length; index++) {
+    if (source[index] === '\n') return index > 0 && source[index - 1] === '\r' ? '\r\n' : '\n';
+  }
+  for (let index = Math.min(offset - 1, source.length - 1); index >= 0; index--) {
+    if (source[index] === '\n') return index > 0 && source[index - 1] === '\r' ? '\r\n' : '\n';
+  }
+  return '\n';
 }
 
 function headerValueOffsets(source: string, header: HeaderLine): { start: number; end: number } | undefined {
@@ -211,10 +221,13 @@ export function planScorePropertyEdit(source: string, score: ParsedScore, reques
     const rawLine = source.slice(start, end);
     const indent = rawLine.match(/^\s*/)?.[0] ?? '';
     const valueStartInLine = header.valueStart - start;
-    const commentAt = rawLine.search(/\s+#/);
+    const rawValue = rawLine.slice(valueStartInLine);
+    const valueParts = splitHeaderValue(rawValue);
+    const hasComment = valueParts.source.length < rawValue.length;
+    const commentIndex = hasComment ? rawValue.indexOf('#', valueParts.source.length) : -1;
     if (removing) {
-      if (commentAt >= 0) {
-        const hashAt = rawLine.indexOf('#', commentAt);
+      if (commentIndex >= 0) {
+        const hashAt = valueStartInLine + commentIndex;
         edit = { start: start + indent.length, end: start + hashAt, expected: rawLine.slice(indent.length, hashAt), text: '' };
       } else {
         const lineEndWithNewline = end < source.length ? (source[end] === '\r' ? end + 2 : end + 1) : end;
@@ -225,18 +238,30 @@ export function planScorePropertyEdit(source: string, score: ParsedScore, reques
       const range = headerValueOffsets(source, header);
       if (!range) return { ok: false, code: 'staleSource', detail: 'The parser returned a stale header span.' };
       const currentSpan = source.slice(range.start, range.end);
-      edit = { start: range.start, end: range.end, expected: currentSpan, text };
+      const suffix = source.slice(range.end, end);
+      const replacement = hasComment && suffix.startsWith('#') && !/[ \t]$/.test(text) ? `${text} ` : text;
+      edit = { start: range.start, end: range.end, expected: currentSpan, text: replacement };
       if (valueStartInLine < 0) return { ok: false, code: 'staleSource', detail: 'The parser returned a stale header span.' };
     }
   } else {
-    const line = score.firstBodyLine;
-    const offset = line === undefined ? source.length : offsets.starts[line] ?? source.length;
-    const insertAt = offset === 0 && source.charCodeAt(0) === 0xfeff ? 1 : offset;
-    const before = source.slice(0, insertAt);
+    const legalHeaderLines = (score.headerLines ?? []).filter(line => score.firstBodyLine === undefined || line.line < score.firstBodyLine);
+    const lastHeaderLine = legalHeaderLines.reduce<number | undefined>((last, line) => last === undefined ? line.line : Math.max(last, line.line), undefined);
+    const bomOffset = source.charCodeAt(0) === 0xfeff ? 1 : 0;
+    let insertAt = bomOffset;
+    let prefix = '';
+    let insertionEol: string | undefined;
+    if (lastHeaderLine !== undefined) {
+      const lineEnd = offsets.ends[lastHeaderLine] ?? source.length;
+      const terminatorEnd = source[lineEnd] === '\r' ? lineEnd + 2 : source[lineEnd] === '\n' ? lineEnd + 1 : lineEnd;
+      if (terminatorEnd > lineEnd) {
+        insertAt = terminatorEnd;
+        insertionEol = source[lineEnd] === '\r' ? '\r\n' : '\n';
+      }
+      else { insertAt = lineEnd; prefix = lineEndingNear(source, lineEnd); }
+    }
+    const eol = insertionEol ?? lineEndingNear(source, insertAt);
     const after = source.slice(insertAt);
-    const prefix = before.length > 0 && source.charCodeAt(0) === 0xfeff && insertAt === 1 ? ''
-      : before.length > 0 && !before.endsWith('\n') ? offsets.eol : '';
-    const suffix = after.length > 0 ? offsets.eol : '';
+    const suffix = after.length > 0 ? eol : '';
     const insert = `${prefix}${definition.header}: ${text}${suffix}`;
     edit = { start: insertAt, end: insertAt, expected: '', text: insert };
   }

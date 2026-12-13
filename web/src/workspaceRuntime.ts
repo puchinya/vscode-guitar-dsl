@@ -215,6 +215,7 @@ const STRINGS = {
     ready: 'Local storage ready', unavailable: 'Local storage is unavailable. Download your work to keep a copy.', loadingDrive: 'Loading Drive files…',
     previewEditGuard: 'Apply the pending Preview edit before changing modes.', noSuggestions: 'No suggestion is available for this score.',
     confirmDelete: 'Delete this local score and its draft?',
+    confirmInspectorDraftDiscard: 'Discard the un-applied Pattern or Transform changes and switch tabs?',
     audition: 'Audition', stopAudition: 'Stop audition', audioStarting: 'Starting audition…',
     audioPlaying: 'Audition playing.', audioStopped: 'Audition stopped.', audioUnavailable: 'Audio audition is unavailable.',
     problems: 'Problems', toolWindows: 'Tool windows', noProblems: 'No problems', previewEmpty: 'No score', previewInvalid: 'Unable to parse source',
@@ -272,6 +273,7 @@ const STRINGS = {
     ready: 'ローカル保存を利用できます', unavailable: 'ローカル保存を利用できません。作業内容を残すにはダウンロードしてください。', loadingDrive: 'Drive のファイルを読み込み中…',
     previewEditGuard: 'Preview の編集中の内容を適用してからモードを切り替えてください。', noSuggestions: 'この楽譜では提案できません。',
     confirmDelete: 'このローカル楽譜と下書きを削除しますか？',
+    confirmInspectorDraftDiscard: '未適用のパターンまたは変換の変更を破棄してタブを切り替えますか？',
     audition: '試聴', stopAudition: '試聴を停止', audioStarting: '試聴を開始しています…',
     audioPlaying: '試聴中です。', audioStopped: '試聴を停止しました。', audioUnavailable: '試聴を利用できません。',
     problems: '問題', toolWindows: 'ツールウィンドウ', noProblems: '問題はありません', previewEmpty: '譜面がありません', previewInvalid: 'ソースを解析できません',
@@ -917,6 +919,10 @@ let inspectorGeneration = 0;
 let inspectorSessionKey = '';
 let inspectorSessionGeneration = 0;
 let inspectorVariableError: string | undefined;
+let inspectorVariableDraftDirty = false;
+let inspectorVariableDraftIdentityKey: string | undefined;
+let inspectorDraftResetGeneration = 0;
+let inspectorTransitionIntent = 0;
 let inspectorPropertyError: { tabKey: string; revision: number; id: string; message: string } | undefined;
 let inspectorAnalysisCache: { tabKey: string; revision: number; source: string; result: ReturnType<typeof buildScoreAnalysis> } | undefined;
 const inspectorSurfaceEpoch = crypto.randomUUID();
@@ -1158,6 +1164,12 @@ function inspectorSurfaceSnapshot(): InspectorSnapshot {
   const tab = activeTab();
   const score = tab ? currentScore(tab.source, tab) : undefined;
   const sessionKey = tab ? tabKey(tab) : '';
+  const variableDraftIdentityKey = `${sessionKey}\u0000${tab?.revision ?? -1}`;
+  if (variableDraftIdentityKey !== inspectorVariableDraftIdentityKey) {
+    inspectorVariableDraftIdentityKey = variableDraftIdentityKey;
+    inspectorVariableDraftDirty = false;
+    inspectorDraftResetGeneration++;
+  }
   if (sessionKey !== inspectorSessionKey) {
     inspectorSessionKey = sessionKey;
     inspectorSessionGeneration++;
@@ -1382,7 +1394,8 @@ function inspectorSurfaceSnapshot(): InspectorSnapshot {
   return {
     surface: 'inspector', surfaceEpoch: inspectorSurfaceEpoch, attemptId: `inspector-${inspectorGeneration}`,
     identity, revision: inspectorGeneration, locale: state.locale, activeTab: state.inspectorTab,
-    availableTabs: ['document', 'variables', 'settings', 'progression', 'analysis'], labels, context
+    availableTabs: ['document', 'variables', 'settings', 'progression', 'analysis'], labels,
+    draftResetGeneration: inspectorDraftResetGeneration, context
   };
 }
 
@@ -1596,6 +1609,7 @@ async function setActive(key: string, isCurrent?: () => boolean): Promise<void> 
   const operationGeneration = workspaceOperationGeneration;
   const next = state.tabs.find(tab => tabKey(tab) === key);
   if (!next || isCurrent && !isCurrent()) return;
+  if (state.activeKey !== key) inspectorTransitionIntent++;
   const selectionSequence = ++workspaceViewSelectionSequence;
   if (state.activeKey === key && state.activeView === 'document') return;
   if ((state.activeKey !== key || state.activeView === 'welcome') && !editorReadyForDocumentChange()) return;
@@ -3086,6 +3100,13 @@ function stopWebAuditionAudio(leaseId: string, requestId: string): void {
       progressionAudioLease.acknowledge({ command: 'progressionAudioStopped', leaseId, requestId });
       renderInspector();
     };
+    const holdAcknowledgement = (window as Window & {
+      __guitarDslHoldInspectorAudioStopAcknowledgement?: (activeLeaseId: string) => Promise<void> | undefined;
+    }).__guitarDslHoldInspectorAudioStopAcknowledgement;
+    if (holdAcknowledgement) {
+      void Promise.resolve(holdAcknowledgement(leaseId)).then(finishStop, () => pendingAudioStopTimers.delete(stopKey));
+      return;
+    }
     if (needsFadeOut) {
       const timer = window.setTimeout(finishStop, 35);
       pendingAudioStopTimers.set(stopKey, timer);
@@ -3241,8 +3262,8 @@ function startCandidateAudition(tab: OpenTab, candidate: ProgressionCandidate, _
   }).catch(() => finishPlaybackStartLog(requestId, 'failure', 'unknown'));
 }
 
-async function stopCandidateAudition(): Promise<void> {
-  if (!progressionAudioLease.activeLeaseId) return;
+async function stopCandidateAudition(): Promise<boolean> {
+  if (!progressionAudioLease.activeLeaseId) return true;
   const logContext: LogOperationContext = { correlationId: createCorrelationId(), generation: progressionSessionGeneration,
     operationNumber: progressionSessionGeneration };
   const startedAt = Date.now();
@@ -3257,10 +3278,69 @@ async function stopCandidateAudition(): Promise<void> {
       state.audioCandidateId = undefined;
       renderInspector();
     }
+    return stopped;
   } catch {
     getWorkspaceLogger().emit({ event: 'playback.operation.result', level: 'WARN', operation: 'playback.stop', outcome: 'failure', code: 'unknown',
       durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
+    return false;
   }
+}
+
+function hasWebScoreSettingsDraft(tab: OpenTab): boolean {
+  const section = state.scoreSettingsSection;
+  const context = webSettingsContext(tab);
+  if (section === 'capo') {
+    const model = webScoreSettingsSections.capo.buildModel(context) as CapoSectionModel;
+    return webScoreSettingsSections.capo.hasDraft(model.sourceCapo);
+  }
+  if (section === 'beginner') return webScoreSettingsSections.beginner.hasDraft();
+  return webScoreSettingsSections.transpose.hasDraft();
+}
+
+function requestInspectorTabTransition(
+  next: InspectorTab,
+  options: { settingsSection?: ScoreSettingsSectionId; dismissProgression?: boolean } = {}
+): void {
+  const intent = ++inspectorTransitionIntent;
+  const tab = activeTab();
+  if (!tab || next === state.inspectorTab && options.settingsSection === undefined) return;
+  const from = state.inspectorTab;
+  const uri = activeIdentityLabel(tab);
+  const version = tab.revision;
+  const sessionGeneration = inspectorSessionGeneration;
+  const isCurrent = () => !runtimeDisposed && !reloadPreparationActive && !pageCacheSuspended && !moveToDriveInProgress
+    && intent === inspectorTransitionIntent && activeTab() === tab && activeIdentityLabel(tab) === uri
+    && tab.revision === version && inspectorSessionGeneration === sessionGeneration && state.inspectorTab === from;
+  const hasDraft = from === 'variables' && inspectorVariableDraftDirty
+    || from === 'settings' && hasWebScoreSettingsDraft(tab);
+  if (hasDraft && !window.confirm(strings().confirmInspectorDraftDiscard)) return;
+  if (!isCurrent()) return;
+  if (hasDraft && from === 'variables') {
+    inspectorVariableDraftDirty = false;
+    inspectorDraftResetGeneration++;
+    renderInspector();
+  } else if (hasDraft && from === 'settings') {
+    resetWebScoreSettings();
+    renderInspector();
+  }
+  void (async () => {
+    if (from === 'progression' && next !== 'progression' && progressionAudioLease.activeLeaseId) {
+      const stopped = await stopCandidateAudition();
+      if (!stopped) {
+        if (isCurrent()) showMessage(strings().audioUnavailable, 'error');
+        return;
+      }
+      if (!isCurrent() || progressionAudioLease.activeLeaseId) return;
+    }
+    if (!isCurrent()) return;
+    state.inspectorTab = next;
+    if (options.settingsSection) state.scoreSettingsSection = options.settingsSection;
+    if (options.dismissProgression) { state.lastProgression = undefined; state.progressionCandidateId = undefined; }
+    if (next === 'progression' && (!state.lastProgression || state.lastProgression.source !== tab.source || state.lastProgression.revision !== tab.revision
+      || state.lastProgression.bars !== state.progressionBars || state.lastProgression.operation !== state.progressionOperation)) {
+      void suggestProgression(tab);
+    } else renderInspector();
+  })().catch(error => { if (isCurrent()) showMessage(shortError(error), 'error'); });
 }
 
 function dispatchInspectorAction(action: SurfaceAction, identity: InspectorIdentity): void {
@@ -3297,21 +3377,22 @@ function dispatchInspectorActionCurrent(action: SurfaceAction, identity: Inspect
     || identity.inspectorGeneration !== inspectorGeneration
     || identity.sessionGeneration !== inspectorSessionGeneration) return;
   const payload = action.payload ?? {};
-  if (action.command === 'inspector.tab') {
-    const next = payload.tab;
-    if (next === 'document' || next === 'variables' || next === 'settings' || next === 'progression' || next === 'analysis') {
-      if (next !== 'progression' && state.inspectorTab === 'progression' && progressionAudioLease.activeLeaseId) void stopCandidateAudition();
-      state.inspectorTab = next;
-      if (next === 'progression' && tab && (!state.lastProgression || state.lastProgression.source !== tab.source || state.lastProgression.revision !== tab.revision
-        || state.lastProgression.bars !== state.progressionBars || state.lastProgression.operation !== state.progressionOperation)) {
-        void suggestProgression(tab);
-      } else renderInspector();
+  if (action.command === 'inspector.draftState') {
+    if (state.inspectorTab === 'variables' && payload.kind === 'variables' && typeof payload.dirty === 'boolean') {
+      inspectorVariableDraftDirty = payload.dirty;
     }
     return;
   }
-  if (action.command === 'properties.openCapo' && tab && state.inspectorTab === 'document') {
-    state.inspectorTab = 'settings';
-    renderInspector();
+  if (action.command === 'inspector.tab') {
+    const next = payload.tab;
+    if (next === 'document' || next === 'variables' || next === 'settings' || next === 'progression' || next === 'analysis') {
+      requestInspectorTabTransition(next);
+    }
+    return;
+  }
+  if (action.command === 'properties.openCapo' && tab
+    && (state.inspectorTab === 'document' || state.inspectorTab === 'analysis')) {
+    requestInspectorTabTransition('settings', { settingsSection: 'capo' });
     return;
   }
   if (!tab) return;
@@ -3496,8 +3577,7 @@ function dispatchInspectorActionCurrent(action: SurfaceAction, identity: Inspect
       return;
     }
     case 'progression.cancel':
-      if (progressionAudioLease.activeLeaseId) void stopCandidateAudition();
-      state.lastProgression = undefined; state.progressionCandidateId = undefined; state.inspectorTab = 'document'; renderInspector();
+      requestInspectorTabTransition('document', { dismissProgression: true });
       return;
     default:
       return;
@@ -6931,7 +7011,11 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
     if (message.orientation === 'portrait' || message.orientation === 'landscape') tab.orientation = message.orientation;
     void downloadPdf(tab); return;
   }
-  if (message.command === 'openScoreSettingsFromPreview') { state.inspectorTab = 'settings'; renderInspector(); return; }
+  if (message.command === 'openScoreSettingsFromPreview' && isCurrent) {
+    const section = message.section === 'beginner' || message.section === 'transpose' ? message.section : 'capo';
+    requestInspectorTabTransition('settings', { settingsSection: section });
+    return;
+  }
   if (message.command === 'editChord' && isCurrent && typeof message.key === 'string') {
     const originalSource = tab.source;
     const originalRevision = tab.revision;

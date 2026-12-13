@@ -535,6 +535,21 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.match(analysisState.text, /Notation measures/u);
       assert.strictEqual(doc.getText(), changed, 'switching to analysis leaves the source unchanged');
 
+      await evaluateInspectorWebview<void>('document.querySelector("#analysis-state .analysis-link")?.click()');
+      let capoSettings = '';
+      for (let attempt = 0; attempt < 100; attempt++) {
+        capoSettings = await evaluateInspectorWebview<string>(`JSON.stringify({
+          selected: document.getElementById('inspector-tab-settings')?.getAttribute('aria-selected'),
+          section: document.querySelector('#settings-tabs [data-inspector-control="section"][data-inspector-key="capo"]')?.getAttribute('aria-selected')
+        })`);
+        if (JSON.parse(capoSettings).selected === 'true') break;
+        await settle(20);
+      }
+      assert.deepStrictEqual(JSON.parse(capoSettings), { selected: 'true', section: 'true' },
+        'the analysis recommended-capo link selects the Capo section');
+      assert.strictEqual(doc.getText(), changed, 'opening the recommended capo transform does not change source');
+      await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+
       await undoIn(doc);
       assert.strictEqual(doc.getText(), source, 'one Undo reverses the single property commit');
       await showAndFocus(doc);
@@ -558,6 +573,80 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.strictEqual(validationError, true, 'invalid values stay in the field with an inline error');
       assert.strictEqual(doc.getText(), changed, 'invalid property input creates no source or undo change');
     });
+  });
+
+  test('Issue #212 Inspector clears A to empty to same-version document B', async function () {
+    this.timeout(45000);
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'guitardsl-e2e-issue212-'));
+    try {
+      await withWorkbenchSnapshotRestored(async () => {
+        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+        const sourceA = 'title: Secret A\n\n| C | G |\n';
+        const sourceB = 'title: Visible B\n\n| D | A |\n';
+        const fileA = path.join(tempDir, 'document-a.guitardsl');
+        const fileB = path.join(tempDir, 'document-b.guitardsl');
+        await fs.writeFile(fileA, sourceA, 'utf8');
+        await fs.writeFile(fileB, sourceB, 'utf8');
+        const docA = await vscode.workspace.openTextDocument(vscode.Uri.file(fileA));
+        await showAndFocus(docA);
+        await vscode.commands.executeCommand('guitardsl.openInspector');
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const inspector = require('../../inspector/inspectorView').inspectorViewTestProbe as { getContext?: () => { kind: string; uri?: string; version?: number } };
+        await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+        let firstTitle = '';
+        for (let attempt = 0; attempt < 100 && firstTitle !== 'Secret A'; attempt++) {
+          firstTitle = await evaluateInspectorWebview<string>('document.getElementById("property-title")?.value ?? ""');
+          if (firstTitle !== 'Secret A') await settle(20);
+        }
+        assert.strictEqual(firstTitle, 'Secret A', 'document A is projected into the Inspector');
+        await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-analysis").click()');
+        const tabs = vscode.window.tabGroups.all.flatMap(group => group.tabs);
+        const tabA = tabs.find(tab => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === docA.uri.toString());
+        assert.ok(tabA, 'document A has an editor tab to close');
+        await vscode.window.tabGroups.close(tabA!);
+
+        let emptyState = '';
+        for (let attempt = 0; attempt < 100; attempt++) {
+          emptyState = await evaluateInspectorWebview<string>(`JSON.stringify({
+          kind: document.getElementById('inspector-state')?.dataset.contextKind,
+          emptyVisible: !!document.getElementById('inspector-empty-state')?.getClientRects().length,
+          oldPanels: ['inspector-content', 'document-state', 'analysis-state', 'variables-state', 'settings-state'].filter(id => !!document.getElementById(id))
+        })`);
+          if (JSON.parse(emptyState).kind === 'empty') break;
+          await settle(20);
+        }
+        const empty = JSON.parse(emptyState) as { kind: string; emptyVisible: boolean; oldPanels: string[] };
+        assert.strictEqual(inspector.getContext?.().kind, 'empty', 'closing A removes the selected document context');
+        assert.strictEqual(empty.kind, 'empty');
+        assert.strictEqual(empty.emptyVisible, true, 'no-document guidance is visible');
+        assert.deepStrictEqual(empty.oldPanels, [], 'no panel or stale document value remains mounted');
+
+        const docB = await vscode.workspace.openTextDocument(vscode.Uri.file(fileB));
+        assert.strictEqual(docB.version, docA.version, 'the replacement document deliberately reuses A’s version number');
+        assert.notStrictEqual(docB.uri.toString(), docA.uri.toString(), 'the replacement has a distinct document URI');
+        await showAndFocus(docB);
+        await vscode.commands.executeCommand('guitardsl.openInspector');
+        await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+        let secondTitle = '';
+        for (let attempt = 0; attempt < 100 && secondTitle !== 'Visible B'; attempt++) {
+          secondTitle = await evaluateInspectorWebview<string>('document.getElementById("property-title")?.value ?? ""');
+          if (secondTitle !== 'Visible B') await settle(20);
+        }
+        assert.strictEqual(secondTitle, 'Visible B', 'document B replaces the empty context');
+        const currentDocument = await evaluateInspectorWebview<string>(`JSON.stringify({
+        uri: document.getElementById('inspector-state')?.dataset.documentUri,
+        version: Number(document.getElementById('inspector-state')?.dataset.documentVersion),
+        containsA: document.getElementById('inspector-state')?.textContent?.includes('Secret A') ?? false
+      })`);
+        const current = JSON.parse(currentDocument) as { uri: string; version: number; containsA: boolean };
+        assert.strictEqual(current.uri, docB.uri.toString());
+        assert.strictEqual(current.version, docB.version);
+        assert.strictEqual(current.containsA, false, 'the old A value and operations are not exposed with B');
+        assert.strictEqual(docB.getText().includes('Secret A'), false, 'document B source is unchanged');
+      });
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
   });
 
   test('Issue #212 captures the production Inspector width, tab, empty, and validation evidence', async function () {

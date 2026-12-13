@@ -89,6 +89,38 @@ describe('score properties', () => {
     assert.equal(parseGuitarDsl(reset.resultingSource).artist, 'Writer');
   });
 
+  it('uses parser comment boundaries for set and reset, including an immediate marker', () => {
+    const cases = [
+      { source: 'title:#keep\n| C |', value: 'New', expectedSet: 'title:New #keep\n| C |', expectedReset: '#keep\n| C |' },
+      { source: 'title: #keep\n| C |', value: 'New', expectedSet: 'title: New #keep\n| C |', expectedReset: '#keep\n| C |' },
+      { source: 'title: Old # keep\n| C |', value: '', expectedSet: 'title:  # keep\n| C |', expectedReset: '# keep\n| C |' },
+      { source: 'title: Old#part\n| C |', value: 'New#part', expectedSet: 'title: New#part\n| C |', expectedReset: '| C |' },
+      { source: '\uFEFFtitle:#keep\r\n| C |', value: 'New', expectedSet: '\uFEFFtitle:New #keep\r\n| C |', expectedReset: '\uFEFF#keep\r\n| C |' }
+    ];
+    for (const item of cases) {
+      const set = plan(item.source, 'title', item.value);
+      assert.ok(set.ok, `set succeeds for ${JSON.stringify(item.source)}`);
+      assert.equal(set.resultingSource, item.expectedSet);
+      const reset = plan(item.source, 'title');
+      assert.ok(reset.ok, `reset succeeds for ${JSON.stringify(item.source)}`);
+      assert.equal(reset.resultingSource, item.expectedReset);
+    }
+  });
+
+  it('inserts missing headers after the last legal header or at the BOM aware song head using nearby EOLs', () => {
+    const cases = [
+      { source: '# lead\n title: Old\n# separator\n\n| C |', expected: '# lead\n title: Old\nbpm: 120\n# separator\n\n| C |' },
+      { source: '\uFEFF# lead\r\nlet strum = 4.d\r\n\n| C |', expected: '\uFEFFbpm: 120\r\n# lead\r\nlet strum = 4.d\r\n\n| C |' },
+      { source: 'title: Old\r\nartist: A\n# separator\r\n| C |', expected: 'title: Old\r\nartist: A\nbpm: 120\n# separator\r\n| C |' },
+      { source: 'title: Old', expected: 'title: Old\nbpm: 120' }
+    ];
+    for (const item of cases) {
+      const edited = plan(item.source, 'bpm', '120');
+      assert.ok(edited.ok, `insert succeeds for ${JSON.stringify(item.source)}`);
+      assert.equal(edited.resultingSource, item.expected);
+    }
+  });
+
   it('rejects invalid values, aliases that duplicate a property, body headers and stale spans', () => {
     assert.equal(plan('| C |', 'bpm', '0').ok, false);
     assert.equal(plan('key: C\noriginal_key: G\n| C |', 'key', 'D').ok, false);

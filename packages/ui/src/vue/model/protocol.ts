@@ -154,6 +154,8 @@ export interface InspectorSnapshot extends SurfaceSnapshotBase {
   readonly activeTab: InspectorTabId;
   readonly availableTabs: readonly InspectorTabId[];
   readonly disabledTabs?: readonly InspectorTabId[];
+  /** Host-owned generation used to discard a local pattern draft after confirmation. */
+  readonly draftResetGeneration?: number;
   readonly context: InspectorContextSnapshot;
 }
 

@@ -10357,13 +10357,237 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
   await expectEditorSource(page, 'bpm: 120\n\n| C |');
 
   await page.locator('#property-show_rhythm').uncheck();
-  await expectEditorSource(page, 'bpm: 120\n\nshow_rhythm: false\n| C |');
+  await expectEditorSource(page, 'bpm: 120\nshow_rhythm: false\n\n| C |');
   await page.getByRole('button', { name: 'Reset Rhythm staff' }).click();
   await expectEditorSource(page, 'bpm: 120\n\n| C |');
 
+  await page.locator('#inspector-tab-settings').click();
+  await page.locator('#settings-tabs [data-inspector-control="section"][data-inspector-key="transpose"]').click();
+  await page.locator('#inspector-tab-document').click();
   await page.locator('.property-capo-link').click();
   await expect(page.locator('#inspector-tab-settings')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#settings-tabs [data-inspector-control="section"][data-inspector-key="capo"]')).toHaveAttribute('aria-selected', 'true');
   await expectEditorSource(page, 'bpm: 120\n\n| C |');
+
+  await page.locator('#inspector-tab-settings').click();
+  await page.locator('#settings-tabs [data-inspector-control="section"][data-inspector-key="transpose"]').click();
+  await page.locator('#inspector-tab-analysis').click();
+  const openCapo = page.locator('#analysis-state .analysis-link');
+  await expect(openCapo).toBeVisible();
+  await openCapo.click();
+  await expect(page.locator('#inspector-tab-settings')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#settings-tabs [data-inspector-control="section"][data-inspector-key="capo"]')).toHaveAttribute('aria-selected', 'true');
+  await expectEditorSource(page, 'bpm: 120\n\n| C |');
+});
+
+test('Issue #212 Inspector clears document A through empty to document B, including same-version identities', async ({ page }) => {
+  await page.goto('/?welcome=1');
+  const welcome = page.getByRole('tab', { name: 'Welcome', exact: true });
+  const firstTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await expect(welcome).toBeVisible();
+  await firstTab.click();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.fill('title: A secret title\n\n| C |\n');
+  await page.once('dialog', dialog => dialog.accept('Second.guitardsl'));
+  await page.getByRole('button', { name: 'New score' }).click();
+  await expect(page.getByRole('tab', { name: 'Second.guitardsl', exact: true })).toBeVisible();
+  await editor.fill('title: B visible title\n\n| G |\n');
+  const tabRevisions = await page.evaluate(() => (window as Window & {
+    __guitarDslReadTabs?: () => Array<{ revision: number }>;
+  }).__guitarDslReadTabs?.() ?? []);
+  expect(tabRevisions).toHaveLength(2);
+  expect(tabRevisions[0].revision).toBe(tabRevisions[1].revision);
+
+  await firstTab.click();
+  await page.locator('#inspector-tab-document').click();
+  await expect(page.locator('#property-title')).toHaveValue('A secret title');
+  const firstIdentity = await page.locator('#inspector-state').evaluate(element => ({
+    uri: element.getAttribute('data-document-uri'), version: element.getAttribute('data-document-version')
+  }));
+  await page.getByRole('tab', { name: 'Second.guitardsl', exact: true }).click();
+  await page.locator('#inspector-tab-document').click();
+  await expect(page.locator('#property-title')).toHaveValue('B visible title');
+  const secondIdentity = await page.locator('#inspector-state').evaluate(element => ({
+    uri: element.getAttribute('data-document-uri'), version: element.getAttribute('data-document-version')
+  }));
+  expect(secondIdentity.uri).not.toBe(firstIdentity.uri);
+  expect(secondIdentity.version).toBe(firstIdentity.version);
+
+  await page.locator('#inspector-tab-analysis').click();
+  await page.getByRole('button', { name: 'Close Second.guitardsl', exact: true }).click();
+  await page.getByRole('button', { name: 'Close Untitled.guitardsl', exact: true }).click();
+  await expect(welcome).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Close Welcome', exact: true }).click();
+  await expect(page.locator('#inspector-empty-state')).toBeVisible();
+  await expect(page.locator('#inspector-empty-state')).toContainText('Create a score to get started.');
+  await expect(page.locator('#inspector-content')).toHaveCount(0);
+  await expect(page.locator('#property-title, #analysis-state, #variables-state, #settings-state, #progression-state')).toHaveCount(0);
+
+  await page.once('dialog', dialog => dialog.accept('Third.guitardsl'));
+  await page.getByRole('button', { name: 'New score' }).click();
+  await expect(page.getByRole('tab', { name: 'Third.guitardsl', exact: true })).toBeVisible();
+  await page.locator('#inspector-tab-document').click();
+  await expect(page.locator('#property-title')).toHaveValue('My song');
+  await expect(page.locator('#inspector-state')).not.toContainText('B visible title');
+});
+
+test('confirms and discards pending Web Pattern and Transform drafts before changing Inspector tabs', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const source = 'let strum = 4.d 4.u 4.d 4.u\n\n[Verse]\n| C $strum | G $strum |\n';
+  await editor.fill(source);
+  await page.locator('#inspector-tab-variables').click();
+  await expect(page.locator('#variables-value')).toHaveValue('4.d 4.u 4.d 4.u');
+  await page.locator('#variables-value').fill('4.u 4.u 4.d 4.u');
+  let rejectedMessage = '';
+  page.once('dialog', dialog => { rejectedMessage = dialog.message(); void dialog.dismiss(); });
+  await page.locator('#inspector-tab-analysis').click();
+  expect(rejectedMessage).toContain('Pattern or Transform');
+  await expect(page.locator('#inspector-tab-variables')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#variables-value')).toHaveValue('4.u 4.u 4.d 4.u');
+  await expectEditorSource(page, source);
+
+  let acceptedMessage = '';
+  page.once('dialog', dialog => { acceptedMessage = dialog.message(); void dialog.accept(); });
+  await page.locator('#inspector-tab-analysis').click();
+  expect(acceptedMessage).toContain('Pattern or Transform');
+  await expect(page.locator('#inspector-tab-analysis')).toHaveAttribute('aria-selected', 'true');
+  await page.locator('#inspector-tab-variables').click();
+  await expect(page.locator('#variables-value')).toHaveValue('4.d 4.u 4.d 4.u');
+
+  await page.locator('#inspector-tab-settings').click();
+  const transposeSection = page.locator('#settings-tabs [data-inspector-control="section"][data-inspector-key="transpose"]');
+  const capoSection = page.locator('#settings-tabs [data-inspector-control="section"][data-inspector-key="capo"]');
+  await transposeSection.click();
+  await expect(transposeSection).toHaveAttribute('aria-selected', 'true');
+  const semitones = page.locator('#settings-state select[data-inspector-key="semitones"]');
+  await semitones.selectOption('2');
+  let cancelledTransformMessage = '';
+  page.once('dialog', dialog => { cancelledTransformMessage = dialog.message(); void dialog.dismiss(); });
+  await page.locator('#inspector-tab-analysis').click();
+  expect(cancelledTransformMessage).toContain('Pattern or Transform');
+  await expect(page.locator('#inspector-tab-settings')).toHaveAttribute('aria-selected', 'true');
+  await expect(transposeSection).toHaveAttribute('aria-selected', 'true');
+  await expect(semitones).toHaveValue('2');
+  await expectEditorSource(page, source);
+  let approvedTransformMessage = '';
+  page.once('dialog', dialog => { approvedTransformMessage = dialog.message(); void dialog.accept(); });
+  await page.locator('#inspector-tab-analysis').click();
+  expect(approvedTransformMessage).toContain('Pattern or Transform');
+  await expect(page.locator('#inspector-tab-analysis')).toHaveAttribute('aria-selected', 'true');
+  await page.locator('#inspector-tab-settings').click();
+  await expect(capoSection).toHaveAttribute('aria-selected', 'true');
+  await expectEditorSource(page, source);
+});
+
+async function startInspectorAudition(page: Page): Promise<ReturnType<Page['frameLocator']>> {
+  await installFakeAudio(page);
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  const preview = page.frameLocator('#score-frame');
+  const revision = Number(await preview.locator('body').getAttribute('data-preview-document-version'));
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill('key: C\n\n[Verse]\nC | G | Am | F |\n');
+  await expect.poll(async () => Number(await preview.locator('body').getAttribute('data-preview-document-version'))).toBeGreaterThan(revision);
+  await page.locator('#inspector-tab-progression').click();
+  await expect(page.locator('#candidate-list li').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Audition' }).click();
+  await expect(page.locator('#progression-audio-status')).toHaveText('Audition playing.');
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'true');
+  return preview;
+}
+
+async function holdInspectorStopAcknowledgement(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const target = window as Window & {
+      __issue212StopAckHeld?: boolean;
+      __issue212ReleaseStopAck?: () => void;
+      __guitarDslHoldInspectorAudioStopAcknowledgement?: (leaseId: string) => Promise<void>;
+    };
+    target.__issue212StopAckHeld = false;
+    target.__issue212ReleaseStopAck = release;
+    target.__guitarDslHoldInspectorAudioStopAcknowledgement = async () => {
+      target.__issue212StopAckHeld = true;
+      await gate;
+      target.__guitarDslHoldInspectorAudioStopAcknowledgement = undefined;
+    };
+  });
+}
+
+async function releaseInspectorStopAcknowledgement(page: Page): Promise<void> {
+  await page.evaluate(() => (window as Window & { __issue212ReleaseStopAck?: () => void }).__issue212ReleaseStopAck?.());
+}
+
+test('Web Inspector waits for delayed Stop ACK before leaving Progression', async ({ page }) => {
+  const preview = await startInspectorAudition(page);
+  await holdInspectorStopAcknowledgement(page);
+  await page.locator('#inspector-tab-analysis').click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __issue212StopAckHeld?: boolean }).__issue212StopAckHeld)).toBe(true);
+  await expect(page.locator('#inspector-tab-progression')).toHaveAttribute('aria-selected', 'true');
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'true');
+  await releaseInspectorStopAcknowledgement(page);
+  await expect(page.locator('#inspector-tab-analysis')).toHaveAttribute('aria-selected', 'true');
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+});
+
+test('Web Inspector keeps Progression selected after Stop ACK timeout and lease remains held', async ({ page }) => {
+  const preview = await startInspectorAudition(page);
+  await holdInspectorStopAcknowledgement(page);
+  await page.locator('#inspector-tab-analysis').click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __issue212StopAckHeld?: boolean }).__issue212StopAckHeld)).toBe(true);
+  await expect(page.locator('#inspector-tab-progression')).toHaveAttribute('aria-selected', 'true');
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'true');
+  await page.waitForTimeout(2200);
+  await expect(page.locator('#inspector-tab-progression')).toHaveAttribute('aria-selected', 'true');
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'true');
+  await releaseInspectorStopAcknowledgement(page);
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+  await expect(page.locator('#inspector-tab-progression')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a newer Web Inspector tab intent wins while an earlier Stop ACK is pending', async ({ page }) => {
+  const preview = await startInspectorAudition(page);
+  await holdInspectorStopAcknowledgement(page);
+  await page.locator('#inspector-tab-analysis').click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __issue212StopAckHeld?: boolean }).__issue212StopAckHeld)).toBe(true);
+  await page.locator('#inspector-tab-document').click();
+  await releaseInspectorStopAcknowledgement(page);
+  await expect(page.locator('#inspector-tab-document')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#inspector-tab-analysis')).toHaveAttribute('aria-selected', 'false');
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+});
+
+test('Web Inspector drops a pending transition when the document changes during Stop', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  const preview = page.frameLocator('#score-frame');
+  const initialVersion = Number(await preview.locator('body').getAttribute('data-preview-document-version'));
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill('key: C\n\n[Verse]\nC | G | Am | F |\n');
+  await expect.poll(async () => Number(await preview.locator('body').getAttribute('data-preview-document-version'))).toBeGreaterThan(initialVersion);
+  await page.once('dialog', dialog => dialog.accept('Second.guitardsl'));
+  await page.getByRole('button', { name: 'New score' }).click();
+  await expect(page.getByRole('tab', { name: 'Second.guitardsl' })).toBeVisible();
+  const firstTab = page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true });
+  await firstTab.click();
+  await page.locator('#inspector-tab-progression').click();
+  await expect(page.locator('#candidate-list li').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Audition' }).click();
+  await expect(page.locator('#progression-audio-status')).toHaveText('Audition playing.');
+  await holdInspectorStopAcknowledgement(page);
+  await page.locator('#inspector-tab-analysis').click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __issue212StopAckHeld?: boolean }).__issue212StopAckHeld)).toBe(true);
+  await page.evaluate(() => {
+    const tab = [...document.querySelectorAll<HTMLElement>('#open-tabs [role="tab"]')]
+      .find(item => item.textContent?.includes('Second.guitardsl'));
+    tab?.click();
+  });
+  await releaseInspectorStopAcknowledgement(page);
+  await expect(page.getByRole('tab', { name: 'Second.guitardsl', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#inspector-tab-analysis')).toHaveAttribute('aria-selected', 'false');
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
 });
 
 test('Issue #212 captures the Web Inspector width, tab, empty, and validation evidence', async ({ page }) => {
@@ -10472,6 +10696,12 @@ test('Issue #212 captures the Web Inspector width, tab, empty, and validation ev
       }
     }
   }
+  await page.getByRole('button', { name: /^(?:Close|閉じる) Untitled\.guitardsl$/u }).click();
+  await expect(page.locator('#inspector-empty-state')).toBeVisible();
+  await expect(page.locator('#inspector-empty-state')).toContainText('新しい楽譜を作成してください。');
+  await expect(page.locator('#inspector-content')).toHaveCount(0);
+  await setInspectorWidth(300);
+  await capture('empty-300-ja-dark', 300);
   await writeFile(resolve(evidenceDir, 'web-geometry.json'), `${JSON.stringify(geometry, null, 2)}\n`, 'utf8');
 });
 

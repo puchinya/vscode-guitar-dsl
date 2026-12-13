@@ -32,6 +32,7 @@ type ProgressionAuditionContext = {
   readonly auditionSpeed?: number;
 };
 let auditionContext: ProgressionAuditionContext | undefined;
+let modelIdentity: { uri: string; sessionGeneration?: number } | undefined;
 let audioContext: AudioContext | undefined;
 let masterGain: GainNode | undefined;
 let pendingRequestId = '';
@@ -278,6 +279,20 @@ onBeforeUnmount(() => {
 });
 
 watch(() => [props.snapshot.context, props.snapshot.identity] as const, ([value, identity]) => {
+  const nextIdentity = value.kind === 'empty' ? undefined : {
+    uri: identity.documentUri, sessionGeneration: identity.sessionGeneration
+  };
+  const changedDocument = modelIdentity !== undefined && (nextIdentity === undefined
+    || modelIdentity.uri !== nextIdentity.uri || modelIdentity.sessionGeneration !== nextIdentity.sessionGeneration);
+  if (value.kind === 'empty' || changedDocument) {
+    variablesModel.value = undefined;
+    settingsModel.value = undefined;
+    progressionModel.value = undefined;
+    documentModel.value = undefined;
+    analysisModel.value = undefined;
+    propertiesPanel.value?.discardDrafts?.();
+  }
+  modelIdentity = nextIdentity;
   const previous = auditionContext;
   const next = value.kind === 'progression' ? {
     uri: identity.documentUri, version: identity.documentVersion, sessionGeneration: identity.sessionGeneration,
@@ -316,7 +331,7 @@ const compactLabel = (tab: string): string => props.snapshot.labels?.[`${tab}Com
     : compactTabLabels[tab] ?? label(tab));
 const tabIcon: Readonly<Record<string, string>> = { document: 'properties', variables: 'patterns', settings: 'transform', progression: 'progression', analysis: 'analysis' };
 const send = (command: string, payload?: Record<string, unknown>) => emit('action', { command, payload });
-function openTransform(): void { send('inspector.tab', { tab: 'settings' }); }
+function openCapo(): void { send('properties.openCapo'); }
 
 function navigateTabs(event: KeyboardEvent): void {
   if (!['ArrowRight', 'ArrowLeft', 'Home', 'End', 'Enter', ' '].includes(event.key)) return;
@@ -344,8 +359,8 @@ function navigateTabs(event: KeyboardEvent): void {
     :data-session-generation="snapshot.identity.sessionGeneration ?? ''" :data-audio-state="playbackOwner === 'vscode' ? audioState : undefined" :aria-label="snapshot.labels?.region ?? 'Inspector'"
     :aria-labelledby="showHeading ? 'inspector-heading' : undefined">
     <h1 v-if="showHeading" id="inspector-heading">{{ snapshot.labels?.heading ?? 'Inspector' }}</h1>
-    <p id="inspector-status" class="sr-only" role="status" aria-live="polite">{{ context.status }}</p>
-    <p id="inspector-description" class="sr-only">{{ context.description }}</p>
+    <p v-if="context.kind !== 'empty'" id="inspector-status" class="sr-only" role="status" aria-live="polite">{{ context.status }}</p>
+    <p v-if="context.kind !== 'empty'" id="inspector-description" class="sr-only">{{ context.description }}</p>
     <div id="inspector-tabs-host">
       <div id="inspector-context-tabs" class="inspector-context-tabs shared-inspector-tabs" role="tablist"
         :aria-label="snapshot.labels?.inspectorTablistLabel ?? (snapshot.locale === 'ja' ? 'インスペクターの項目' : 'Inspector sections')" @keydown="navigateTabs">
@@ -364,12 +379,16 @@ function navigateTabs(event: KeyboardEvent): void {
         </button>
       </div>
     </div>
-    <div id="inspector-content" :class="showHeading ? '' : 'inspector-content'">
-      <PropertiesPanel ref="propertiesPanel" :model="documentModel" :identity="snapshot.identity" :labels="snapshot.labels ?? {}" :active="activeTab === 'document'" @action="emit('action', $event)" />
-      <VariableEditor v-if="variablesModel" v-show="activeTab === 'variables'" :model="variablesModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'variables'" @action="emit('action', $event)" />
-      <ScoreSettings v-if="settingsModel" v-show="activeTab === 'settings'" :model="settingsModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'settings'" @action="emit('action', $event)" />
-      <ProgressionPanel v-if="progressionPanelModel" v-show="activeTab === 'progression'" :model="progressionPanelModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'progression'" @action="handleProgressionAction" />
-      <AnalysisPanel :model="analysisModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'analysis'" @open-transform="openTransform" />
+    <div v-if="context.kind === 'empty'" id="inspector-empty-state" role="status">
+      <p class="status">{{ context.status }}</p>
+      <p class="description">{{ context.description }}</p>
+    </div>
+    <div v-else id="inspector-content" :class="showHeading ? '' : 'inspector-content'">
+      <PropertiesPanel :key="`${snapshot.identity.documentUri}:${snapshot.identity.sessionGeneration ?? ''}`" ref="propertiesPanel" :model="documentModel" :identity="snapshot.identity" :labels="snapshot.labels ?? {}" :active="activeTab === 'document'" @action="emit('action', $event)" />
+      <VariableEditor v-if="variablesModel" :key="`${snapshot.identity.documentUri}:${snapshot.identity.sessionGeneration ?? ''}`" v-show="activeTab === 'variables'" :model="variablesModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'variables'" :draft-reset-generation="snapshot.draftResetGeneration" @action="emit('action', $event)" />
+      <ScoreSettings v-if="settingsModel" :key="`${snapshot.identity.documentUri}:${snapshot.identity.sessionGeneration ?? ''}`" v-show="activeTab === 'settings'" :model="settingsModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'settings'" @action="emit('action', $event)" />
+      <ProgressionPanel v-if="progressionPanelModel" :key="`${snapshot.identity.documentUri}:${snapshot.identity.sessionGeneration ?? ''}`" v-show="activeTab === 'progression'" :model="progressionPanelModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'progression'" @action="handleProgressionAction" />
+      <AnalysisPanel :key="`${snapshot.identity.documentUri}:${snapshot.identity.sessionGeneration ?? ''}`" :model="analysisModel" :labels="snapshot.labels ?? {}" :active="activeTab === 'analysis'" @open-capo="openCapo" />
     </div>
   </main>
 </template>
