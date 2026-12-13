@@ -194,11 +194,12 @@ function topicRows(manifest, pageFiles, errors) {
       const { topics, errors: parseErrors } = extractPageTopics(text);
       parseErrors.forEach(error => errors.push(`docs/help/${locale}/${page.id}.md: ${error}`));
       const lines = text.replace(/\r\n?/gu, '\n').split('\n');
-      for (const item of topics) {
+      for (let topicIndex = 0; topicIndex < topics.length; topicIndex++) {
+        const item = topics[topicIndex];
         if (!item.id) continue;
         const start = item.line + 2; // skip heading, help-sources, and learn-id marker
-        let end = lines.length;
-        for (let index = start; index < lines.length; index++) if (/^#{1,6}\s/u.test(lines[index])) { end = index; break; }
+        const nextTopic = topics[topicIndex + 1];
+        const end = nextTopic ? nextTopic.line - 1 : lines.length;
         const body = lines.slice(start, end).filter(line => !/^<!--\s*(?:help-sources:|learn-id:)/u.test(line)).join('\n').trim();
         const refs = item.refs.map(ref => {
           const sha = digestByRef.get(`${ref.source}:${ref.section}`);
@@ -357,6 +358,8 @@ export function verifyExampleFiles(source, files, core, errors) {
 function coreRhythmDirections(measure) {
   if (!Array.isArray(measure?.rhythms)) return null;
   return measure.rhythms.map(item => {
+    const flags = [item?.isRest, item?.down, item?.up];
+    if (!flags.every(flag => typeof flag === 'boolean') || flags.filter(Boolean).length !== 1) return null;
     if (item.isRest) return 'rest';
     if (item.down) return 'down';
     if (item.up) return 'up';

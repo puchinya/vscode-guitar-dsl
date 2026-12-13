@@ -2,6 +2,8 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { spawnSync } from 'child_process';
+import { pathToFileURL } from 'url';
 
 const ROOT = path.resolve(__dirname, '../..');
 const load = () => import('../../scripts/learning-sync-lib.mjs');
@@ -17,17 +19,40 @@ describe('Shared learning content foundation (Issue #215)', () => {
     const source = readJson('docs/learning/catalog.json');
     const helpManifest = readJson('docs/help/help-manifest.json');
     assert.strictEqual(catalog.topics.length, helpManifest.pages.reduce((sum: number, page: any) => sum + page.topics.length, 0) + 2);
-    assert.strictEqual(catalog.lessons.length, 1);
-    assert.strictEqual(catalog.lessons[0].steps[0].body.ja.length > 0, true);
-    assert.strictEqual(catalog.lessons[0].steps[0].body.en.length > 0, true);
-    assert.deepStrictEqual(catalog.lessons[0].steps[0].exercise, source.lessons[0].steps[0].exercise);
+    assert.strictEqual(catalog.lessons.length, source.lessons.length);
+    for (const sourceLesson of source.lessons) {
+      const lesson = catalog.lessons.find((entry: any) => entry.id === sourceLesson.id);
+      assert.ok(lesson, `lesson ${sourceLesson.id} is present`);
+      assert.strictEqual(lesson.steps.length, sourceLesson.steps.length);
+      for (let index = 0; index < sourceLesson.steps.length; index++) {
+        assert.strictEqual(lesson.steps[index].id, sourceLesson.steps[index].id);
+        assert.ok(lesson.steps[index].body.ja.length > 0);
+        assert.ok(lesson.steps[index].body.en.length > 0);
+        assert.deepStrictEqual(lesson.steps[index].exercise, sourceLesson.steps[index].exercise);
+      }
+    }
     assert.deepStrictEqual(catalog.samples.map((sample: any) => sample.exampleId), source.samples.map((sample: any) => sample.exampleId));
-    const samplePaths = catalog.samples.map((sample: any) => source.examples.find((example: any) => example.id === sample.exampleId).sourcePath).sort();
-    assert.deepStrictEqual(samplePaths, [
-      'samples/sample.guitardsl', 'samples/sample_leadsheet.guitardsl', 'samples/sample_melody.guitardsl',
-      'samples/sample_notes.guitardsl', 'samples/sample_voicings.guitardsl'
-    ].sort());
-    assert.ok(catalog.samples.every((sample: any) => sample.rights.license === 'MIT' && sample.rights.attribution === 'puchinya'));
+    for (const sample of catalog.samples) {
+      const example = source.examples.find((entry: any) => entry.id === sample.exampleId);
+      assert.ok(example, `sample ${sample.id} resolves to an example`);
+      assert.ok(fs.statSync(path.join(ROOT, example.sourcePath)).isFile(), `sample ${sample.id} source exists`);
+      assert.ok(sample.rights.license.trim().length > 0);
+      assert.ok(sample.rights.attribution.trim().length > 0);
+    }
+    const preservedSamples = [
+      ['wind-compass', 'samples/sample.guitardsl'],
+      ['sunset-compass', 'samples/sample_melody.guitardsl'],
+      ['clear-sky', 'samples/sample_leadsheet.guitardsl'],
+      ['guitar-voicings', 'samples/sample_voicings.guitardsl'],
+      ['notation-catalog', 'samples/sample_notes.guitardsl']
+    ];
+    for (const [sampleId, sourcePath] of preservedSamples) {
+      const sample = catalog.samples.find((entry: any) => entry.id === sampleId);
+      assert.ok(sample, `existing sample ${sampleId} is preserved`);
+      const example = source.examples.find((entry: any) => entry.id === sample.exampleId);
+      assert.strictEqual(example.sourcePath, sourcePath);
+      assert.deepStrictEqual(sample.rights, { license: 'MIT', attribution: 'puchinya' });
+    }
     const rhythmTopic = catalog.topics.find((topic: any) => topic.id === 'language-rhythm-strokes');
     assert.strictEqual(rhythmTopic.pageId, 'language');
     assert.strictEqual(rhythmTopic.level, 3);
@@ -37,6 +62,171 @@ describe('Shared learning content foundation (Issue #215)', () => {
     assert.strictEqual(catalog.topics.find((topic: any) => topic.id === 'command-reference').specRefs.length, 0);
     assert.strictEqual(catalog.topics.find((topic: any) => topic.id === 'settings-reference').specRefs.length, 0);
     assert.strictEqual(lib.renderLearningModule(catalog), lib.renderLearningModule(catalog));
+  });
+
+  it('generates and checks an added lesson, step, sample, and fenced Help body in a temporary repo', async () => {
+    const lib = await load();
+    const help = await import('../../scripts/help-sync-lib.mjs');
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'guitardsl-learning-authoring-'));
+    const copy = (relativePath: string) => {
+      const sourcePath = path.join(ROOT, relativePath);
+      const targetPath = path.join(tempRoot, relativePath);
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      fs.cpSync(sourcePath, targetPath, { recursive: true });
+    };
+
+    try {
+      for (const relativePath of [
+        'docs/help', 'docs/specs', 'docs/learning', 'docs/tutorials', 'samples',
+        'packages/core', 'packages/learning/src', 'package.json', 'package.nls.json', 'package.nls.ja.json',
+        'scripts/help-sync-lib.mjs', 'scripts/learning-sync-lib.mjs', 'scripts/generate-learning.mjs', 'scripts/check-learning-sync.mjs'
+      ]) copy(relativePath);
+
+      const catalogPath = path.join(tempRoot, 'docs/learning/catalog.json');
+      const source = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+      const topicId = 'language-rhythm-strokes';
+      const lessonId = 'authoring-probe-lesson';
+      const stepId = 'authoring-probe-step';
+      const exampleId = 'authoring-probe-example';
+      const sampleId = 'authoring-probe-sample';
+      const sourcePath = 'docs/tutorials/fixtures/authoring-probe.guitardsl';
+      const specRefs = structuredClone(source.examples.find((entry: any) => entry.id === 'stroke-basics-solution').specRefs);
+      const lesson = {
+        id: lessonId,
+        title: { ja: '追加教材テスト', en: 'Authoring Probe Lesson' },
+        description: { ja: '一時repoに追加したレッスンです。', en: 'lessonprobeunique validates authoring additions.' },
+        objectives: { ja: ['追加された本文を検索する'], en: ['Find the new lesson body'] },
+        minutes: 2,
+        specRefs,
+        topicIds: [topicId],
+        steps: [{ id: stepId, title: { ja: '追加ステップ', en: 'Added Step' }, exampleIds: [exampleId] }]
+      };
+      const example = {
+        id: exampleId,
+        title: { ja: '追加教材の例', en: 'Authoring Probe Example' },
+        description: { ja: '追加教材用DSL例です。', en: 'An added source for authoring coverage.' },
+        sourcePath,
+        specRefs,
+        expectedDiagnostics: [],
+        render: true,
+        playback: true
+      };
+      const sample = {
+        id: sampleId,
+        title: { ja: '追加権利情報の見本', en: 'Authoring Probe Sample' },
+        description: { ja: '一時repoだけにある追加sampleです。', en: 'A temporary sample with separate rights metadata.' },
+        category: 'chords',
+        level: 'beginner',
+        exampleId,
+        topicIds: [topicId],
+        specRefs,
+        rights: { license: 'CC0-1.0', attribution: 'temporary test fixture' }
+      };
+      source.courses[0].lessonIds.push(lessonId);
+      source.lessons.push(lesson);
+      source.examples.push(example);
+      source.samples.push(sample);
+      source.topicExamples[topicId].push(exampleId);
+      source.topicLessons[topicId].push(lessonId);
+      fs.writeFileSync(catalogPath, `${JSON.stringify(source, null, 2)}\n`);
+
+      const dslSource = '| G | 4.d 4.u 4.d 4.d |\n';
+      const fixturePath = path.join(tempRoot, sourcePath);
+      fs.mkdirSync(path.dirname(fixturePath), { recursive: true });
+      fs.writeFileSync(fixturePath, dslSource);
+      for (const [locale, body] of [
+        ['ja', '一時repoの日英本文には lessonprobeunique があります。'],
+        ['en', 'This temporary lesson body contains lessonprobeunique.']
+      ]) {
+        const stepPath = path.join(tempRoot, `docs/tutorials/${locale}/${lessonId}/${stepId}.md`);
+        fs.mkdirSync(path.dirname(stepPath), { recursive: true });
+        fs.writeFileSync(stepPath, `${body}\n`);
+      }
+
+      const fencedContent = {
+        ja: { comment: '日本語コードコメント', after: 'コード例の後にも日本語の説明が残ります。', next: '次トピック独立テスト用の文です。' },
+        en: { comment: 'English DSL comment', after: 'English prose after the code example stays here.', next: 'Next-topic independence sentinel.' }
+      };
+      const nextTopicIds: Record<string, string> = {};
+      for (const locale of ['ja', 'en'] as const) {
+        const helpPath = path.join(tempRoot, `docs/help/${locale}/language.md`);
+        const helpText = fs.readFileSync(helpPath, 'utf8').replace(/\r\n?/gu, '\n');
+        const topics = help.extractPageTopics(helpText).topics;
+        const topicIndex = topics.findIndex((entry: any) => entry.id === topicId);
+        assert.ok(topicIndex >= 0 && topics[topicIndex + 1], `${locale} target topic has a following topic`);
+        const nextTopic = topics[topicIndex + 1];
+        nextTopicIds[locale] = nextTopic.id;
+        const lines = helpText.split('\n');
+        const fenceLines = [
+          '', '```guitardsl', `# ${fencedContent[locale].comment}`,
+          '| G | 4.d 4.u 4.d 4.d |', '```', '', fencedContent[locale].after, ''
+        ];
+        lines.splice(nextTopic.line - 1, 0, ...fenceLines);
+        const updatedTopics = help.extractPageTopics(lines.join('\n')).topics;
+        const updatedNextTopic = updatedTopics.find((entry: any) => entry.id === nextTopic.id);
+        assert.ok(updatedNextTopic);
+        lines.splice(updatedNextTopic.line + 2, 0, fencedContent[locale].next);
+        fs.writeFileSync(helpPath, lines.join('\n'));
+      }
+
+      const tsxLoader = path.join(ROOT, 'node_modules/tsx/dist/loader.mjs');
+      assert.ok(fs.existsSync(tsxLoader), 'tsx loader is installed for the temporary generator scripts');
+      for (const script of ['generate-learning.mjs', 'check-learning-sync.mjs']) {
+        const result = spawnSync(process.execPath, ['--import', tsxLoader, path.join(tempRoot, 'scripts', script)], {
+          cwd: tempRoot,
+          encoding: 'utf8'
+        });
+        assert.strictEqual(result.error, undefined, result.error?.message);
+        assert.strictEqual(result.status, 0, `${script} failed:\n${result.stdout}\n${result.stderr}`);
+      }
+
+      const apiPath = path.join(tempRoot, 'packages/learning/src/index.ts');
+      const api = await import(pathToFileURL(apiPath).href);
+      const generated = api.getLearningCatalog();
+      const addedLesson = generated.lessons.find((entry: any) => entry.id === lessonId);
+      assert.ok(addedLesson);
+      assert.ok(addedLesson.steps.find((entry: any) => entry.id === stepId).body.ja.includes('lessonprobeunique'));
+      assert.ok(addedLesson.steps.find((entry: any) => entry.id === stepId).body.en.includes('lessonprobeunique'));
+      assert.strictEqual(generated.examples.find((entry: any) => entry.id === exampleId).source, dslSource);
+      assert.deepStrictEqual(generated.samples.find((entry: any) => entry.id === sampleId).rights, sample.rights);
+      assert.ok(api.searchLearning('lessonprobeunique', 'ja').some((entry: any) => entry.id === lessonId));
+      assert.ok(api.searchLearning('lessonprobeunique', 'en').some((entry: any) => entry.id === lessonId));
+      assert.ok(api.searchLearning(sampleId, 'en').some((entry: any) => entry.id === sampleId));
+
+      const helpInputs = help.loadRepoInputs(tempRoot);
+      const renderedHelp = help.renderAll(helpInputs);
+      const sectionBody = (markdown: string, title: string): string | null => {
+        const lines = markdown.replace(/\r\n?/gu, '\n').split('\n');
+        let sectionStart = -1;
+        let fence: { char: string; length: number } | null = null;
+        for (let index = 0; index < lines.length; index++) {
+          const marker = /^\s*(`{3,}|~{3,})/u.exec(lines[index]);
+          if (marker) {
+            if (!fence) fence = { char: marker[1][0], length: marker[1].length };
+            else if (marker[1][0] === fence.char && marker[1].length >= fence.length) fence = null;
+            continue;
+          }
+          if (fence) continue;
+          const heading = /^(#{1,6})\s+(.+?)\s*$/u.exec(lines[index]);
+          if (sectionStart >= 0 && heading) return lines.slice(sectionStart, index).join('\n').trim();
+          if (heading?.[2] === title) sectionStart = index + 1;
+        }
+        return sectionStart >= 0 ? lines.slice(sectionStart).join('\n').trim() : null;
+      };
+      for (const locale of ['ja', 'en'] as const) {
+        const topic = generated.topics.find((entry: any) => entry.id === topicId);
+        const nextTopic = generated.topics.find((entry: any) => entry.id === nextTopicIds[locale]);
+        const helpRelativePath = locale === 'ja' ? 'media/help/guitardsl-help.ja.md' : 'media/help/guitardsl-help.en.md';
+        const helpBody = sectionBody(renderedHelp[helpRelativePath], topic.title[locale]);
+        assert.strictEqual(helpBody, topic.body[locale], `${locale} generated Help and learning topic bodies match`);
+        assert.ok(topic.body[locale].includes(`\`\`\`guitardsl\n# ${fencedContent[locale].comment}\n| G | 4.d 4.u 4.d 4.d |\n\`\`\``));
+        assert.ok(topic.body[locale].includes(fencedContent[locale].after));
+        assert.ok(!topic.body[locale].includes(fencedContent[locale].next));
+        assert.ok(nextTopic.body[locale].includes(fencedContent[locale].next));
+      }
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 
   it('rejects unknown schema fields, incomplete localization, invalid IDs, and unsupported exercise checks', async () => {
@@ -84,6 +274,36 @@ describe('Shared learning content foundation (Issue #215)', () => {
     assert.deepStrictEqual(scores.get('stroke-basics-solution').measures[0].rhythms.map((item: any) => [item.down, item.up, item.isRest]), [
       [true, false, false], [false, true, false], [true, false, false], [true, false, false]
     ]);
+  });
+
+  it('rejects ambiguous, directionless, reversed, extra-measure, and diagnostic exercise solutions', async () => {
+    const lib = await load();
+    const core = await import('../../packages/core/src/index');
+    const source = readJson('docs/learning/catalog.json');
+    const exercise = source.lessons[0].steps[0].exercise;
+    const starterPath = path.join(ROOT, 'docs/tutorials/fixtures/stroke-basics-starter.guitardsl');
+    const starter = fs.readFileSync(starterPath, 'utf8');
+    const runExercise = (solutionText: string, starterText = starter) => {
+      const scores = new Map([
+        [exercise.starterExampleId, core.parseGuitarDsl(starterText)],
+        [exercise.solutionExampleId, core.parseGuitarDsl(solutionText)]
+      ]);
+      const errors: string[] = [];
+      lib.verifyExercises(source, scores, errors);
+      return errors;
+    };
+    const valid = fs.readFileSync(path.join(ROOT, 'docs/tutorials/fixtures/stroke-basics-solution.guitardsl'), 'utf8');
+
+    assert.deepStrictEqual(runExercise(valid), []);
+    assert.deepStrictEqual(runExercise('| C | 4.d   4.u  4.d 4.d |'), []);
+    assert.deepStrictEqual(runExercise('| C | 4.d.a 4.u.g 4.d.a 4.d.g |'), []);
+    assert.ok(runExercise('| C | 4.d.u 4.u 4.d 4.d |').some(error => error.includes('solution does not satisfy')));
+    assert.ok(runExercise('| C | r4.d 4.u 4.d 4.d |').some(error => error.includes('solution does not satisfy')));
+    assert.ok(runExercise('| C | 4 4.u 4.d 4.d |').some(error => error.includes('solution does not satisfy')));
+    assert.ok(runExercise('| C | 4.u 4.d 4.d 4.d |').some(error => error.includes('solution does not satisfy')));
+    assert.ok(runExercise('| C | 4.d 4.u 4.d 4.d | 4.d 4.d 4.d 4.d |').some(error => error.includes('solution does not satisfy')));
+    assert.ok(runExercise('| C | 4.d.zz 4.u 4.d 4.d |').some(error => error.includes('solution example has parser diagnostics')));
+    assert.ok(runExercise(valid, valid).some(error => error.includes('starter must fail at least one')));
   });
 
   it('names affected topic IDs and Japanese/English source files when a spec digest is stale', async () => {
