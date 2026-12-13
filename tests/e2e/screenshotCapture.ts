@@ -204,6 +204,49 @@ export async function captureWorkbenchScreenshot(filename: string, issueNumber =
   });
 }
 
+/** Captures the production Inspector Webview at its actual Auxiliary Bar CSS width. */
+export async function captureInspectorWebviewScreenshot(filename: string, issueNumber = 212): Promise<void> {
+  if (process.env.GUITARDSL_E2E_CAPTURE_SCREENSHOTS !== '1') return;
+  const port = Number(process.env.GUITARDSL_E2E_CDP_PORT);
+  const targets = (await getTargets(port)).filter(item => item.type === 'iframe'
+    && item.url.includes('purpose=webviewView')
+    && item.url.includes('extensionId=puchinya.vscode-guitar-dsl'));
+  const matching: DevToolsTarget[] = [];
+  for (const target of targets) if (await targetContainsInspectorDom(target)) matching.push(target);
+  if (matching.length !== 1) throw new Error(`Expected one production Inspector screenshot target, found ${matching.length}`);
+  const outputPath = path.resolve(__dirname, `../../../docs/status/evidence/issue-${issueNumber}`, filename);
+  await withWorkbenchDevTools(async send => {
+    const boundsResult = await send('Runtime.evaluate', {
+      expression: `JSON.stringify((() => {
+        const view = document.querySelector('[id="workbench.view.extension.guitardslInspector"]');
+        const body = view?.querySelector('.pane-body');
+        if (!body) return { error: 'Inspector view body is missing', viewFound: !!view };
+        const rect = body.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0
+          ? { rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } }
+          : { error: 'Inspector view body is not visible', rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } };
+      })())`,
+      returnByValue: true
+    });
+    const boundsValue = (boundsResult.result as { value?: unknown } | undefined)?.value;
+    if (typeof boundsValue !== 'string') throw new Error('Could not read the visible Inspector view bounds');
+    const layout = JSON.parse(boundsValue) as {
+      error?: string;
+      rect?: { x: number; y: number; width: number; height: number };
+    };
+    if (!layout.rect) throw new Error(`${layout.error ?? 'Inspector view bounds are incomplete'}: ${JSON.stringify(layout)}`);
+    await send('Page.enable');
+    const result = await send('Page.captureScreenshot', {
+      format: 'png',
+      fromSurface: true,
+      clip: { ...layout.rect, scale: 1 }
+    });
+    if (typeof result.data !== 'string') throw new Error('DevTools did not return Inspector screenshot data');
+    await fs.mkdir(path.dirname(outputPath), { recursive: true });
+    await fs.writeFile(outputPath, Buffer.from(result.data, 'base64'));
+  });
+}
+
 /** Captures only the active Preview Webview at its real CSS viewport size. */
 let previewViewportWasOverridden = false;
 let previewWorkbenchMetricsWereOverridden = false;

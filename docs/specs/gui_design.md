@@ -13,6 +13,7 @@
 - Related Issue: [Issue #180](https://github.com/puchinya/vscode-guitar-dsl/issues/180)
 - Related Issue: [Issue #196](https://github.com/puchinya/vscode-guitar-dsl/issues/196)
 - Related Issue: [Issue #202](https://github.com/puchinya/vscode-guitar-dsl/issues/202)
+- Related Issue: [Issue #212](https://github.com/puchinya/vscode-guitar-dsl/issues/212)
 - Related specification: [拡張機能仕様](extension.md)
 - Related specification: [Web application specification](web-app.md)
 
@@ -39,6 +40,7 @@
 | Preview・Practice 有効 | [preview-practice.svg](gui_design/preview-practice.svg) | 640 × 650 px | 練習行、2段目の五線譜を含む譜面 |
 | TextEditor・Preview編集・変数Inspector | [bidirectional-editor-overview.svg](gui_design/proposals/issue-158/bidirectional-editor-overview.svg) | 1950 × 1110 px | 常設の通常 / 編集 / 練習セレクター、排他的な編集ドックとPracticeガイド、4つのInspector上位タブ、変数表示 |
 | Inspector・変数一覧と参照編集 | [variable-inspector-states.svg](gui_design/proposals/issue-158/variable-inspector-states.svg) | 1600 × 1110 px | 上位4タブ、変数一覧、定義ドラフト、参照編集の選択状態 |
+| Inspector・Issue #212 承認デザイン | [Dark](gui_design/proposals/issue-212/inspector-212-gui-dark.svg)、[Light](gui_design/proposals/issue-212/inspector-212-gui-light.svg) | 各1004 × 866 px | 300px幅のプロパティ、パターン、分析の代表状態 |
 | Inspector・対象文書なし | [inspector-empty.svg](gui_design/inspector-empty.svg) | 293 × 190 px | 対象文書を開く案内文 |
 | Inspector・カポ / 弾きやすさ | [inspector-capo-playability.svg](gui_design/inspector-capo-playability.svg) | 293 × 900 px | 候補12と「適用」「閉じる」 |
 | Inspector・初心者モード | [inspector-beginner.svg](gui_design/inspector-beginner.svg) | 293 × 850 px | 候補2の理由と「適用」「閉じる」 |
@@ -272,6 +274,20 @@ Inspector の検証済みドラフトから新規作成、定義編集、名前�
 上部タブは `role=tablist` / `role=tab` を使い、矢印キー、Home / End、Enter / Space、roving focus、`aria-selected`、`aria-controls` を実装する。全状態は日英、ライト / ダーク、狭い Inspector 幅で読めること。編集モードから開く場合は Preview が保持する文書の「変数」を初期表示する。Preview の再描画で現在のタブを再初期化しない。
 
 Preview で変数参照を編集するときは「定義を編集（全参照）」「この箇所だけ展開して編集」「キャンセル」を明示する。後者は選択した一つのauthored参照だけが展開され、全スコアの音楽的意味が保たれるとHostが確認できる場合に限る。繰返しや編曲で複数回表示される出現、曖昧な範囲、入れ子で安全性を確定できない対象は変更しない。
+
+#### 3.8 Inspector プロパティ、パターン、分析（Issue #212）
+
+![Issue #212 承認済みInspector GUIデザイン（Dark）](gui_design/proposals/issue-212/inspector-212-gui-dark.svg)
+
+![Issue #212 承認済みInspector GUIデザイン（Light）](gui_design/proposals/issue-212/inspector-212-gui-light.svg)
+
+上記2点はIssue #212の承認済み300 CSS pxデザイン原本である。実装はこの原本の情報階層、カテゴリ順、列、行高、タブ形状を使用する。独自のGUI再設計を加えない。SVGの例示値は画面サンプルであり、実装画面や検証証拠ではない。変換とコード進行の内部UIは既存画面を維持し、共通上位タブだけを5項目にする。
+
+タブ順序は「プロパティ / パターン / 変換 / コード進行 / 分析」。300 CSS pxでは見出し36 px程度、12 pxの内側余白、等幅5列、16 pxアイコンと11 px短縮ラベルを使い、選択タブに既存focus色の2 px下線を置く。360 px以下は「属性 / パターン / 変換 / 進行 / 分析」（英語 `Props / Patterns / Xform / Chords / Analysis`）とし、260 pxで収まらないラベルはアイコンのみとする。361 px以上では正式名を一行で表示し、必要ならアイコンを省略する。正式名は常に `aria-label` / `title` で読めるようにし、横スクロールや二段タブを作らない。
+
+プロパティは「楽曲情報」「音楽設定」「楽譜レイアウト」「フォントサイズ」「ファイル情報」の順で、先頭3カテゴリを初期展開、残り2カテゴリを初期折りたたみにする。カテゴリ見出しは25 px、標準行は28 px、左ラベル領域は約104 px、右側を伸縮する入力欄と指定解除操作にする。長い値は入力欄内で扱い、値と解除アイコンを重ねない。260 pxではラベル列を幅の40%以内とする。既定値の補助色と状態表示を使い、カポは変換へのリンクとする。
+
+パターンは名前・種類・使用数の一覧、選択定義、直接/間接の使用箇所、既存参照編集、定義へ移動、適用、取消を表示する。分析は統計、弾きやすさ、コード頻度、楽曲構成の順に置き、統計を2列、頻度を記譜回数付き横棒、構成をセクション名と記譜小節範囲で示す。分析は読み取り専用とし、推奨カポからは変換へ移動する。テーマtoken、focus色、英日ラベル、Light/Darkを使い、WebとVS Codeで同じVue UIを表示する。
 
 ### 4. コード図エディタ
 

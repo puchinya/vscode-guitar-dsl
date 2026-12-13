@@ -109,15 +109,88 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app-shell[data-theme="dark"] .app-message[data-kind="warning"] { background: #654819; color: #fff; }
 .inspector-tabs { display: flex; gap: 2px; padding: 8px 9px; overflow-x: auto; border-bottom: 1px solid #eceef2; }
 .inspector-tabs button { white-space: nowrap; padding: 7px 8px; }
-.shared-inspector-tabs { display: flex; gap: 2px; padding: 8px 9px; overflow-x: auto; border-bottom: 1px solid #eceef2; }
-.shared-inspector-tabs button { flex: 0 0 auto; border: 0; border-radius: 5px; padding: 7px 8px; background: transparent; color: #68717f; white-space: nowrap; }
-.shared-inspector-tabs button[aria-selected="true"] { color: #3444b8; background: #eef0ff; }
+.shared-inspector-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 0 0 12px; padding: 0; overflow: hidden; border-bottom: 1px solid #dfe2e7; }
+.shared-inspector-tabs button { display: flex; align-items: center; justify-content: center; width: 100%; min-width: 0; min-height: 34px; padding: 8px 3px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: #68717f; white-space: nowrap; }
+.shared-inspector-tabs .inspector-tab-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; }
+.shared-inspector-tabs button[aria-selected="true"] { border-bottom-color: #4657c4; color: #3444b8; background: transparent; font-weight: 600; }
 .inspector-tab-label-compact { display: none; }
 @container (max-width: 300px) {
   .inspector-tab-label-full { display: none; }
   .inspector-tab-label-compact { display: inline; }
-  .shared-inspector-tabs { gap: 1px; padding: 8px 6px; }
-  .shared-inspector-tabs button { padding: 7px 6px; }
+}
+.app-shell .property-group, .app-shell .analysis-group { margin: 0; }
+.app-shell .property-group-heading, .app-shell .analysis-group-heading { display: flex; align-items: center; width: 100%; min-height: 25px; height: 25px; margin: 0; padding: 0 9px; border: 0; border-bottom: 1px solid #e2e5eb; border-radius: 0; background: #f1f3f6; color: #394150; text-align: left; font-size: 12px; font-weight: 600; }
+.app-shell .property-row { display: grid; grid-template-columns: minmax(84px, min(104px, 40%)) minmax(0, 1fr); align-items: center; min-height: 28px; padding: 1px 5px 1px 11px; border-bottom: 1px solid #e8ebef; column-gap: 0; }
+.app-shell .property-row:last-child { border-bottom: 0; }
+.app-shell .property-label { min-width: 0; color: #394150; font-size: 11px; line-height: 1.2; overflow-wrap: anywhere; }
+.app-shell .property-control { display: grid; grid-template-columns: minmax(0, 1fr) 20px; align-items: center; min-width: 0; gap: 3px; }
+.app-shell .property-control input:not([type=checkbox]), .app-shell .property-control select { width: 100%; min-width: 0; height: 24px; min-height: 24px; padding: 1px 6px; border: 1px solid #d1d1d1; border-radius: 2px; background: #fff; color: #333; font: inherit; font-size: 11px; }
+.app-shell .property-control input:focus, .app-shell .property-control select:focus { outline: 1px solid #4657c4; }
+.app-shell .property-control select { padding-right: 2px; }
+.app-shell .property-control:has(.property-checkbox) { grid-template-columns: minmax(0, 1fr) 20px; }
+.app-shell .property-checkbox { display: inline-flex; align-items: center; min-width: 0; gap: 6px; color: #394150; font-size: 11px; }
+.app-shell .property-checkbox input { width: 16px; height: 16px; margin: 0; accent-color: #4657c4; }
+.app-shell .property-reset { width: 20px; min-width: 20px; height: 22px; min-height: 22px; padding: 0; border: 0; background: transparent; color: #77808e; font-size: 16px; line-height: 1; }
+.app-shell .property-reset:hover:not(:disabled) { background: #edf0f5; color: #303746; }
+.app-shell .property-capo-link { grid-column: 1 / -1; width: 100%; min-height: 24px; padding: 1px 5px; border: 0; background: transparent; color: #354bb0; text-align: left; font-size: 11px; }
+.app-shell .property-error { grid-column: 2; margin: 0 0 2px; color: #a32727; font-size: 10px; overflow-wrap: anywhere; }
+.app-shell .property-file-info { padding: 5px 11px 8px; border-bottom: 1px solid #e2e5eb; }
+.app-shell .property-file-info > div:not(.inspector-actions) { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px; min-height: 24px; align-items: center; font-size: 11px; }
+.app-shell .property-file-info span { color: #77808e; }
+.app-shell .property-file-info strong { min-width: 0; font-weight: 400; overflow-wrap: anywhere; }
+.app-shell .analysis-metrics { margin: 0; }
+.app-shell .analysis-metrics > div, .app-shell .analysis-recommended, .app-shell .analysis-section-list li { display: flex; justify-content: space-between; align-items: center; min-height: 27px; padding: 3px 11px; border-bottom: 1px solid #e8ebef; gap: 8px; }
+.app-shell .analysis-metrics dt { color: #394150; font-size: 11px; }
+.app-shell .analysis-metrics dd { margin: 0; font-size: 12px; font-weight: 600; }
+.app-shell .analysis-playability { padding: 4px 11px 8px; }
+.app-shell .analysis-playability-value { display: flex; align-items: baseline; gap: 5px; min-height: 35px; }
+.app-shell .analysis-playability-value strong { font-size: 26px; line-height: 1; }
+.app-shell .analysis-playability-value span, .app-shell .analysis-playability-value b { color: #77808e; font-size: 11px; }
+.app-shell .analysis-playability-value b { margin-left: auto; color: #377b49; }
+.app-shell .analysis-score-track, .app-shell .analysis-frequency-track { display: block; min-width: 0; height: 6px; overflow: hidden; border-radius: 2px; background: #e2e5eb; }
+.app-shell .analysis-score-track span, .app-shell .analysis-frequency-track span { display: block; height: 100%; background: #3f8154; }
+.app-shell .analysis-recommended { margin: 0 -11px; padding-top: 6px; padding-bottom: 6px; font-size: 11px; }
+.app-shell .analysis-recommended span { color: #77808e; }
+.app-shell .analysis-link { margin-top: 4px; padding: 0; border: 0; background: transparent; color: #354bb0; font-size: 11px; }
+.app-shell .analysis-frequency-list { padding: 3px 11px 6px; }
+.app-shell .analysis-frequency-row { display: grid; grid-template-columns: minmax(36px, auto) minmax(0, 1fr) 20px; align-items: center; gap: 7px; min-height: 25px; font-size: 11px; }
+.app-shell .analysis-chord-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.app-shell .analysis-frequency-row > strong { text-align: right; }
+.app-shell .analysis-section-list { margin: 0; padding: 0; list-style: none; }
+.app-shell .analysis-unavailable { margin: 0; padding: 7px 11px; color: #77808e; font-size: 11px; }
+.app-shell .property-row.is-defaulted .property-control input:not(:focus), .app-shell .property-row.is-defaulted .property-control select:not(:focus), .app-shell .property-row.is-defaulted .property-checkbox span { color: #66707d; }
+.app-shell[data-theme="dark"] .shared-inspector-tabs { border-color: #3a3f4a; }
+.app-shell[data-theme="dark"] .shared-inspector-tabs button { color: #aeb5c2; }
+.app-shell[data-theme="dark"] .shared-inspector-tabs button[aria-selected="true"] { border-bottom-color: #91a0ff; color: #dce0ff; background: transparent; }
+.app-shell[data-theme="dark"] .property-group-heading, .app-shell[data-theme="dark"] .analysis-group-heading { border-color: #3a3f4a; background: #2c3039; color: #e4e7ee; }
+.app-shell[data-theme="dark"] .property-row, .app-shell[data-theme="dark"] .property-file-info { border-color: #3a3f4a; }
+.app-shell[data-theme="dark"] .property-label, .app-shell[data-theme="dark"] .property-checkbox, .app-shell[data-theme="dark"] .analysis-metrics dt { color: #e4e7ee; }
+.app-shell[data-theme="dark"] .property-control input:focus, .app-shell[data-theme="dark"] .property-control select:focus { outline-color: #91a0ff; }
+.app-shell[data-theme="dark"] .property-capo-link, .app-shell[data-theme="dark"] .analysis-link { color: #91a0ff; }
+.app-shell[data-theme="dark"] .property-error { color: #ff8e8e; }
+.app-shell[data-theme="dark"] .property-file-info span, .app-shell[data-theme="dark"] .analysis-playability-value span,
+.app-shell[data-theme="dark"] .analysis-playability-value b, .app-shell[data-theme="dark"] .analysis-recommended span,
+.app-shell[data-theme="dark"] .analysis-unavailable { color: #aeb5c2; }
+.app-shell[data-theme="dark"] .property-reset { color: #aeb5c2; }
+.app-shell[data-theme="dark"] .property-reset:hover:not(:disabled) { background: #343a46; color: #e4e7ee; }
+.app-shell[data-theme="dark"] .analysis-score-track, .app-shell[data-theme="dark"] .analysis-frequency-track { background: #414957; }
+@container (max-width: 360px) {
+  .inspector-document-view #inspector-state { width: 100%; margin: 0; padding: 12px; }
+  .inspector-document-view #inspector-content { padding: 0; }
+  .shared-inspector-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin-top: -6px; overflow: hidden; }
+  .shared-inspector-tabs button { display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; min-width: 0; min-height: 47px; padding: 3px 1px 4px; gap: 1px; white-space: nowrap; }
+  .shared-inspector-tabs .inspector-tab-icon { display: block; }
+  .shared-inspector-tabs .inspector-tab-label-full { display: none; }
+  .shared-inspector-tabs .inspector-tab-label-compact { display: inline; max-width: 100%; overflow: hidden; font-size: 11px; line-height: 14px; text-overflow: clip; }
+}
+@container (max-width: 280px) {
+  .inspector:has(#inspector-state[data-locale="en"]) .shared-inspector-tabs .inspector-tab-label-compact { display: none; }
+  .inspector:has(#inspector-state[data-locale="en"]) .shared-inspector-tabs button { min-height: 39px; }
+}
+@container (min-width: 361px) {
+  .shared-inspector-tabs .inspector-tab-icon { display: none; }
+  .shared-inspector-tabs .inspector-tab-label-full { display: inline; }
+  .shared-inspector-tabs .inspector-tab-label-compact { display: none; }
 }
 .inspector-content { padding: 16px; color: #66707d; }
 .inspector-content h2 { margin: 0 0 12px; font-size: 14px; color: #333a45; }
@@ -233,7 +306,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app-shell[data-theme="dark"] .storage-root-label.selected { background: #343b6f; color: #dce0ff; }
 .app-shell[data-theme="dark"] .shared-inspector-tabs { border-color: #3a3f4a; }
 .app-shell[data-theme="dark"] .shared-inspector-tabs button { color: #aeb5c2; }
-.app-shell[data-theme="dark"] .shared-inspector-tabs button[aria-selected="true"] { background: #343b6f; color: #dce0ff; }
+.app-shell[data-theme="dark"] .shared-inspector-tabs button[aria-selected="true"] { border-bottom-color: #91a0ff; background: transparent; color: #dce0ff; }
 .app-shell[data-theme="dark"] .inspector-value { border-color: #3a3f4a; }
 .app-shell[data-theme="dark"] .inspector-value strong { color: #d1d5de; }
 .app-shell[data-theme="dark"] .progression-card { background: #272c34; border-color: #3a3f4a; }
@@ -265,6 +338,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .variable-list button, .variable-usage-list button { width: 100%; padding: 6px 7px; border: 1px solid transparent; border-radius: 5px; text-align: left; background: transparent; color: inherit; cursor: pointer; }
 .variable-list button[aria-pressed="true"] { border-color: #7687e9; background: #e9edff; color: #2b3ea5; }
 .variable-list button:focus-visible, .variable-usage-list button:focus-visible { outline: 2px solid #5364d9; }
+.pattern-list-table { margin: 7px 0; }
+.pattern-list-heading, .pattern-list-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(54px, 72px) 28px; align-items: center; gap: 6px; }
+.pattern-list-heading { padding: 0 8px 4px; color: var(--description-foreground, #999); font-size: 11px; }
+.pattern-list { display: grid; gap: 0; max-height: 165px; overflow-y: auto; margin: 0; padding: 0; }
+.pattern-list-row { min-height: 30px; padding: 5px 8px; border-bottom: 1px solid var(--panel-border, #454952); }
+.pattern-list-row:has(.pattern-name-button[aria-pressed="true"]) { background: #e9edff; color: #2b3ea5; }
+.pattern-list .pattern-name-button { min-width: 0; min-height: 20px; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; }
+.pattern-name { min-width: 0; overflow: hidden; font-family: var(--editor-font-family, monospace); text-overflow: ellipsis; white-space: nowrap; }
+.pattern-kind { min-width: 0; color: var(--description-foreground, #999); font-size: 11px; }
+.pattern-usage { text-align: right; font-size: 11px; }
 .variable-form { display: grid; gap: 10px; padding-top: 8px; }
 .variable-form label { display: grid; gap: 4px; color: inherit; }
 .variable-form input, .variable-form textarea, .variable-form select {
@@ -282,6 +365,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app-shell[data-theme="dark"] .variable-form input, .app-shell[data-theme="dark"] .variable-form textarea,
 .app-shell[data-theme="dark"] .variable-form select { background: #262c37; color: #e4e7ee; border-color: #58616f; }
 .app-shell[data-theme="dark"] .variable-list button[aria-pressed="true"] { background: #343b6f; color: #e8eaff; }
+.app-shell[data-theme="dark"] .pattern-list-row:has(.pattern-name-button[aria-pressed="true"]) { background: #343b6f; color: #e8eaff; }
 
 /* Compact IDE workspace (Issue #172). */
 .app-shell { height: 100vh; min-height: 560px; overflow: hidden; }
@@ -438,6 +522,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app-shell[data-theme="dark"] .inspector-content select, .app-shell[data-theme="dark"] .inspector-content input,
 .app-shell[data-theme="dark"] .inspector-content textarea {
   background: #2e333d; color: #e4e7ee; border-color: #454c59;
+}
+.app-shell[data-theme="dark"] #inspector-content .property-control input:not([type=checkbox]),
+.app-shell[data-theme="dark"] #inspector-content .property-control select {
+  border-color: #3c3c3c; background: #313131; color: #ccc;
+}
+.app-shell[data-theme="dark"] #inspector-content .property-row.is-defaulted .property-control input:not(:focus),
+.app-shell[data-theme="dark"] #inspector-content .property-row.is-defaulted .property-control select:not(:focus),
+.app-shell[data-theme="dark"] #inspector-content .property-row.is-defaulted .property-checkbox span {
+  color: #aeb5c2;
 }
 .app-shell[data-theme="dark"] .file-action:hover, .app-shell[data-theme="dark"] .quiet-button:hover { background: #3a414d; }
 .app-shell[data-theme="dark"] .tool-window-bar button[aria-expanded="true"] { background: #343b6f; color: #e4e7ee; box-shadow: none; }

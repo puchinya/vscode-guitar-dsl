@@ -76,7 +76,7 @@ export type InspectorContext =
   | InspectorVariablesContext
   | InspectorProgressionContext;
 
-export type InspectorTopTab = 'document' | 'variables' | 'settings' | 'progression';
+export type InspectorTopTab = 'document' | 'variables' | 'settings' | 'progression' | 'analysis';
 export interface InspectorTopTabRequest {
   readonly tab: InspectorTopTab;
   readonly generation: number;
@@ -84,7 +84,7 @@ export interface InspectorTopTabRequest {
   readonly documentVersion: number;
   readonly sessionGeneration?: number;
 }
-export type InspectorTopTabHandler = (request: InspectorTopTabRequest, context: InspectorContext) => void | Promise<void>;
+export type InspectorTopTabHandler = (request: InspectorTopTabRequest, context: InspectorContext) => boolean | void | Promise<boolean | void>;
 
 export interface InspectorProgressionMessage extends Record<string, unknown> {
   readonly command: string;
@@ -111,12 +111,15 @@ export type InspectorSettingsMessageHandler = (message: InspectorSettingsMessage
 
 export interface InspectorVariablesMessage extends Record<string, unknown> {
   readonly command: string;
+  readonly preserveTabIntent?: boolean;
   readonly generation: number;
   readonly sessionUri: string;
   readonly sessionVersion: number;
   readonly sessionGeneration: number;
   readonly revision: number;
   readonly draftRevision?: number;
+  readonly stateRevision?: number;
+  readonly dirty?: boolean;
 }
 
 export type InspectorVariablesMessageHandler = (message: InspectorVariablesMessage) => void | Promise<void>;
@@ -257,6 +260,11 @@ export class GuitarDslInspectorController implements vscode.Disposable {
     else this.setContext(EMPTY_CONTEXT);
   }
 
+  restoreDocumentAfterVariables(uri: string, version: number): void {
+    if (this.context.kind !== 'variables' || this.context.uri !== uri) return;
+    this.setContext({ kind: 'document', uri, version });
+  }
+
   updateProgression(context: InspectorProgressionContext): void {
     if (this.disposed || !isValidProgressionContext(context)) return;
     if (this.context.kind !== 'progression' || this.context.uri !== context.uri
@@ -334,8 +342,7 @@ export class GuitarDslInspectorController implements vscode.Disposable {
         || message.documentUri !== context.uri || message.documentVersion !== context.version
         || (context.kind !== 'document' && message.sessionGeneration !== context.sessionGeneration)) return true;
       if (message.tab === 'progression' && !this.progressionTabAvailable && context.kind !== 'progression') return true;
-      await this.topTabHandler?.(message, context);
-      return true;
+      return await this.topTabHandler?.(message, context) !== false;
     }
     if (isProgressionAudioAcknowledgement(message)) {
       await this.progressionAudioAcknowledgementHandler?.(message);
@@ -514,7 +521,7 @@ function isInspectorTopTabRequest(value: unknown): value is InspectorTopTabReque
   if (typeof value !== 'object' || value === null || !('command' in value)) return false;
   const message = value as Record<string, unknown>;
   return message.command === 'inspectorSelectTab'
-    && ['document', 'variables', 'settings', 'progression'].includes(String(message.tab))
+    && ['document', 'variables', 'settings', 'progression', 'analysis'].includes(String(message.tab))
     && Number.isSafeInteger(message.generation) && Number.isSafeInteger(message.documentVersion)
     && typeof message.documentUri === 'string' && message.documentUri.length > 0
     && (message.sessionGeneration === undefined || Number.isSafeInteger(message.sessionGeneration));
@@ -542,7 +549,10 @@ function isVariablesMessage(message: unknown): message is InspectorVariablesMess
     && Number.isSafeInteger(value.sessionGeneration)
     && Number.isSafeInteger(value.revision)
     && (value.command !== 'variablesDraft' && value.command !== 'variablesApply'
-      || Number.isSafeInteger(value.draftRevision));
+      || Number.isSafeInteger(value.draftRevision))
+    && (value.command !== 'variablesFormDraftState'
+      || Number.isSafeInteger(value.stateRevision) && typeof value.dirty === 'boolean')
+    && (value.preserveTabIntent === undefined || typeof value.preserveTabIntent === 'boolean');
 }
 
 function isProgressionAudioAcknowledgement(message: unknown): message is InspectorProgressionAudioAcknowledgement {
@@ -561,7 +571,8 @@ function isProgressionAudioAcknowledgement(message: unknown): message is Inspect
  */
 export function registerGuitarDslInspector(
   context: vscode.ExtensionContext,
-  locale: SupportedLocale
+  locale: SupportedLocale,
+  resolveActiveDocument?: () => InspectorActiveDocument | undefined
 ): GuitarDslInspectorController {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const vscodeApi = require('vscode') as typeof import('vscode');
@@ -573,12 +584,12 @@ export function registerGuitarDslInspector(
   const view = new GuitarDslInspectorView(locale, context.extensionUri);
   const controller = new GuitarDslInspectorController(
     view,
-    () => {
+    resolveActiveDocument ?? (() => {
       const document = vscodeApi.window.activeTextEditor?.document;
       return isGuitarDslDocument(document)
         ? { uri: document.uri.toString(), version: document.version }
         : undefined;
-    },
+    }),
     async () => {
       await vscodeApi.commands.executeCommand(INSPECTOR_VIEW_CONTAINER_COMMAND);
       return vscodeApi.commands.executeCommand(INSPECTOR_VIEW_FOCUS_COMMAND);

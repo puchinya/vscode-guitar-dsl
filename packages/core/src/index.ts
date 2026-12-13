@@ -1,6 +1,10 @@
 export { parseGuitarDsl, type ParsedScore, type ScoreDiagnostic } from './compiler';
 export { renderContinuousSvg, renderScoreSheets } from './render/svg';
 export { buildPlaybackTimeline } from './playbackTimeline';
+export { buildScoreAnalysis } from './scoreAnalysis';
+export { buildScoreProperties, getScorePropertyValues, planScorePropertyEdit, SCORE_PROPERTY_DEFINITIONS } from './scoreProperties';
+export type { ScoreAnalysisResult, ScoreAnalysisMetric, ScoreChordFrequency, ScoreAnalysisSection } from './scoreAnalysis';
+export type { PropertyKey, ScorePropertyId, ScorePropertyInput, ScorePropertyValue, ScorePropertyDefinition, ScorePropertyEditRequest, ScorePropertyEditResult } from './scoreProperties';
 export { resolvePlayOrder } from './playOrder';
 export { planVisualEdit, planLetOperation } from './visualEditing/planners';
 export { createInstrumentModel } from './instrumentModel';

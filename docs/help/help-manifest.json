@@ -179,7 +179,7 @@
       "source": "extension",
       "section": "4D",
       "helpPage": "features",
-      "reviewedSourceSha256": "12c639a508922699b4147e3d6e1049a89cca19cbbdca0c5c450786cb2f452124"
+      "reviewedSourceSha256": "ecc35d3bf2c37a32658981ac2d71c47b7e2afccec45eef605687ecc7fb09476d"
     },
     {
       "source": "extension",
@@ -215,13 +215,13 @@
       "source": "web",
       "section": "2",
       "helpPage": "features",
-      "reviewedSourceSha256": "ca4c793d25fa4c9e074cbd7f750948cafe46703a486390c63047aaa5574975cf"
+      "reviewedSourceSha256": "2286bd1135bd8c10a3982cd47e6156633e3733944e6b92583683ec3120fd495b"
     },
     {
       "source": "web",
       "section": "3",
       "helpPage": "features",
-      "reviewedSourceSha256": "65b653e6728d67f4bcfaf8d795f8de840de1fd0bd49a8c7997f1a5c3a19ccc2e"
+      "reviewedSourceSha256": "39080fd95673b0fb23e7f62cc671066ace71f169a31916f8392ba93939e81a5f"
     },
     {
       "source": "web",
