@@ -162,6 +162,21 @@ describe('score properties', () => {
     assert.equal(plan('time: 3/4\n| C |', 'pickup', '2.').ok, false);
     assert.equal(plan('time: 3/4\n| C |', 'pickup', '8').ok, true);
   });
+
+  it('rejects an empty pickup value and resets an explicit pickup without losing its comment', () => {
+    const emptyValue = plan('pickup:  # keep\n\n| C |', 'pickup', '');
+    assert.equal(emptyValue.ok, false, 'empty set cannot leave an invalid pickup header behind');
+    const properties = buildScoreProperties('pickup:  # keep\n\n| C |', parseGuitarDsl('pickup:  # keep\n\n| C |'));
+    assert.equal(properties.find(item => item.id === 'pickup')?.invalid, true, 'an imported empty pickup is invalid');
+    assert.equal(properties.find(item => item.id === 'pickup')?.value, '', 'the invalid source spelling remains visible');
+
+    const reset = plan('pickup: 8 # keep\n\n| C |', 'pickup');
+    assert.equal(reset.ok, true);
+    if (reset.ok) assert.equal(reset.resultingSource, '# keep\n\n| C |');
+    assert.deepEqual(plan('# keep\n\n| C |', 'pickup'), {
+      ok: true, edits: [], resultingSource: '# keep\n\n| C |', text: '# keep\n\n| C |'
+    }, 'resetting an unspecified pickup is a no-op');
+  });
 });
 
 describe('score analysis', () => {

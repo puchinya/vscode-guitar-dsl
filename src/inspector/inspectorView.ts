@@ -30,6 +30,7 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
   private onViewDisposed: () => void = () => {};
   private surfaceHost: VSCodeSurfaceHost | undefined;
   private activeTab: InspectorSnapshot['activeTab'] = 'document';
+  private lastPostedContext: InspectorContext | undefined;
   private propertyError: { uri: string; version: number; id: string; message: string } | undefined;
   private shellInitialized = false;
 
@@ -138,6 +139,11 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
   private postCurrentContext(): void {
     if (!this.view || this.disposed) return;
     const context = this.getContext();
+    if (context.kind === 'document' && this.lastPostedContext
+      && this.lastPostedContext.kind !== 'document' && this.lastPostedContext.kind !== 'empty') {
+      this.activeTab = 'document';
+    }
+    this.lastPostedContext = context;
     const messages = getMessages(this.locale);
     const uri = context.kind === 'empty' ? '' : context.uri;
     const version = context.kind === 'empty' ? -1 : context.version;
@@ -200,6 +206,20 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
     const base = { generation: this.generation, documentUri: uri, documentVersion: version,
       sessionUri: uri, sessionVersion: version, ...(sessionGeneration === undefined ? {} : { sessionGeneration }) };
     const payload = action.payload ?? {};
+    if (action.command === 'inspector.draftState' && context.kind === 'variables'
+      && payload.kind === 'variables' && Number.isSafeInteger(payload.stateRevision)
+      && typeof payload.dirty === 'boolean') {
+      await this.handleMessage({ ...base, revision: context.revision, command: 'variablesFormDraftState',
+        stateRevision: payload.stateRevision, dirty: payload.dirty });
+      return;
+    }
+    if (action.command === 'inspector.tab' && typeof payload.tab === 'string'
+      && ['document', 'variables', 'settings', 'progression', 'analysis'].includes(payload.tab)) {
+      const accepted = await this.handleMessage({ ...base, command: 'inspectorSelectTab', tab: payload.tab });
+      if (accepted) this.activeTab = payload.tab as InspectorSnapshot['activeTab'];
+      this.postCurrentContext();
+      return;
+    }
     if (action.command === 'properties.commit') {
       const request = payload.request as ScorePropertyEditRequest | undefined;
       if (context.kind !== 'document' || this.activeTab !== 'document' || !request
@@ -260,11 +280,7 @@ export class GuitarDslInspectorView implements vscode.WebviewViewProvider, Inspe
       return;
     }
     let message: Record<string, unknown> | undefined;
-    if (action.command === 'inspector.tab' && typeof payload.tab === 'string'
-      && ['document', 'variables', 'settings', 'progression', 'analysis'].includes(payload.tab)) {
-      this.activeTab = payload.tab as InspectorSnapshot['activeTab'];
-      message = { ...base, command: 'inspectorSelectTab', tab: payload.tab };
-    } else if (action.command.startsWith('variables.') && context.kind === 'variables') {
+    if (action.command.startsWith('variables.') && context.kind === 'variables') {
       const variablesCommand: Record<string, string> = {
         'variables.apply': 'variablesApply', 'variables.cancel': 'variablesCancel',
         'variables.jump': 'variablesJump', 'variables.select': 'variablesSelect'

@@ -140,7 +140,7 @@ function validateValue(id: ScorePropertyId, value: ScorePropertyInput, score: Pa
   if (id === 'time') return !parseTimeSignature(text).ok ? 'Enter a supported time signature.' : undefined;
   if (id === 'feel') return parseFeel(text) === null ? 'Choose straight, swing, or shuffle.' : undefined;
   if (id === 'pickup') {
-    if (text === '') return undefined;
+    if (text === '') return 'Choose an explicit note value or reset pickup to unspecified.';
     const pickup = parseNoteValue(text);
     if (!pickup) return 'Enter a supported note value.';
     const measure = frac(score.timeSignature.numerator * 4, score.timeSignature.denominator);

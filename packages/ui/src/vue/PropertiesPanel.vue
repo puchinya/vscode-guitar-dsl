@@ -76,6 +76,10 @@ function changeSelect(item: InspectorPropertySnapshot, event: Event): void {
     dirty.add(item.id);
     return;
   }
+  if (item.id === 'pickup' && next === '') {
+    emit('action', { command: 'properties.commit', payload: { request: { key: item.id, kind: 'reset' }, expectedValue: item.value, expectedDefined: item.defined } });
+    return;
+  }
   emit('action', { command: 'properties.commit', payload: { request: { key: item.id, kind: 'set', value: next }, expectedValue: item.value, expectedDefined: item.defined } });
 }
 function customSelected(item: InspectorPropertySnapshot): boolean {

@@ -11,6 +11,7 @@ const name = ref('');
 const value = ref('');
 const referenceIndex = ref('0');
 const error = ref('');
+const draftStateRevision = ref(0);
 type FormState = { operation: OperationKind; name: string; value: string; referenceIndex: string };
 const baseline = ref<FormState>();
 const selected = computed(() => props.model.variables.find(item => item.name === props.model.selectedName) ?? props.model.variables[0]);
@@ -60,7 +61,9 @@ watch([
   () => props.model.referenceSelection,
   () => props.draftResetGeneration
 ], () => resetForm(), { immediate: true });
-watch(dirty, value => emit('action', { command: 'inspector.draftState', payload: { kind: 'variables', dirty: value } }),
+watch(dirty, value => emit('action', { command: 'inspector.draftState', payload: {
+  kind: 'variables', dirty: value, stateRevision: ++draftStateRevision.value
+} }),
   { immediate: true, flush: 'sync' });
 
 function selectOperation(): void {

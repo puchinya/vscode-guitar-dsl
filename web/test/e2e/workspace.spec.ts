@@ -10380,6 +10380,35 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
   await expectEditorSource(page, 'bpm: 120\n\n| C |');
 });
 
+test('Issue #212 resets Pickup to unspecified as one undoable edit in Web', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Untitled.guitardsl' })).toBeVisible();
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const source = 'pickup: 8 # keep\n\n| C | G |\n';
+  const resetSource = '# keep\n\n| C | G |\n';
+  await editor.fill(source);
+  await waitForInitialPreviewToSettle(page);
+  await page.locator('#inspector-tab-document').click();
+  const pickup = page.locator('#property-pickup');
+  await expect(pickup).toHaveValue('8');
+  await pickup.selectOption('');
+  await expectEditorSource(page, resetSource);
+  await expect(page.locator('.property-error[role="alert"]')).toHaveCount(0);
+
+  const undo = await page.evaluate(() => (window as Window & { __guitarDslUndo?: () => boolean }).__guitarDslUndo?.() ?? false);
+  expect(undo).toBe(true);
+  await expectEditorSource(page, source);
+  const redo = await page.evaluate(() => (window as Window & { __guitarDslRedo?: () => boolean }).__guitarDslRedo?.() ?? false);
+  expect(redo).toBe(true);
+  await expectEditorSource(page, resetSource);
+
+  const tabBeforeNoop = await readFirstWorkspaceTab(page);
+  await pickup.dispatchEvent('change');
+  await expectEditorSource(page, resetSource);
+  const tabAfterNoop = await readFirstWorkspaceTab(page);
+  expect(tabAfterNoop?.revision).toBe(tabBeforeNoop?.revision);
+});
+
 test('Issue #212 Inspector clears document A through empty to document B, including same-version identities', async ({ page }) => {
   await page.goto('/?welcome=1');
   const welcome = page.getByRole('tab', { name: 'Welcome', exact: true });

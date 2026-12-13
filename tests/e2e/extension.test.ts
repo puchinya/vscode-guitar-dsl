@@ -575,6 +575,57 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     });
   });
 
+  test('Issue #212 resets Pickup to unspecified as one undoable edit', async () => {
+    await withWorkbenchSnapshotRestored(async () => {
+      const source = 'pickup: 8 # keep\n\n| C | G |\n';
+      const resetSource = '# keep\n\n| C | G |\n';
+      const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+      await showAndFocus(doc);
+      await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+      await waitForPreviewDocument();
+      await vscode.commands.executeCommand('guitardsl.openInspector');
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const inspector = require('../../inspector/inspectorView').inspectorViewTestProbe;
+      for (let attempt = 0; attempt < 100 && inspector.ready !== true; attempt++) await settle(20);
+      assert.strictEqual(inspector.ready, true, 'the Inspector view is ready before Pickup is edited');
+      await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+      await evaluateInspectorWebview<void>(`(() => {
+        const pickup = document.getElementById('property-pickup');
+        if (!(pickup instanceof HTMLSelectElement)) throw new Error('Pickup select is unavailable');
+        pickup.value = '';
+        pickup.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      for (let attempt = 0; attempt < 100 && doc.getText() !== resetSource; attempt++) await settle(20);
+      assert.strictEqual(doc.getText(), resetSource, 'Unspecified removes the Pickup header while preserving its inline comment');
+      assert.strictEqual(vscode.languages.getDiagnostics(doc.uri).some(item => /pickup/iu.test(item.message)), false,
+        'the reset source does not retain an empty-Pickup diagnostic');
+      await undoIn(doc);
+      assert.strictEqual(doc.getText(), source, 'one Undo restores the explicit Pickup value and comment');
+      await showAndFocus(doc);
+      await vscode.commands.executeCommand('redo');
+      for (let attempt = 0; attempt < 100 && doc.getText() !== resetSource; attempt++) await settle(10);
+      assert.strictEqual(doc.getText(), resetSource, 'Redo restores the unspecified Pickup projection');
+
+      const unspecified = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: '| C |\n' });
+      await showAndFocus(unspecified);
+      await vscode.commands.executeCommand('guitardsl.showPreview', unspecified.uri);
+      await waitForPreviewDocument();
+      await vscode.commands.executeCommand('guitardsl.openInspector');
+      for (let attempt = 0; attempt < 100 && inspector.ready !== true; attempt++) await settle(20);
+      assert.strictEqual(inspector.ready, true, 'the Inspector view is ready for the no-op Pickup check');
+      const unchangedVersion = unspecified.version;
+      await evaluateInspectorWebview<void>(`(() => {
+        const pickup = document.getElementById('property-pickup');
+        if (!(pickup instanceof HTMLSelectElement)) throw new Error('Pickup select is unavailable');
+        pickup.value = '';
+        pickup.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await settle(100);
+      assert.strictEqual(unspecified.getText(), '| C |\n', 'Unspecified remains absent when it is already absent');
+      assert.strictEqual(unspecified.version, unchangedVersion, 'Unspecified to Unspecified creates no edit');
+    });
+  });
+
   test('Issue #212 Inspector clears A to empty to same-version document B', async function () {
     this.timeout(45000);
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'guitardsl-e2e-issue212-'));
@@ -8983,6 +9034,189 @@ suite('Preview visual editing and let variables (Issue #158)', () => {
     }
   });
 
+  test('Issue #212 confirms a local Pattern form draft and ignores stale draft-state messages', async () => {
+    await withWorkbenchSnapshotRestored(async () => {
+      const source = 'let riff = 4.d 4.u\n\n[Verse]\n| C $riff | G $riff |\n';
+      const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+      await showAndFocus(doc);
+      await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+      await waitForPreviewDocument();
+      await vscode.commands.executeCommand('guitardsl.togglePreviewEditMode');
+
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const inspector = require('../../inspector/inspectorView').inspectorViewTestProbe as {
+        ready?: boolean;
+        getContext?: () => any;
+        getGeneration?: () => number;
+        dispatchMessage?: (message: Record<string, unknown>) => boolean | Promise<boolean>;
+      };
+      for (let attempt = 0; attempt < 100 && inspector.getContext?.().kind !== 'variables'; attempt++) await settle(20);
+      assert.strictEqual(inspector.getContext?.().kind, 'variables', 'Pattern owns the current Inspector session');
+      await evaluateInspectorWebview<void>(`(() => {
+        const value = document.getElementById('variables-value');
+        if (!(value instanceof HTMLTextAreaElement)) throw new Error('Pattern value field is unavailable');
+        value.value = '8.d 8.u';
+        value.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await settle(100);
+      assert.strictEqual(await evaluateInspectorWebview<string>('document.getElementById("variables-value").value'), '8.d 8.u');
+      const variables = inspector.getContext?.();
+      assert.strictEqual(variables?.kind, 'variables');
+
+      const windowApi = vscode.window as unknown as { showWarningMessage: (...args: unknown[]) => Promise<unknown> };
+      const originalWarning = windowApi.showWarningMessage;
+      const confirmations: unknown[][] = [];
+      try {
+        windowApi.showWarningMessage = (...args: unknown[]) => {
+          confirmations.push(args);
+          return Promise.resolve(undefined);
+        };
+        await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-analysis").click()');
+        for (let attempt = 0; attempt < 100 && confirmations.length < 1; attempt++) await settle(20);
+        assert.strictEqual(confirmations.length, 1, 'a locally edited form prompts before leaving Variables');
+        assert.deepStrictEqual(confirmations[0][1], { modal: true }, 'the form discard prompt is modal');
+        assert.strictEqual(inspector.getContext?.().kind, 'variables', 'declining keeps the Variables session');
+        assert.strictEqual(await evaluateInspectorWebview<string>('document.getElementById("variables-value").value'), '8.d 8.u',
+          'declining preserves the typed local value');
+        assert.strictEqual(doc.getText(), source, 'typing and declining never edits the source');
+
+        const staleCleanMessage = {
+          command: 'variablesFormDraftState',
+          generation: inspector.getGeneration?.(), documentUri: variables.uri, documentVersion: variables.version,
+          sessionUri: variables.uri, sessionVersion: variables.version, sessionGeneration: variables.sessionGeneration,
+          revision: variables.revision, stateRevision: 1, dirty: false
+        };
+        await inspector.dispatchMessage?.(staleCleanMessage);
+        windowApi.showWarningMessage = (...args: unknown[]) => {
+          confirmations.push(args);
+          return Promise.resolve(args[args.length - 2]);
+        };
+        await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-analysis").click()');
+        for (let attempt = 0; attempt < 100 && inspector.getContext?.().kind !== 'document'; attempt++) await settle(20);
+        assert.strictEqual(inspector.getContext?.().kind, 'document', 'accepting discards the form and ends Variables');
+        const selectedAnalysis = await evaluateInspectorWebview<string>(`JSON.stringify({
+          analysis: document.getElementById('inspector-tab-analysis')?.getAttribute('aria-selected'),
+          variables: document.getElementById('inspector-tab-variables')?.getAttribute('aria-selected')
+        })`);
+        assert.deepStrictEqual(JSON.parse(selectedAnalysis), { analysis: 'true', variables: 'false' },
+          'the accepted explicit Analysis transition remains selected after Variables ends');
+        assert.strictEqual(doc.getText(), source, 'discard leaves the source unchanged');
+
+        await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-variables").click()');
+        for (let attempt = 0; attempt < 100 && inspector.getContext?.().kind !== 'variables'; attempt++) await settle(20);
+        const nextVariables = inspector.getContext?.();
+        assert.strictEqual(nextVariables?.kind, 'variables');
+        assert.notStrictEqual(nextVariables.sessionGeneration, variables.sessionGeneration, 'the reopened form has a new session identity');
+        await inspector.dispatchMessage?.({ ...staleCleanMessage,
+          generation: inspector.getGeneration?.(), stateRevision: 99, dirty: true });
+        confirmations.length = 0;
+        windowApi.showWarningMessage = (...args: unknown[]) => {
+          confirmations.push(args);
+          return Promise.resolve(undefined);
+        };
+        await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-analysis").click()');
+        for (let attempt = 0; attempt < 100 && inspector.getContext?.().kind !== 'document'; attempt++) await settle(20);
+        assert.strictEqual(confirmations.length, 0, 'a dirty notification from the previous session cannot dirty the new form');
+        assert.strictEqual(inspector.getContext?.().kind, 'document');
+      } finally {
+        windowApi.showWarningMessage = originalWarning;
+      }
+    });
+  });
+
+  test('Issue #212 session dismissal returns to Document while Analysis survives same-document revisions', async () => {
+    await withWorkbenchSnapshotRestored(async () => {
+      const source = 'key: B\n\n| B | E | F#m7 | E/G# |\n';
+      const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+      await showAndFocus(doc);
+      await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
+      await waitForPreviewDocument();
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const inspector = require('../../inspector/inspectorView').inspectorViewTestProbe as { getContext?: () => any };
+      const waitForKind = async (kind: string): Promise<void> => {
+        for (let attempt = 0; attempt < 150 && inspector.getContext?.().kind !== kind; attempt++) await settle(20);
+        assert.strictEqual(inspector.getContext?.().kind, kind, `Inspector context becomes ${kind}`);
+      };
+      const assertDocumentSelected = async (): Promise<void> => {
+        const selected = await evaluateInspectorWebview<string>(`JSON.stringify({
+          document: document.getElementById('inspector-tab-document')?.getAttribute('aria-selected'),
+          analysis: document.getElementById('inspector-tab-analysis')?.getAttribute('aria-selected')
+        })`);
+        assert.deepStrictEqual(JSON.parse(selected), { document: 'true', analysis: 'false' },
+          'ending a VS Code editing session selects Document');
+      };
+
+      await vscode.commands.executeCommand('guitardsl.togglePreviewEditMode');
+      await waitForKind('variables');
+      const patternVersion = doc.version;
+      await evaluateInspectorWebview<void>('document.getElementById("variables-cancel").click()');
+      await waitForKind('document');
+      await assertDocumentSelected();
+      assert.strictEqual(doc.getText(), source, 'Pattern Cancel leaves source unchanged');
+      assert.strictEqual(doc.version, patternVersion, 'Pattern Cancel creates no undo entry');
+
+      await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-settings").click()');
+      await waitForKind('settings');
+      const cancelVersion = doc.version;
+      await evaluateInspectorWebview<void>('document.getElementById("settings-cancel").click()');
+      await waitForKind('document');
+      await assertDocumentSelected();
+      assert.strictEqual(doc.getText(), source, 'Transform Close leaves source unchanged');
+      assert.strictEqual(doc.version, cancelVersion, 'Transform Close creates no undo entry');
+
+      await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-settings").click()');
+      await waitForKind('settings');
+      const settings = inspector.getContext?.();
+      const candidate = settings?.model?.candidates?.find((item: any) => item.supported
+        && item.capo !== settings.model.sourceCapo);
+      assert.ok(candidate, 'a supported Capo transform candidate is available');
+      await evaluateInspectorWebview<void>(`document.querySelector('#settings-tabs [data-inspector-control="candidate"][data-inspector-key="${candidate.capo}"]')?.click()`);
+      for (let attempt = 0; attempt < 100 && inspector.getContext?.().model?.canApply !== true; attempt++) await settle(20);
+      const windowApi = vscode.window as unknown as { showWarningMessage: (...args: unknown[]) => Promise<unknown> };
+      const originalWarning = windowApi.showWarningMessage;
+      try {
+        windowApi.showWarningMessage = (...args: unknown[]) => Promise.resolve(args[args.length - 1]);
+        await evaluateInspectorWebview<void>('document.getElementById("settings-apply").click()');
+        await waitForKind('document');
+      } finally {
+        windowApi.showWarningMessage = originalWarning;
+      }
+      await assertDocumentSelected();
+      const appliedSource = doc.getText();
+      assert.notStrictEqual(appliedSource, source, 'applying the transform edits the DSL');
+      await undoIn(doc);
+      assert.strictEqual(doc.getText(), source, 'one Undo reverses the applied transform');
+      await showAndFocus(doc);
+      await vscode.commands.executeCommand('redo');
+      for (let attempt = 0; attempt < 100 && doc.getText() !== appliedSource; attempt++) await settle(10);
+      assert.strictEqual(doc.getText(), appliedSource, 'Redo restores the same transform');
+
+      await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-analysis").click()');
+      await settle(100);
+      const revisionBeforeEdit = doc.version;
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(doc.uri, new vscode.Position(0, 0), '# same-document refresh\n');
+      assert.strictEqual(await vscode.workspace.applyEdit(edit), true, 'the same document receives a host edit');
+      assert.ok(doc.version > revisionBeforeEdit, 'the same-document edit advances its revision');
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const selected = await evaluateInspectorWebview<string>('document.getElementById("inspector-tab-analysis")?.getAttribute("aria-selected")');
+        if (selected === 'true' && inspector.getContext?.().version === doc.version) break;
+        await settle(20);
+      }
+      const selectedAnalysis = await evaluateInspectorWebview<string>('document.getElementById("inspector-tab-analysis")?.getAttribute("aria-selected")');
+      assert.strictEqual(selectedAnalysis, 'true', 'a same-document revision preserves an explicitly selected Analysis tab');
+
+      const { doc: progressionDoc, source: progressionSource } = await openProgressionForSettingsAudioTest();
+      await waitForKind('progression');
+      const progressionVersion = progressionDoc.version;
+      await evaluateInspectorWebview<void>('document.getElementById("progression-cancel").click()');
+      await waitForKind('document');
+      await assertDocumentSelected();
+      assert.strictEqual(progressionDoc.getText(), progressionSource, 'Progression Dismiss leaves source unchanged');
+      assert.strictEqual(progressionDoc.version, progressionVersion, 'Progression Dismiss creates no undo entry');
+    });
+  });
+
   test('E2E-PB04 applies source-token insertions, deletions, and inline note edits with one Undo', async function () {
     this.timeout(180000);
     await withWorkbenchSnapshotRestored(async () => {
@@ -9513,10 +9747,16 @@ suite('Practice Mode host commands (Issue #93)', () => {
     const window = vscode.window as unknown as { showWarningMessage: (message: string) => unknown };
     const originalWarning = window.showWarningMessage;
     const warnings: string[] = [];
+    const warningCountsByCommand: Array<{ command: string; count: number }> = [];
     try {
       window.showWarningMessage = async (message: string) => { warnings.push(message); return undefined; };
-      for (const [command] of commandActions) await vscode.commands.executeCommand(command);
-      assert.strictEqual(warnings.length, commandActions.length, 'every host command warns when Preview is absent');
+      for (const [command] of commandActions) {
+        const before = warnings.length;
+        await vscode.commands.executeCommand(command);
+        warningCountsByCommand.push({ command, count: warnings.length - before });
+      }
+      assert.strictEqual(warnings.length, commandActions.length,
+        `every host command warns when Preview is absent: ${JSON.stringify({ warningCountsByCommand, warnings })}`);
       assert.strictEqual(probe.generation, previousGeneration, 'Practice commands do not open or render Preview');
       assert.strictEqual(probe.lastPlaybackAction, undefined, 'commands without Preview send no playback message');
       assert.strictEqual(previewTabs().length, 0, 'no Preview webview tab is opened');
