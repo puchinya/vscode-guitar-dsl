@@ -1,6 +1,7 @@
 import type { DocumentIdentity, StorageKind } from '@guitardsl/document';
 import type { PwaUpdateSnapshot } from '../pwa/registerPwa';
 import type { InspectorSnapshot, InspectorIdentity, SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
+import type { LearningCatalog, ReadonlyDeep } from '@guitardsl/learning';
 
 export type WorkspaceViewMode = 'source' | 'split' | 'score';
 export type WorkspaceLocale = 'en' | 'ja';
@@ -178,6 +179,7 @@ export type WorkspaceCommand =
   | { type: 'splitter.event'; splitter: 'explorer' | 'center' | 'inspector' | 'problems'; phase: 'start' | 'move' | 'end' | 'cancel' | 'reset' | 'keyboard'; pointerId?: number; clientX?: number; clientY?: number; key?: string; shiftKey?: boolean };
 
 export interface WebWorkspaceController {
+  getLearningCatalog(): ReadonlyDeep<LearningCatalog>;
   snapshot(): Readonly<WorkspaceViewSnapshot>;
   subscribe(callback: (snapshot: Readonly<WorkspaceViewSnapshot>) => void): () => void;
   dispatch(command: WorkspaceCommand): void | Promise<void>;

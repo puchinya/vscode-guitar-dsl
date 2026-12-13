@@ -1,10 +1,12 @@
 ## GuitarDSL Language
 <!-- help-sources: syntax:2 syntax:3 -->
+<!-- learn-id: language-guide -->
 
 GuitarDSL is line-based. Blank lines are ignored. Comment text from `#` to the end of the line is ignored where the current syntax recognizes a comment marker, either on a whole line or at the end of a line. A document usually has a **header** (song information) followed by the **score** (section headings and measure lines).
 
 ### Headers
 <!-- help-sources: syntax:4 -->
+<!-- learn-id: language-headers -->
 
 Headers are written as `key: value`. Header names are case-insensitive.
 
@@ -34,6 +36,7 @@ time: 4/4
 
 ### Section Arrangement and Per-Occurrence Lyrics
 <!-- help-sources: syntax:3 syntax:5 syntax:8 syntax:13 -->
+<!-- learn-id: language-arrangement -->
 
 Put one `arrangement { ... }` block after the headers and before the score body to list existing section headings in performed order. You do not rewrite or copy the measures.
 
@@ -60,6 +63,7 @@ Names must exactly match their headings, including case and spaces. Reference a 
 
 ### Sections, Measures and Barlines
 <!-- help-sources: syntax:5 syntax:6 syntax:8 -->
+<!-- learn-id: language-measures -->
 
 A line like `[Intro]` or `[Chorus]` labels the next measure. A line containing `|` is a measure line. You can put the chord and rhythm in one cell, or in a chord cell followed by a rhythm cell. A line never continues on the next line:
 
@@ -83,6 +87,7 @@ These marks resolve the order of written measures without changing their display
 
 ### Chords
 <!-- help-sources: syntax:7 -->
+<!-- learn-id: language-chords -->
 
 Chord names follow the pattern root + quality + optional bass, for example `C`, `Am7`, `Fmaj7`, `Gsus4`, `Cadd9`, `D/F#`.
 
@@ -92,6 +97,7 @@ Chord names follow the pattern root + quality + optional bass, for example `C`, 
 
 #### Chord Definitions
 <!-- help-sources: syntax:7 -->
+<!-- learn-id: language-chord-definitions -->
 
 Use `chord` lines to define diagram shapes. Frets are listed from the 6th string to the 1st: `x` = muted, `0` = open at the capo, and a number = frets relative to the capo. For example, with `capo: 2`, `0` means the physical 2nd fret. Fretted notes can reach physical fret 24, including the capo. Add `@label` to keep several voicings. Invalid definition rows are ignored and do not block a later valid row with the same key. If multiple valid definitions use the same key, the first is used.
 
@@ -108,6 +114,7 @@ Options: `base:<fret>`, `fingers:<6 characters>` (`-`, `1`–`4`, `T`), `barre:<
 
 ### Rhythm and Strokes
 <!-- help-sources: syntax:8 -->
+<!-- learn-id: language-rhythm-strokes -->
 
 A rhythm token is a note value plus optional `.`-separated modifiers:
 
@@ -142,6 +149,7 @@ A measure with no rhythm gets a default pattern. The beats in a measure must add
 
 ### Lyrics
 <!-- help-sources: syntax:9 -->
+<!-- learn-id: language-lyrics -->
 
 Put `l:"..."` (or `~"..."`) inside a measure to write lyrics under it:
 
@@ -151,11 +159,13 @@ Put `l:"..."` (or `~"..."`) inside a measure to write lyrics under it:
 
 ### Page Breaks
 <!-- help-sources: syntax:10 -->
+<!-- learn-id: language-page-breaks -->
 
 A line with only `---` or `pagebreak` starts a new page.
 
 ### Melody and Note-Level Lyrics
 <!-- help-sources: syntax:12 syntax:13 -->
+<!-- learn-id: language-melody-lyrics -->
 
 A `mel:` line gives the melody for the measures above it, one cell per measure. Notes are lowercase note name + optional `#`/`b` + octave + length, for example `e4/8`, `f#4/4`, `bb3/2`, `a4/4.`, `r/8` (rest), and `g4/2~` (tied). Within a line, octave and length carry over from the previous note.
 
@@ -173,6 +183,7 @@ Techniques go in braces after the length: `{hammer}`, `{pull}`, `{slide}`, `{gli
 
 ### Guitar TAB
 <!-- help-sources: syntax:17 syntax:19 -->
+<!-- learn-id: language-guitar-tab -->
 
 Use `tab:` (or `tab[1]:`) to write guitar positions directly. TAB is independent of `mel:`; you can use either staff or both. String 1 is the highest string and string 6 is the lowest. Frets are relative to the capo, so `0` is the capo position. Tuning and capo determine sounding pitches through the score's guitar model.
 
@@ -197,11 +208,13 @@ TAB-only measures without explicit rhythm use their TAB note values for the whol
 
 ### Key Signature and Display Options
 <!-- help-sources: syntax:14 -->
+<!-- learn-id: language-key-signature -->
 
 The `key:` header sets the melody key signature, for example `C`, `G`, `Bb`, `F#m`. Melody is always written at the real pitch. With `show_rhythm: false`, measures that have a melody show only the melody staff.
 
 ### Score Events
 <!-- help-sources: syntax:16 -->
+<!-- learn-id: language-score-events -->
 
 Lines starting with `@` change something from the **next** measure on, or add a mark to it:
 
@@ -224,6 +237,7 @@ The practice guide scans every written measure. Explicit rhythm, resolved `%` re
 
 ### Reusable Fragments (`let`)
 <!-- help-sources: syntax:17 -->
+<!-- learn-id: language-reusable-fragments -->
 
 Name a rhythm or note sequence with `let`, then reuse it with `$name` in a measure cell or `mel:` cell. Definitions can appear anywhere in the file.
 
@@ -244,6 +258,7 @@ Used rhythm fragments contribute their expanded note values to the whole-song pr
 
 ### Note Groups (Simultaneous Notes)
 <!-- help-sources: syntax:18 -->
+<!-- learn-id: language-note-groups -->
 
 Write notes that sound together in square brackets with one shared length: `[c4,e4,g4]/4`. Each note needs its own octave. Group-level techniques such as `{staccato}` are allowed. A trailing `~` ties the whole group to the next group with the same pitches; it does not tie just one member. Hammer-ons, slides, bends and slurs are not supported on groups.
 
@@ -255,6 +270,7 @@ mel: | [c4,e4,g4]/2 [d4,f4,a4]/2 | [c4,e4,g4]/4~ [c4,e4,g4]/4 r/2 |
 
 ### Rendering and Layout
 <!-- help-sources: syntax:11 -->
+<!-- learn-id: language-rendering -->
 
 Each row has a treble clef, and the first row shows the time signature. Chord names sit above the staff, stroke marks above the slashes, and lyrics below. A key or time-signature change starts a new row. The complete rules are in the GuitarDSL syntax specification (`docs/specs/guitardsl-syntax.md` in the source repository).
 

@@ -40,6 +40,8 @@ import { planProgressionEdit } from './progressionSourceEdits';
 import { ProgressionAudioLeaseCoordinator } from './progressionAudioLease';
 import { deleteRetiredGeminiApiKeyBestEffort } from './retiredGeminiSecret';
 
+export { getExtensionLearningCatalog } from './learning';
+
 export const progressionAudioLeaseProbe: { coordinator?: ProgressionAudioLeaseCoordinator } = {};
 
 export interface ExportPdfOptions {

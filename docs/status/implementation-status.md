@@ -16,6 +16,15 @@
 - **NOT RUN**: macOS VoiceOverの手動検証、物理音声デバイスでの再生確認。PR CIの完了結果は最新レビュー記録とともに追記する。
 - **文書オーナー**: `docs/specs/{extension,gui_design,web-app}.md`、`docs/design/{score-editing,web-app}.md`、Help本文/manifest、画面証拠、本文。本機能の公開仕様変更に合わせHelp digestを更新し、`check:help`を通した。
 
+## Issue #215: 共通学習コンテンツ基盤・仕様同期・教材検証
+
+- **状態**: 承認済みImplementation Contract comment `7667751653`（SHA-256 `c3517f058505014743351090c2b80c39956e8034ff4ff84beaa0a8b545061329`、11,073 bytes）に基づく。branch `feature/215-shared-learning-content-foundation`、Milestone #1、対象バージョン `0.1.0`。PR作成後にレビュー状態を記録する。
+- **実装**: `@guitardsl/learning` にsource型、deep-frozen read API、locale fallback、決定的検索、catalog/schema、Help topic IDと日英keywords、lesson、5 curated sample、正常/診断DSL例、決定的generator/checkを追加。Web/VS Code hostの読み取り入口とworkspace/build/lockfileを接続。Help topic markerは生成Helpから除去し、既存Help出力の互換性を維持する。sampleの権利はroot `LICENSE` のMITと著作者 `puchinya` に基づき記録する。
+- **検証（2026-12-13）**: `npm run check:learning`、`npm run check:help`、`npm run check:ai`、`npm run check:legal`、`npm run compile`、`npm run test:unit`（1,175件）、`npm run build:web`、`npm run vscode:prepublish`、`npx @vscode/vsce ls`（1,662 entries）、`npm test`、PWA offline E2E（3/3）、`validate-docs --issue 215`、`git diff --check` はPASS。`npm test` はroot unit 1,175 passing、VS Code E2E 147 passing / 7 pending、Web suite 426 passing / 2 skippedで終了コード0。5つの教材sampleとlesson fixtureを既存`packages/core` APIでparse/render/sheet/playback検査し、診断fixtureはcode/severity多重集合を照合する。VSIX inventoryに学習コンテンツと`out/extension.js`を確認し、`docs/`とsource packageは含まれないことを確認した。
+- **実装上のfield対応**: 承認Contractの `score.measures[measure].rhythm` は現行Core APIの `score.measures[measure].rhythms` に対応する。exerciseは小節配列を読み、方向だけを `isRest/down/up` から判定する。音や奏法フラグは判定に含めない。
+- **注意事項 / NOT RUN**: Viteの既存500 kB超chunk警告とVS Code bundle size警告は出たがbuildは成功。CI/PR reviewはPR作成後に確認する。物理音声デバイス、VoiceOver/NVDA、Windows/Linuxは未検証。
+- **文書オーナー**: `docs/design/{vscode-editor-experience,web-app}.md`、`docs/status/implementation-status.md`、`docs/learning/README.md`、Help本文/manifest、`docs/tutorials/`。
+
 ## Issue #210: Google Drive appData の同期復旧と通知原因ログ
 
 - **状態**: 承認済み日本語 Implementation Contract comment `7519089648`（SHA-256 `2e45c942ee8f5a00918d7aefcc11641ea971c761370770b72f32c88814f484ee`、7,458 bytes）に基づき実装。branch `feature/210-drive-appdata-sync-recovery`、Milestone #1、対象バージョン `0.1.0`。[PR #211](https://github.com/puchinya/vscode-guitar-dsl/pull/211) はDraft。

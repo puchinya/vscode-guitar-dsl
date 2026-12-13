@@ -64,8 +64,8 @@ const NLS = {
   ja: { 'command.alpha.title': 'アルファ', 'command.beta.title': 'ベータ', 'config.gamma.description': 'ガンマ' }
 };
 
-const ABOUT_JA = '# ヘルプ\n<!-- help-sources: syntax:1 extension:3 -->\n\n概要\n\n## エディタ\n<!-- help-sources: extension:4A -->\n\n本文';
-const ABOUT_EN = '# Help\r\n<!-- help-sources: syntax:1 extension:3 -->\r\n\r\nAbout\r\n\r\n## Editor\r\n<!-- help-sources: extension:4A -->\r\n\r\nBody';
+const ABOUT_JA = '# ヘルプ\n<!-- help-sources: syntax:1 extension:3 -->\n<!-- learn-id: about-root -->\n\n概要\n\n## エディタ\n<!-- help-sources: extension:4A -->\n<!-- learn-id: about-editor -->\n\n本文';
+const ABOUT_EN = '# Help\r\n<!-- help-sources: syntax:1 extension:3 -->\r\n<!-- learn-id: about-root -->\r\n\r\nAbout\r\n\r\n## Editor\r\n<!-- help-sources: extension:4A -->\r\n<!-- learn-id: about-editor -->\r\n\r\nBody';
 
 async function fixture() {
   const lib = await load();
@@ -73,7 +73,15 @@ async function fixture() {
   const digest = (src: string, id: string) => lib.sectionDigest(lib.extractSections(specTexts[src]!).sections.get(id));
   const manifest: any = {
     sources: { syntax: 'docs/specs/syntax.md', extension: 'docs/specs/extension.md' },
-    pages: [{ id: 'about' }, { id: 'language' }],
+    pages: [
+      { id: 'about', topics: [
+        { id: 'about-root', keywords: { ja: [], en: [] } },
+        { id: 'about-editor', keywords: { ja: [], en: [] } }
+      ] },
+      { id: 'language', topics: [
+        { id: 'language-root', keywords: { ja: [], en: [] } }
+      ] }
+    ],
     coverage: [
       { source: 'syntax', section: '1', helpPage: 'about', reviewedSourceSha256: digest('syntax', '1') },
       { source: 'syntax', section: '2', helpPage: 'language', reviewedSourceSha256: digest('syntax', '2') },
@@ -83,8 +91,8 @@ async function fixture() {
     excludedSections: [{ source: 'extension', section: '5A', reason: 'Not user-facing in this fixture.' }]
   };
   const pageFiles: Record<string, string | undefined> = {
-    'ja/about': ABOUT_JA, 'ja/language': '## 言語\n<!-- help-sources: syntax:2 -->\n\n本文',
-    'en/about': ABOUT_EN, 'en/language': '## Language\n<!-- help-sources: syntax:2 -->\n\nBody'
+    'ja/about': ABOUT_JA, 'ja/language': '## 言語\n<!-- help-sources: syntax:2 -->\n<!-- learn-id: language-root -->\n\n本文',
+    'en/about': ABOUT_EN, 'en/language': '## Language\n<!-- help-sources: syntax:2 -->\n<!-- learn-id: language-root -->\n\nBody'
   };
   const inputs: any = { manifest, pkg: PKG, nls: NLS, specTexts, pageFiles, generatedFiles: {}, loadErrors: [] };
   inputs.generatedFiles = lib.renderAll(inputs);
@@ -190,7 +198,7 @@ describe('Help sync: topic ownership (feature removal)', () => {
     const unmarked = { ...pageFiles, 'en/language': '## Language\n\nBody', 'ja/language': '## 言語\n\n本文' };
     hasError(lib.validateManifest(removedManifest, removedSpec, unmarked), 'docs/help/en/language.md', 'heading "Language"', 'no <!-- help-sources');
     // Removing the obsolete prose (and its heading) passes.
-    const cleaned = { ...pageFiles, 'en/language': '## Language\n<!-- help-sources: syntax:1 -->\n\nOther', 'ja/language': '## 言語\n<!-- help-sources: syntax:1 -->\n\n他' };
+    const cleaned = { ...pageFiles, 'en/language': '## Language\n<!-- help-sources: syntax:1 -->\n<!-- learn-id: language-root -->\n\nOther', 'ja/language': '## 言語\n<!-- help-sources: syntax:1 -->\n<!-- learn-id: language-root -->\n\n他' };
     assert.deepStrictEqual(lib.validateManifest(removedManifest, removedSpec, cleaned), []);
   });
 
@@ -209,7 +217,7 @@ describe('Help sync: topic ownership (feature removal)', () => {
 
   it('markers referencing excluded sections, unclaimed coverage, locale mismatch and stray markers fail', async () => {
     const { lib, manifest, specTexts, pageFiles } = await fixture();
-    const excludedRef = { ...pageFiles, 'en/language': '## Language\n<!-- help-sources: syntax:2 extension:5A -->\n\nBody' };
+    const excludedRef = { ...pageFiles, 'en/language': '## Language\n<!-- help-sources: syntax:2 extension:5A -->\n<!-- learn-id: language-root -->\n\nBody' };
     const errors = lib.validateManifest(manifest, specTexts, excludedRef);
     hasError(errors, 'extension §5A', 'is excluded from Help');
     hasError(errors, 'page "language": ja and en claim different spec sections', 'only en: extension:5A');
@@ -226,9 +234,33 @@ describe('Help sync: topic ownership (feature removal)', () => {
 
   it('headings inside code fences need no marker, and markers never reach the generated output', async () => {
     const { lib, inputs } = await fixture();
-    const fenced = { ...inputs.pageFiles, 'en/language': '## Language\n<!-- help-sources: syntax:2 -->\n\n```text\n# not a heading\n```' };
+    const fenced = { ...inputs.pageFiles, 'en/language': '## Language\n<!-- help-sources: syntax:2 -->\n<!-- learn-id: language-root -->\n\n```text\n# not a heading\n```' };
     assert.deepStrictEqual(lib.validateManifest(inputs.manifest, inputs.specTexts, fenced), []);
-    for (const text of Object.values(lib.renderAll(inputs)) as string[]) assert.ok(!text.includes('help-sources'));
+    for (const text of Object.values(lib.renderAll(inputs)) as string[]) {
+      assert.ok(!text.includes('help-sources'));
+      assert.ok(!text.includes('learn-id'));
+    }
+  });
+
+  it('stable learning IDs and localized keyword declarations match heading order and hierarchy', async () => {
+    const { lib, manifest, specTexts, pageFiles } = await fixture();
+    assert.deepStrictEqual(lib.validateManifest(manifest, specTexts, pageFiles), []);
+
+    const wrongId = {
+      ...pageFiles,
+      'en/about': ABOUT_EN.replace('learn-id: about-editor', 'learn-id: unrelated-editor')
+    };
+    hasError(lib.validateManifest(manifest, specTexts, wrongId), 'learn-id markers must match manifest.pages[about].topics in order');
+
+    const missing = {
+      ...pageFiles,
+      'ja/about': ABOUT_JA.replace('<!-- learn-id: about-editor -->\n', '')
+    };
+    hasError(lib.validateManifest(manifest, specTexts, missing), 'missing <!-- learn-id: ... --> marker');
+
+    const duplicate = structuredClone(manifest);
+    duplicate.pages[1].topics[0].id = 'about-root';
+    hasError(lib.validateManifest(duplicate, specTexts, pageFiles), 'duplicate global learn-id "about-root"');
   });
 });
 

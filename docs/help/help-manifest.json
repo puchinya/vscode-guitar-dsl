@@ -6,16 +6,743 @@
   },
   "pages": [
     {
-      "id": "about"
+      "id": "about",
+      "topics": [
+        {
+          "id": "about-guitardsl-help",
+          "keywords": {
+            "ja": [
+              "ヘルプ",
+              "概要"
+            ],
+            "en": [
+              "help",
+              "overview"
+            ]
+          }
+        },
+        {
+          "id": "about-product",
+          "keywords": {
+            "ja": [
+              "GuitarDSL",
+              "製品",
+              "拡張機能"
+            ],
+            "en": [
+              "GuitarDSL",
+              "product",
+              "extension"
+            ]
+          }
+        },
+        {
+          "id": "about-getting-started",
+          "keywords": {
+            "ja": [
+              "使い始める",
+              "開始",
+              "作成"
+            ],
+            "en": [
+              "getting started",
+              "start",
+              "create"
+            ]
+          }
+        },
+        {
+          "id": "about-problems-panel",
+          "keywords": {
+            "ja": [
+              "問題パネル",
+              "診断",
+              "エラー"
+            ],
+            "en": [
+              "Problems",
+              "diagnostics",
+              "errors"
+            ]
+          }
+        },
+        {
+          "id": "about-reopen-help",
+          "keywords": {
+            "ja": [
+              "ヘルプを開く",
+              "コマンド"
+            ],
+            "en": [
+              "open help",
+              "command"
+            ]
+          }
+        }
+      ]
     },
     {
-      "id": "features"
+      "id": "features",
+      "topics": [
+        {
+          "id": "features-overview",
+          "keywords": {
+            "ja": [
+              "機能",
+              "一覧"
+            ],
+            "en": [
+              "features",
+              "overview"
+            ]
+          }
+        },
+        {
+          "id": "features-sidebar",
+          "keywords": {
+            "ja": [
+              "サイドバー",
+              "コマンド",
+              "ファイル"
+            ],
+            "en": [
+              "sidebar",
+              "commands",
+              "files"
+            ]
+          }
+        },
+        {
+          "id": "features-inspector",
+          "keywords": {
+            "ja": [
+              "Inspector",
+              "インスペクタ",
+              "設定",
+              "変数"
+            ],
+            "en": [
+              "Inspector",
+              "settings",
+              "variables"
+            ]
+          }
+        },
+        {
+          "id": "features-editor-support",
+          "keywords": {
+            "ja": [
+              "エディタ",
+              "構文",
+              "診断",
+              "補完"
+            ],
+            "en": [
+              "editor",
+              "syntax",
+              "diagnostics",
+              "completion"
+            ]
+          }
+        },
+        {
+          "id": "features-web-app",
+          "keywords": {
+            "ja": [
+              "Web",
+              "PWA",
+              "Google Drive"
+            ],
+            "en": [
+              "Web",
+              "PWA",
+              "Google Drive"
+            ]
+          }
+        },
+        {
+          "id": "features-developer-log",
+          "keywords": {
+            "ja": [
+              "ログ",
+              "開発者",
+              "プライバシー"
+            ],
+            "en": [
+              "log",
+              "developer",
+              "privacy"
+            ]
+          }
+        },
+        {
+          "id": "features-offline-updates",
+          "keywords": {
+            "ja": [
+              "オフライン",
+              "更新",
+              "PWA"
+            ],
+            "en": [
+              "offline",
+              "updates",
+              "PWA"
+            ]
+          }
+        },
+        {
+          "id": "features-score-preview",
+          "keywords": {
+            "ja": [
+              "プレビュー",
+              "描画",
+              "再生"
+            ],
+            "en": [
+              "preview",
+              "rendering",
+              "playback"
+            ]
+          }
+        },
+        {
+          "id": "features-progression",
+          "keywords": {
+            "ja": [
+              "コード進行",
+              "提案",
+              "試聴"
+            ],
+            "en": [
+              "chord progression",
+              "suggestions",
+              "audition"
+            ]
+          }
+        },
+        {
+          "id": "features-practice-mode",
+          "keywords": {
+            "ja": [
+              "練習",
+              "ループ",
+              "メトロノーム"
+            ],
+            "en": [
+              "practice",
+              "loop",
+              "metronome"
+            ]
+          }
+        },
+        {
+          "id": "features-pdf-export",
+          "keywords": {
+            "ja": [
+              "PDF",
+              "保存",
+              "印刷"
+            ],
+            "en": [
+              "PDF",
+              "export",
+              "print"
+            ]
+          }
+        },
+        {
+          "id": "features-guitar-pro",
+          "keywords": {
+            "ja": [
+              "Guitar Pro",
+              "読み込み",
+              "書き出し"
+            ],
+            "en": [
+              "Guitar Pro",
+              "import",
+              "export"
+            ]
+          }
+        },
+        {
+          "id": "features-chord-diagrams",
+          "keywords": {
+            "ja": [
+              "コード",
+              "ダイアグラム",
+              "押さえ方"
+            ],
+            "en": [
+              "chord",
+              "diagram",
+              "voicing"
+            ]
+          }
+        },
+        {
+          "id": "features-capo-playability",
+          "keywords": {
+            "ja": [
+              "カポ",
+              "弾きやすさ"
+            ],
+            "en": [
+              "capo",
+              "playability"
+            ]
+          }
+        },
+        {
+          "id": "features-beginner-mode",
+          "keywords": {
+            "ja": [
+              "初心者",
+              "簡単",
+              "カポ"
+            ],
+            "en": [
+              "beginner",
+              "easy chords",
+              "capo"
+            ]
+          }
+        },
+        {
+          "id": "features-score-settings",
+          "keywords": {
+            "ja": [
+              "楽譜設定",
+              "調号",
+              "レイアウト"
+            ],
+            "en": [
+              "score settings",
+              "key signature",
+              "layout"
+            ]
+          }
+        },
+        {
+          "id": "features-accompaniment",
+          "keywords": {
+            "ja": [
+              "伴奏",
+              "リズム",
+              "ストローク"
+            ],
+            "en": [
+              "accompaniment",
+              "rhythm",
+              "strumming"
+            ]
+          }
+        },
+        {
+          "id": "features-local-transcription",
+          "keywords": {
+            "ja": [
+              "ローカル",
+              "音源",
+              "採譜",
+              "WAV"
+            ],
+            "en": [
+              "local",
+              "audio",
+              "transcription",
+              "WAV"
+            ]
+          }
+        },
+        {
+          "id": "features-ai-integration",
+          "keywords": {
+            "ja": [
+              "AI",
+              "Agent",
+              "Chat",
+              "ツール"
+            ],
+            "en": [
+              "AI",
+              "Agent",
+              "Chat",
+              "tools"
+            ]
+          }
+        },
+        {
+          "id": "features-score-events",
+          "keywords": {
+            "ja": [
+              "スコアイベント",
+              "高度な記譜",
+              "注記"
+            ],
+            "en": [
+              "score events",
+              "advanced notation",
+              "annotations"
+            ]
+          }
+        }
+      ]
     },
     {
-      "id": "language"
+      "id": "language",
+      "topics": [
+        {
+          "id": "language-guide",
+          "keywords": {
+            "ja": [
+              "言語",
+              "構文"
+            ],
+            "en": [
+              "language",
+              "syntax"
+            ]
+          }
+        },
+        {
+          "id": "language-headers",
+          "keywords": {
+            "ja": [
+              "ヘッダー",
+              "メタデータ",
+              "設定"
+            ],
+            "en": [
+              "headers",
+              "metadata",
+              "settings"
+            ]
+          }
+        },
+        {
+          "id": "language-arrangement",
+          "keywords": {
+            "ja": [
+              "セクション",
+              "編曲",
+              "繰り返し",
+              "歌詞"
+            ],
+            "en": [
+              "sections",
+              "arrangement",
+              "repeats",
+              "lyrics"
+            ]
+          }
+        },
+        {
+          "id": "language-measures",
+          "keywords": {
+            "ja": [
+              "小節",
+              "小節線",
+              "反復"
+            ],
+            "en": [
+              "measures",
+              "barlines",
+              "repeats"
+            ]
+          }
+        },
+        {
+          "id": "language-chords",
+          "keywords": {
+            "ja": [
+              "コード",
+              "和音"
+            ],
+            "en": [
+              "chords",
+              "harmony"
+            ]
+          }
+        },
+        {
+          "id": "language-chord-definitions",
+          "keywords": {
+            "ja": [
+              "コード定義",
+              "押さえ方",
+              "フィンガリング"
+            ],
+            "en": [
+              "chord definitions",
+              "voicing",
+              "fingering"
+            ]
+          }
+        },
+        {
+          "id": "language-rhythm-strokes",
+          "keywords": {
+            "ja": [
+              "リズム",
+              "ストローク",
+              "ダウン",
+              "アップ"
+            ],
+            "en": [
+              "rhythm",
+              "strokes",
+              "down",
+              "up"
+            ]
+          }
+        },
+        {
+          "id": "language-lyrics",
+          "keywords": {
+            "ja": [
+              "歌詞",
+              "リリック"
+            ],
+            "en": [
+              "lyrics",
+              "lyric"
+            ]
+          }
+        },
+        {
+          "id": "language-page-breaks",
+          "keywords": {
+            "ja": [
+              "改ページ",
+              "ページ"
+            ],
+            "en": [
+              "page breaks",
+              "pages"
+            ]
+          }
+        },
+        {
+          "id": "language-melody-lyrics",
+          "keywords": {
+            "ja": [
+              "メロディ",
+              "音符",
+              "歌詞"
+            ],
+            "en": [
+              "melody",
+              "notes",
+              "lyrics"
+            ]
+          }
+        },
+        {
+          "id": "language-guitar-tab",
+          "keywords": {
+            "ja": [
+              "TAB",
+              "タブ譜",
+              "弦",
+              "フレット"
+            ],
+            "en": [
+              "TAB",
+              "tablature",
+              "strings",
+              "frets"
+            ]
+          }
+        },
+        {
+          "id": "language-key-signature",
+          "keywords": {
+            "ja": [
+              "調号",
+              "表示設定",
+              "調"
+            ],
+            "en": [
+              "key signature",
+              "display options",
+              "key"
+            ]
+          }
+        },
+        {
+          "id": "language-score-events",
+          "keywords": {
+            "ja": [
+              "スコアイベント",
+              "イベント",
+              "注記"
+            ],
+            "en": [
+              "score events",
+              "events",
+              "annotations"
+            ]
+          }
+        },
+        {
+          "id": "language-reusable-fragments",
+          "keywords": {
+            "ja": [
+              "再利用",
+              "フラグメント",
+              "let"
+            ],
+            "en": [
+              "reusable",
+              "fragments",
+              "let"
+            ]
+          }
+        },
+        {
+          "id": "language-note-groups",
+          "keywords": {
+            "ja": [
+              "同時複数音",
+              "音符グループ",
+              "和音"
+            ],
+            "en": [
+              "simultaneous notes",
+              "note groups",
+              "chords"
+            ]
+          }
+        },
+        {
+          "id": "language-rendering",
+          "keywords": {
+            "ja": [
+              "描画",
+              "レイアウト",
+              "レンダリング"
+            ],
+            "en": [
+              "rendering",
+              "layout",
+              "SVG"
+            ]
+          }
+        }
+      ]
     },
     {
-      "id": "troubleshooting"
+      "id": "troubleshooting",
+      "topics": [
+        {
+          "id": "troubleshooting",
+          "keywords": {
+            "ja": [
+              "トラブルシューティング",
+              "問題",
+              "ヘルプ"
+            ],
+            "en": [
+              "troubleshooting",
+              "issues",
+              "help"
+            ]
+          }
+        },
+        {
+          "id": "troubleshooting-diagnostics",
+          "keywords": {
+            "ja": [
+              "波線",
+              "問題パネル",
+              "診断",
+              "エラー"
+            ],
+            "en": [
+              "squiggles",
+              "Problems panel",
+              "diagnostics",
+              "errors"
+            ]
+          }
+        },
+        {
+          "id": "troubleshooting-preview",
+          "keywords": {
+            "ja": [
+              "プレビュー",
+              "更新",
+              "再描画"
+            ],
+            "en": [
+              "preview",
+              "stale",
+              "refresh"
+            ]
+          }
+        },
+        {
+          "id": "troubleshooting-pdf",
+          "keywords": {
+            "ja": [
+              "PDF",
+              "保存",
+              "エクスポート"
+            ],
+            "en": [
+              "PDF",
+              "save",
+              "export"
+            ]
+          }
+        },
+        {
+          "id": "troubleshooting-transform",
+          "keywords": {
+            "ja": [
+              "カポ",
+              "初心者モード",
+              "移調"
+            ],
+            "en": [
+              "capo",
+              "Beginner Mode",
+              "transpose"
+            ]
+          }
+        },
+        {
+          "id": "troubleshooting-transcription",
+          "keywords": {
+            "ja": [
+              "音源",
+              "採譜",
+              "WAV"
+            ],
+            "en": [
+              "audio",
+              "transcription",
+              "WAV"
+            ]
+          }
+        },
+        {
+          "id": "troubleshooting-playback",
+          "keywords": {
+            "ja": [
+              "再生",
+              "停止",
+              "再生モード"
+            ],
+            "en": [
+              "playback",
+              "stop",
+              "transport"
+            ]
+          }
+        }
+      ]
     }
   ],
   "coverage": [

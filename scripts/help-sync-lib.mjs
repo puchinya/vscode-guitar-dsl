@@ -77,6 +77,7 @@ const isNonEmptyString = v => typeof v === 'string' && v.trim() !== '';
 // on the line right after the heading: <!-- help-sources: syntax:17 extension:3 -->
 // Markers are stripped from the generated output.
 export const TOPIC_MARKER = /^<!-- help-sources:(.*)-->[ \t]*$/;
+export const LEARN_ID_MARKER = /^<!-- learn-id: ([a-z][a-z0-9-]*) -->[ \t]*$/;
 const MARKER_REF = /^([A-Za-z][A-Za-z0-9_-]*):(\d+[A-Z]?)$/;
 
 /** Headings of one authored page with the source refs declared by their markers. */
@@ -90,9 +91,13 @@ export function extractPageTopics(text) {
     if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
     if (inFence) continue;
     const marker = TOPIC_MARKER.exec(line);
+    const learnId = LEARN_ID_MARKER.exec(line);
     const heading = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
     if (marker && !/^#{1,6}\s/.test(lines[i - 1] ?? '')) {
       errors.push(`line ${i + 1}: help-sources marker must directly follow a heading`);
+    }
+    if (learnId && !TOPIC_MARKER.test(lines[i - 1] ?? '')) {
+      errors.push(`line ${i + 1}: learn-id marker must directly follow a help-sources marker`);
     }
     if (!heading) continue;
     const next = TOPIC_MARKER.exec(lines[i + 1] ?? '');
@@ -107,7 +112,9 @@ export function extractPageTopics(text) {
       else errors.push(`heading "${heading[2]}" (line ${i + 2}): malformed help-sources entry "${token}" (expected source:section)`);
     }
     if (refs.length === 0 && next[1].trim() === '') errors.push(`heading "${heading[2]}" (line ${i + 2}): help-sources marker lists no spec section`);
-    topics.push({ heading: heading[2], line: i + 1, refs });
+    const id = LEARN_ID_MARKER.exec(lines[i + 2] ?? '');
+    if (!id) errors.push(`heading "${heading[2]}" (line ${i + 3}): missing <!-- learn-id: ... --> marker after help-sources`);
+    topics.push({ id: id?.[1], heading: heading[2], line: i + 1, depth: heading[1].length, refs });
   }
   return { topics, errors };
 }
@@ -119,6 +126,7 @@ export function extractPageTopics(text) {
  */
 function validateTopics(manifest, pageFiles) {
   const errors = [];
+  const ids = new Map();
   const covered = new Map(); // "source:section" -> helpPage
   for (const c of manifest.coverage) {
     if (c && isNonEmptyString(c.source) && isNonEmptyString(c.section)) covered.set(`${c.source}:${c.section}`, c.helpPage);
@@ -127,6 +135,11 @@ function validateTopics(manifest, pageFiles) {
   const claimedByPage = {}; // `${locale}/${page}` -> Set(ref)
   for (const page of manifest.pages) {
     if (!page || !isNonEmptyString(page.id)) continue;
+    const declared = Array.isArray(page.topics) ? page.topics.map(topic => topic?.id).filter(isNonEmptyString) : [];
+    for (const id of declared) {
+      if (ids.has(id)) errors.push(`manifest: duplicate global learn-id "${id}" in pages "${ids.get(id)}" and "${page.id}"`);
+      else ids.set(id, page.id);
+    }
     for (const locale of LOCALES) {
       const key = `${locale}/${page.id}`;
       const text = pageFiles[key];
@@ -134,6 +147,33 @@ function validateTopics(manifest, pageFiles) {
       const file = `docs/help/${key}.md`;
       const { topics, errors: topicErrors } = extractPageTopics(text);
       topicErrors.forEach(e => errors.push(`${file}: ${e}`));
+      const actual = topics.map(topic => topic.id).filter(isNonEmptyString);
+      if (actual.length !== declared.length || actual.some((id, index) => id !== declared[index])) {
+        errors.push(`${file}: learn-id markers must match manifest.pages[${page.id}].topics in order`);
+      }
+      const seenLocalIds = new Set();
+      for (const topic of topics) {
+        if (!isNonEmptyString(topic.id)) continue;
+        if (seenLocalIds.has(topic.id)) errors.push(`${file}: duplicate learn-id "${topic.id}" on this page`);
+        seenLocalIds.add(topic.id);
+      }
+    }
+    const jaText = pageFiles[`ja/${page.id}`];
+    const enText = pageFiles[`en/${page.id}`];
+    if (jaText !== undefined && enText !== undefined) {
+      const jaTopics = extractPageTopics(jaText).topics;
+      const enTopics = extractPageTopics(enText).topics;
+      const signature = topics => topics.map(topic => `${topic.id ?? ''}:${topic.depth}:${topic.refs.map(ref => `${ref.source}:${ref.section}`).join(',')}`);
+      if (JSON.stringify(signature(jaTopics)) !== JSON.stringify(signature(enTopics))) {
+        errors.push(`page "${page.id}": ja and en must use the same learn-id order, hierarchy, and spec refs`);
+      }
+    }
+    for (const locale of LOCALES) {
+      const key = `${locale}/${page.id}`;
+      const text = pageFiles[key];
+      if (text === undefined) continue;
+      const file = `docs/help/${key}.md`;
+      const { topics, errors: topicErrors } = extractPageTopics(text);
       const claimed = new Set();
       for (const t of topics) {
         for (const r of t.refs) {
@@ -201,6 +241,27 @@ export function validateManifest(manifest, specTexts, pageFiles) {
     }
     if (pageIds.has(p.id)) errors.push(`manifest.pages[${i}]: duplicate page id "${p.id}"`);
     pageIds.add(p.id);
+    if (!Array.isArray(p.topics) || p.topics.length === 0) {
+      errors.push(`manifest.pages[${i}].topics: must be a non-empty array`);
+    } else {
+      p.topics.forEach((topic, j) => {
+        const where = `manifest.pages[${i}].topics[${j}]`;
+        if (!topic || !isNonEmptyString(topic.id) || !/^[a-z][a-z0-9-]*$/.test(topic.id)) {
+          errors.push(`${where}.id: must be a lowercase stable identifier`);
+        }
+        const keywords = topic?.keywords;
+        if (!keywords || typeof keywords !== 'object' || Array.isArray(keywords)
+          || !Array.isArray(keywords.ja) || !Array.isArray(keywords.en)) {
+          errors.push(`${where}.keywords: must contain ja and en string arrays`);
+        } else {
+          for (const locale of LOCALES) {
+            if (keywords[locale].some(value => !isNonEmptyString(value))) {
+              errors.push(`${where}.keywords.${locale}: entries must be non-empty strings`);
+            }
+          }
+        }
+      });
+    }
     for (const locale of LOCALES) {
       const text = pageFiles[`${locale}/${p.id}`];
       if (text === undefined) errors.push(`page "${p.id}": missing source file docs/help/${locale}/${p.id}.md`);
@@ -420,7 +481,7 @@ export function renderHelp({ manifest, locale, pageFiles, pkg, nls }) {
     const text = (pageFiles[`${locale}/${page.id}`] ?? '')
       .replace(/\r\n?/g, '\n')
       .split('\n')
-      .filter(line => !TOPIC_MARKER.test(line))
+      .filter(line => !TOPIC_MARKER.test(line) && !LEARN_ID_MARKER.test(line))
       .join('\n')
       .trim();
     parts.push(text);

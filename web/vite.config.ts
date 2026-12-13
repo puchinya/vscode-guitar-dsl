@@ -80,11 +80,11 @@ export default defineConfig({
         replacement: `${packagesRoot}ui/src/vue/$1`
       },
       {
-        find: /^@guitardsl\/(core|ui|document|pdf)\/(.+)$/,
+        find: /^@guitardsl\/(core|ui|document|pdf|learning)\/(.+)$/,
         replacement: `${packagesRoot}$1/src/$2.ts`
       },
       {
-        find: /^@guitardsl\/(core|ui|document|pdf)$/,
+        find: /^@guitardsl\/(core|ui|document|pdf|learning)$/,
         replacement: `${packagesRoot}$1/src/index.ts`
       }
     ]

@@ -1,8 +1,10 @@
 ## Features
 <!-- help-sources: extension:3 -->
+<!-- learn-id: features-overview -->
 
 ### GuitarDSL Sidebar
 <!-- help-sources: extension:3 extension:4C -->
+<!-- learn-id: features-sidebar -->
 
 Click the **GuitarDSL** icon in the Activity Bar to open the **Start Here** view. It works before you open any GuitarDSL file. The top target row follows only the active GuitarDSL editor; it does not switch to another open file.
 
@@ -18,6 +20,7 @@ The Command Palette commands **GuitarDSL: New from Template** and **GuitarDSL: O
 
 ### GuitarDSL Inspector
 <!-- help-sources: extension:3 extension:4B extension:4D extension:4 -->
+<!-- learn-id: features-inspector -->
 
 The Inspector is a shared place for document-aware assistance. Use **GuitarDSL: Open Inspector** from the Command Palette. It follows only the active GuitarDSL document and shows an empty state when none is active. Typing, cursor movement, and ordinary document switches do not reveal it. The top tabs are **Properties**, **Patterns**, **Transform**, **Progression**, and **Analysis**; a new Inspector opens on **Properties**. Properties edits the score's existing header values while preserving the DSL source, body events, comments, and line endings. Each committed change is one undoable edit. Reset removes that header so the DSL default applies. Capo changes open the existing sounding-preserving Transform workflow. Patterns shows existing `let` fragments and keeps their current edit, reference, apply, and cancel operations; it does not create a separate cross-file library. Transform and Progression keep their existing workflows. Progression is available only while a valid candidate session exists; switching tabs does not create one. If you cancel a confirmation to discard unapplied pattern or transform changes, the current tab and draft remain. When an audition is active, a tab switch waits until Stop is acknowledged. Analysis is read-only and uses the committed score, not temporary Preview settings. It shows notation and performance counts, chord frequency, section ranges, and existing playability guidance. Progression auditions play from the Inspector; regular playback and Practice stay in Preview. If you move the view, VS Code keeps it in that location.
 
@@ -25,6 +28,7 @@ The Inspector is a shared place for document-aware assistance. Use **GuitarDSL: 
 
 ### Editor Support
 <!-- help-sources: extension:2 extension:5 extension:5A extension:5B -->
+<!-- learn-id: features-editor-support -->
 
 - Syntax highlighting for headers, sections, chords, rhythm tokens, lyrics, melody (`mel:` / `lyr:`), chord definitions, score events and `let` fragments.
 - Comment toggling with `#`, and bracket and quote pairing.
@@ -34,6 +38,7 @@ The Inspector is a shared place for document-aware assistance. Use **GuitarDSL: 
 
 ### GuitarDSL Web app
 <!-- help-sources: web:2 web:3 web:4 web:5 web:6 web:7 web:12 -->
+<!-- learn-id: features-web-app -->
 
 On first launch, **Welcome** is an auxiliary tab before score tabs. It describes writing chord progressions, strumming, lyrics, melody, and TAB as text and viewing them as a score. Its unboxed left column offers **Create New Score**, **Connect and Use Google Drive**, and **Start Tutorial**, followed by the local-first storage note. The **Links** list on the right contains **Help**, **Terms of Service**, **Licenses (MIT/OSS)**, **Privacy Policy**, and **Source code (GitHub)** in that order. Help opens the existing Help flow; legal pages use the current UI language. On a narrow editor pane, Links stacks after Start and Storage. Scores and drafts stay on this device unless you choose Drive. Its checkbox suppresses Welcome on future startups after the setting is saved. Welcome does not import files or open Drive Picker. After connecting Drive, the app checks unfinished import or duplicate results and does not repeat an unconfirmed copy. When offline it reports that Drive is unavailable while local scores remain available.
 
@@ -59,6 +64,7 @@ Save Drive changes explicitly; a normal save updates the same Drive file. If sta
 
 ### Developer Log
 <!-- help-sources: web:13 -->
+<!-- learn-id: features-developer-log -->
 
 The Web app collects English diagnostic logs from startup, including while the Developer Log view is hidden. In a public build, **Show Developer Log** is off by default; in a development build it is on. Change the preference in **Settings**. It controls whether the tab and Activity Bar button are shown, not whether logs are collected. Open **Developer Log** beside **Problems** in the Activity Bar, then switch between the two views in the bottom panel.
 
@@ -66,6 +72,7 @@ Filter by level, category, or session, or search the log text. Scrolling into ol
 
 ### Using the app offline and applying updates
 <!-- help-sources: web:11 -->
+<!-- learn-id: features-offline-updates -->
 
 Open the app online once so it can save its static files. After that, you can start the installed GuitarDSL app offline, create/edit/restore scores stored on this device, view Preview, and export PDFs. Try PDF export after the first online visit so its Japanese fonts are available offline. Google Drive listing, sign-in, Picker, and remote saves are unavailable offline. Pending Drive changes stay as local drafts and are never shown as saved to Drive.
 
@@ -73,6 +80,7 @@ When an update is ready, a non-blocking notice offers **Update** and **Later**, 
 
 ### Score Preview
 <!-- help-sources: extension:3 extension:4 syntax:11 -->
+<!-- learn-id: features-score-preview -->
 
 **GuitarDSL: Open Preview to the Side** shows the rendered score next to the editor. The preview follows your edits and the active GuitarDSL editor. Its 48 px playback row keeps Play, Pause, Stop, seek, and elapsed/total time visible. A dedicated 44 px Score settings row sits directly below it at every width, with directly operable Capo, colored Playability, and Beginner controls. At 840 CSS px and wider it also shows barre policy, capo selection mode, and Inspector links; below that width, use **More** for those supplemental controls. When playback is unavailable, the controls remain visible with a reason.
 
@@ -88,6 +96,7 @@ In Edit mode, select a score element to show controls for its chord, note, rhyth
 
 ### Chord Progression Suggestions and Audition
 <!-- help-sources: extension:3 extension:4 -->
+<!-- learn-id: features-progression -->
 
 **GuitarDSL: Suggest Chord Progression** opens the common Inspector from CodeLens in the active GuitarDSL editor. It starts with four bars and prefers safe replacement; if that is unavailable, it starts with safe append at the end of the score. Choose 4, 8, or 16 bars and replacement or append in the Inspector. Unavailable choices are disabled. Up to five deterministic candidates show the chord sequence, score, and tonal rationale and can be selected by click or keyboard. Candidates come from a fixed catalog and the current key, capo, and melody. Scores are heuristics for comparing candidates. Completions in chord cells can still suggest the next chord.
 
@@ -97,6 +106,7 @@ In Edit mode, select a score element to show controls for its chord, note, rhyth
 
 ### Practice Mode
 <!-- help-sources: extension:3 extension:4 -->
+<!-- learn-id: features-practice-mode -->
 
 Turn on **Practice** in the Preview toolbar to show the Practice row below it. Practice changes playback only; it does not edit the GuitarDSL source or its written tempo. Turn it off to remove the row and its keyboard stops.
 
@@ -119,11 +129,13 @@ Treat mel: as vocal and TAB plus visible rhythm as guitar staves. A group with v
 
 ### PDF Export
 <!-- help-sources: extension:3 extension:4 -->
+<!-- learn-id: features-pdf-export -->
 
 **📄 Save PDF**, or **GuitarDSL: Export PDF / Print**, writes a vector PDF of exactly what the preview shows, using the selected paper size and orientation. No browser is needed, and fonts are bundled, so output does not depend on your installed fonts. Printing is done from the saved PDF.
 
 ### Importing and Exporting Guitar Pro Files
 <!-- help-sources: extension:3 -->
+<!-- learn-id: features-guitar-pro -->
 
 Use **GuitarDSL: Import Guitar Pro 7/8** in the Command Palette to open a supported `.gp` file as a new untitled GuitarDSL document. If more than one guitar track is supported, choose the track to import. The source file is not changed.
 
@@ -139,6 +151,7 @@ Section titles and double barlines are preserved. A separate Section display let
 
 ### Chord Diagrams and the Chord Diagram Editor
 <!-- help-sources: extension:4A syntax:7 -->
+<!-- learn-id: features-chord-diagrams -->
 
 Every chord used in the score is drawn as a fretboard diagram in the header. The shape comes from a `chord` definition in the file if one exists, otherwise from the built-in library. A slash chord without its own library shape, such as `F/A`, is drawn with the shape of its upper chord (`F`); `G/B` and `D/F#` have their own shapes. With a non-Standard tuning, only preset shapes that sound as the requested chord are shown. Frets are relative to the capo, and capo playability and Beginner Mode use the same tuning and shape. Chord-name suggestions in the diagram editor also use the score's tuning. You can keep several voicings of the same chord with labels, such as `C@barre`.
 
@@ -152,6 +165,7 @@ In the editor, pick a preset, click frets, open and mute strings, and set finger
 
 ### Capo and Playability
 <!-- help-sources: extension:4 -->
+<!-- learn-id: features-capo-playability -->
 
 Open the Preview's native Capo list to compare each position's score and localized level; ★ marks the recommended option. Options start with the number only, since the adjacent label already says Capo. While the list is closed, the selected field shows only the number so it does not overlap nearby controls. Unsupported positions stay visible but disabled, and a missing score or level is shown as **Not available** in the open list.
 
@@ -159,11 +173,13 @@ Use the Preview's always-visible **Score settings** row to select a capo, see th
 
 ### Beginner Mode
 <!-- help-sources: extension:4 -->
+<!-- learn-id: features-beginner-mode -->
 
 Turn Beginner mode on directly from the Preview's **Score settings** row to start with barre chords forbidden and the recommended capo selected automatically. At 840 CSS px and wider, change the barre policy and choose an automatic or fixed capo in the row; at narrower widths, open **More**. The Capo / Playability detail link opens the Inspector's matching section; the Beginner detail link opens **Beginner Mode**. Use that section for a full comparison of capo positions and simpler chords, for example `F → Fmaj7` or `G7 → G`. The key and melody's sounding pitches do not change. The Preview and PDF use the same temporary effective score; turning Beginner mode off restores the source score. **Apply to DSL** is available in the Inspector and writes the change in one undoable edit. Beginner transforms are unsupported for scores with TAB until they can preserve explicit string/fret positions.
 
 ### Score Settings
 <!-- help-sources: extension:3 extension:4B -->
+<!-- learn-id: features-score-settings -->
 
 **GuitarDSL: Edit Score Settings** opens the shared Inspector for the whole song with three sections:
 
@@ -175,6 +191,7 @@ Selecting a Capo or Beginner candidate temporarily compares it in an already-ope
 
 ### Change Accompaniment Pattern
 <!-- help-sources: extension:3 -->
+<!-- learn-id: features-accompaniment -->
 
 **GuitarDSL: Change Accompaniment Pattern (Strumming / Arpeggio)** replaces the rhythm of the measures with one of 58 strumming and arpeggio patterns. Start it from:
 
@@ -190,11 +207,13 @@ You choose in two steps. First pick a category that fits the meter: 8-beat, 16-b
 
 ### Local Audio Transcription (Experimental)
 <!-- help-sources: extension:3 -->
+<!-- learn-id: features-local-transcription -->
 
 **GuitarDSL: Transcribe Local Audio (Experimental)** analyzes a WAV file on your computer, with no network and no API key. It estimates key, BPM, chords and strum positions, then opens the result as a new unsaved document. Down and up strokes are guessed from their position in the beat, and the output is 4/4 only. Treat the result as a rough draft. Details of the analysis are written to the **GuitarDSL Audio MIR** output channel. This feature is **experimental** and works only in desktop VS Code on local files.
 
 ### AI Integration (VS Code Agent / Chat)
 <!-- help-sources: extension:1 extension:8 -->
+<!-- learn-id: features-ai-integration -->
 
 On VS Code 1.109 or later, you can work with GuitarDSL from VS Code's built-in Agent / Chat. This is optional. Everything else works the same without AI. The extension itself never calls an AI model. The model and chat you use come from your VS Code setup.
 
@@ -214,5 +233,6 @@ On VS Code 1.109 or later, you can work with GuitarDSL from VS Code's built-in A
 
 ### Score Events and Advanced Notation
 <!-- help-sources: syntax:12 syntax:16 -->
+<!-- learn-id: features-score-events -->
 
 You can change key, tempo, time signature, feel and ottava in the middle of a song, and add dynamics, rehearsal marks and text. Techniques such as hammer-ons, slides, bends, grace notes, slurs, palm mutes and let ring are also drawn. These are **notation only**: the extension draws them on the score. It does not play audio.

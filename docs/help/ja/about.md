@@ -1,8 +1,10 @@
 # GuitarDSL ヘルプ
 <!-- help-sources: extension:1 -->
+<!-- learn-id: about-guitardsl-help -->
 
 ## GuitarDSL とは
 <!-- help-sources: syntax:1 extension:1 -->
+<!-- learn-id: about-product -->
 
 **GuitarDSL** は、ストローク譜・リードシート・ギター TAB 譜などをテキストで書くための言語です。コード・ストロークパターン（ダウン／アップ）・メロディ・歌詞・弦とフレットの指定を書くと、拡張機能 **GuitarDSL Previewer** が五線、TAB 譜表、リズム、ピッキング記号、コード名、コードダイアグラム付きの楽譜として表示します。
 
@@ -13,6 +15,7 @@
 
 ## 使い始める
 <!-- help-sources: syntax:3 syntax:15 extension:3 extension:4 extension:4C -->
+<!-- learn-id: about-getting-started -->
 
 いちばん簡単な始め方は、アクティビティバーの **GuitarDSL** アイコンからサイドバーを開くことです。**はじめる** の **テンプレートから新規作成** または **サンプルを開く** を選ぶと、編集できる無題の楽譜が開きます。そのまま下の手順 3 に進めます。
 
@@ -36,6 +39,7 @@
 
 ## 問題の表示場所
 <!-- help-sources: extension:5A -->
+<!-- learn-id: about-problems-panel -->
 
 楽譜のエラーと警告は、エディタの波線と **問題** パネルに表示されます。
 
@@ -46,6 +50,7 @@
 
 ## ヘルプをもう一度開く
 <!-- help-sources: extension:3 extension:4C extension:6 -->
+<!-- learn-id: about-reopen-help -->
 
 - コマンドパレット: **GuitarDSL: ヘルプを開く**
 - GuitarDSL サイドバーの **はじめる** → **ヘルプを開く**
