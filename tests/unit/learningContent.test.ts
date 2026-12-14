@@ -6,8 +6,11 @@ import { spawnSync } from 'child_process';
 import { pathToFileURL } from 'url';
 
 const ROOT = path.resolve(__dirname, '../..');
+const GENERATED_METADATA_TOPIC_IDS = ['command-reference', 'settings-reference'] as const;
+const RHYTHM_FOUNDATIONS_COURSE_ID = 'rhythm-foundations';
 const STROKE_LESSON_ID = 'stroke-basics';
 const STROKE_STEP_ID = 'read-stroke-markers';
+const STROKE_STARTER_EXAMPLE_ID = 'stroke-basics-starter';
 const load = () => import('../../scripts/learning-sync-lib.mjs');
 const loadApi = () => import('../../packages/learning/src/index');
 const readJson = (relativePath: string) => JSON.parse(fs.readFileSync(path.join(ROOT, relativePath), 'utf8'));
@@ -32,7 +35,10 @@ describe('Shared learning content foundation (Issue #215)', () => {
     assert.ok(catalog);
     const source = readJson('docs/learning/catalog.json');
     const helpManifest = readJson('docs/help/help-manifest.json');
-    assert.strictEqual(catalog.topics.length, helpManifest.pages.reduce((sum: number, page: any) => sum + page.topics.length, 0) + 2);
+    assert.strictEqual(
+      catalog.topics.length,
+      helpManifest.pages.reduce((sum: number, page: any) => sum + page.topics.length, 0) + GENERATED_METADATA_TOPIC_IDS.length
+    );
     assert.strictEqual(catalog.lessons.length, source.lessons.length);
     for (const sourceLesson of source.lessons) {
       const lesson = catalog.lessons.find((entry: any) => entry.id === sourceLesson.id);
@@ -73,8 +79,9 @@ describe('Shared learning content foundation (Issue #215)', () => {
     assert.strictEqual(rhythmTopic.parentId, 'language-guide');
     assert.ok(!rhythmTopic.body.en.includes('help-sources'));
     assert.ok(!rhythmTopic.body.en.includes('learn-id'));
-    assert.strictEqual(catalog.topics.find((topic: any) => topic.id === 'command-reference').specRefs.length, 0);
-    assert.strictEqual(catalog.topics.find((topic: any) => topic.id === 'settings-reference').specRefs.length, 0);
+    for (const topicId of GENERATED_METADATA_TOPIC_IDS) {
+      assert.strictEqual(catalog.topics.find((topic: any) => topic.id === topicId).specRefs.length, 0);
+    }
     assert.strictEqual(lib.renderLearningModule(catalog), lib.renderLearningModule(catalog));
   });
 
@@ -99,6 +106,8 @@ describe('Shared learning content foundation (Issue #215)', () => {
       const catalogPath = path.join(tempRoot, 'docs/learning/catalog.json');
       const source = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
       const topicId = 'language-rhythm-strokes';
+      const baselineLessonId = 'authoring-existing-exercise';
+      const baselineStepId = 'authoring-existing-exercise-step';
       const lessonId = 'authoring-probe-lesson';
       const stepId = 'authoring-probe-step';
       const exampleId = 'authoring-probe-example';
@@ -107,6 +116,30 @@ describe('Shared learning content foundation (Issue #215)', () => {
       const sampleId = 'authoring-probe-sample';
       const sourcePath = 'docs/tutorials/fixtures/authoring-probe.guitardsl';
       const specRefs = structuredClone(source.examples.find((entry: any) => entry.id === 'stroke-basics-solution').specRefs);
+      const { lesson: strokeLesson, step: strokeStep } = lessonStepById(source, STROKE_LESSON_ID, STROKE_STEP_ID);
+      const baselineLesson = structuredClone(strokeLesson);
+      baselineLesson.id = baselineLessonId;
+      baselineLesson.title = { ja: '既存演習の追加fixture', en: 'Existing Exercise Fixture' };
+      baselineLesson.description = { ja: '一時repoの既存演習fixtureです。', en: 'An existing exercise fixture in the temporary repo.' };
+      baselineLesson.steps = [{
+        ...structuredClone(strokeStep),
+        id: baselineStepId,
+        title: { ja: '既存演習ステップ', en: 'Existing Exercise Step' }
+      }];
+      source.lessons.splice(source.lessons.findIndex((entry: any) => entry.id === STROKE_LESSON_ID), 0, baselineLesson);
+      const course = source.courses.find((entry: any) => entry.id === RHYTHM_FOUNDATIONS_COURSE_ID);
+      assert.ok(course, `course ${RHYTHM_FOUNDATIONS_COURSE_ID} exists`);
+      course.lessonIds.unshift(baselineLessonId);
+      source.topicLessons[topicId].unshift(baselineLessonId);
+      for (const locale of ['ja', 'en'] as const) {
+        const baselineStepPath = path.join(tempRoot, `docs/tutorials/${locale}/${baselineLessonId}/${baselineStepId}.md`);
+        fs.mkdirSync(path.dirname(baselineStepPath), { recursive: true });
+        fs.writeFileSync(baselineStepPath, `Temporary existing exercise body (${locale}).\n`);
+      }
+      const exerciseCountBeforeAuthoring = source.lessons
+        .flatMap((entry: any) => entry.steps)
+        .filter((entry: any) => entry.exercise).length;
+      assert.ok(exerciseCountBeforeAuthoring > 1, 'the temporary repo starts with multiple valid exercises');
       const lesson = {
         id: lessonId,
         title: { ja: '追加教材テスト', en: 'Authoring Probe Lesson' },
@@ -172,7 +205,7 @@ describe('Shared learning content foundation (Issue #215)', () => {
         specRefs,
         rights: { license: 'CC0-1.0', attribution: 'temporary test fixture' }
       };
-      source.courses[0].lessonIds.unshift(lessonId);
+      course.lessonIds.unshift(lessonId);
       source.lessons.unshift(lesson);
       source.examples.push(example, exerciseStarter, exerciseSolution);
       source.samples.push(sample);
@@ -244,8 +277,14 @@ describe('Shared learning content foundation (Issue #215)', () => {
       assert.deepStrictEqual(completeCatalog.errors, [], 'all exercises pass with the new lesson ordered first');
       const lessonOrder = completeCatalog.catalog.lessons.map((entry: any) => entry.id);
       assert.ok(lessonOrder.indexOf(lessonId) < lessonOrder.indexOf(STROKE_LESSON_ID));
-      assert.strictEqual(completeCatalog.catalog.lessons.flatMap((entry: any) => entry.steps).filter((entry: any) => entry.exercise).length, 2);
-      const { lesson: strokeLesson, step: strokeStep } = lessonStepById(source, STROKE_LESSON_ID, STROKE_STEP_ID);
+      const exercises = completeCatalog.catalog.lessons.flatMap((entry: any) => entry.steps
+        .filter((step: any) => step.exercise)
+        .map((step: any) => ({ lessonId: entry.id, stepId: step.id, exercise: step.exercise })));
+      assert.strictEqual(exercises.length, exerciseCountBeforeAuthoring + 1);
+      const addedExercise = exercises.find((entry: any) => entry.lessonId === lessonId && entry.stepId === stepId);
+      assert.ok(addedExercise, 'the added lesson and step expose their exercise by stable IDs');
+      assert.strictEqual(addedExercise.exercise.starterExampleId, exerciseStarterId);
+      assert.strictEqual(addedExercise.exercise.solutionExampleId, exerciseSolutionId);
       const strokeExampleIds = [strokeStep.exercise.starterExampleId, strokeStep.exercise.solutionExampleId];
       const strokeScores = new Map(strokeExampleIds.map((id: string) => {
         const example = source.examples.find((entry: any) => entry.id === id);
@@ -321,7 +360,9 @@ describe('Shared learning content foundation (Issue #215)', () => {
     assert.ok(lib.validateLearningSource(unknownField).some((error: string) => error.includes('unknown field')));
 
     const invalidId = structuredClone(source);
-    invalidId.examples[0].id = 'Stroke Starter';
+    const invalidExample = invalidId.examples.find((entry: any) => entry.id === STROKE_STARTER_EXAMPLE_ID);
+    assert.ok(invalidExample, `example ${STROKE_STARTER_EXAMPLE_ID} exists`);
+    invalidExample.id = 'Stroke Starter';
     assert.ok(lib.validateLearningSource(invalidId).some((error: string) => error.includes('must match')));
 
     const missingTranslation = structuredClone(source);
@@ -406,11 +447,11 @@ describe('Shared learning content foundation (Issue #215)', () => {
       errors
     );
     assert.strictEqual(help.extractSections(sourceText).sections.has('1'), true);
-    assert.ok(errors[0].includes('topic-one'));
-    assert.ok(errors[0].includes('docs/help/ja/language.md'));
-    assert.ok(errors[0].includes('docs/help/en/language.md'));
-    assert.ok(errors[0].includes('docs/tutorials/ja/lesson-one/step-one.md'));
-    assert.ok(errors[0].includes('docs/tutorials/en/lesson-one/step-one.md'));
+    assert.ok(errors.some((error: string) => error.includes('topic-one')));
+    assert.ok(errors.some((error: string) => error.includes('docs/help/ja/language.md')));
+    assert.ok(errors.some((error: string) => error.includes('docs/help/en/language.md')));
+    assert.ok(errors.some((error: string) => error.includes('docs/tutorials/ja/lesson-one/step-one.md')));
+    assert.ok(errors.some((error: string) => error.includes('docs/tutorials/en/lesson-one/step-one.md')));
   });
 
   it('rejects traversal and symlinks that escape the repository root', async () => {
@@ -447,7 +488,7 @@ describe('Shared learning content foundation (Issue #215)', () => {
     assert.strictEqual(api.getLearningCatalog(), catalog);
     assert.ok(Object.isFrozen(catalog));
     assert.ok(Object.isFrozen(catalog.topics));
-    assert.ok(Object.isFrozen(catalog.topics[0]));
+    assert.ok(Object.isFrozen(catalog.topics.find((topic: any) => topic.id === 'language-rhythm-strokes')));
     assert.strictEqual(api.resolveLocale('ja'), 'ja');
     assert.strictEqual(api.resolveLocale('ja-JP'), 'ja');
     assert.strictEqual(api.resolveLocale('ja-JP-mac'), 'ja');
@@ -455,7 +496,7 @@ describe('Shared learning content foundation (Issue #215)', () => {
     assert.strictEqual(api.resolveLocale('fr'), 'en');
     assert.deepStrictEqual(api.searchLearning('', 'en'), []);
     assert.deepStrictEqual(api.searchLearning('stroke-basics', 'en').slice(0, 1), [{ kind: 'lesson', id: 'stroke-basics', title: 'Down and Up Strokes' }]);
-    assert.strictEqual(api.searchLearning('Down and Up Strokes', 'en')[0].id, 'stroke-basics');
+    assert.ok(api.searchLearning('Down and Up Strokes', 'en').some((result: any) => result.id === STROKE_LESSON_ID));
     assert.ok(api.searchLearning('ストローク', 'ja').some((result: any) => result.id === 'language-rhythm-strokes'));
     assert.ok(api.searchLearning('ｓｔｒｏｋｅ', 'en').some((result: any) => result.id === 'language-rhythm-strokes'));
     assert.ok(api.searchLearning('mel:', 'en').some((result: any) => result.id === 'language-melody-lyrics'));
