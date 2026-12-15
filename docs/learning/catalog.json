@@ -1,0 +1,344 @@
+{
+  "schemaVersion": 1,
+  "courses": [
+    {
+      "id": "rhythm-foundations",
+      "title": {
+        "ja": "リズムの基礎",
+        "en": "Rhythm Foundations"
+      },
+      "description": {
+        "ja": "下向き・上向きストロークを読み、1小節の基本パターンを作ります。",
+        "en": "Read down and up strokes, then build a basic one-bar pattern."
+      },
+      "level": "beginner",
+      "lessonIds": [
+        "stroke-basics"
+      ]
+    }
+  ],
+  "lessons": [
+    {
+      "id": "stroke-basics",
+      "title": {
+        "ja": "ダウンとアップのストローク",
+        "en": "Down and Up Strokes"
+      },
+      "description": {
+        "ja": "リズム記号の方向を読み、1小節のストロークを入力します。",
+        "en": "Read stroke direction markers and enter a one-bar rhythm."
+      },
+      "objectives": {
+        "ja": [
+          "`.d` がダウンストローク、`.u` がアップストロークを表すと分かる",
+          "4拍子の1小節に4つの4分音符ストロークを入力する"
+        ],
+        "en": [
+          "Recognize `.d` as a down stroke and `.u` as an up stroke",
+          "Enter four quarter-note strokes in one bar of common time"
+        ]
+      },
+      "minutes": 5,
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "topicIds": [
+        "language-rhythm-strokes"
+      ],
+      "steps": [
+        {
+          "id": "read-stroke-markers",
+          "title": {
+            "ja": "ストローク記号を読む",
+            "en": "Read the Stroke Markers"
+          },
+          "exampleIds": [
+            "stroke-basics-starter",
+            "stroke-basics-solution"
+          ],
+          "exercise": {
+            "starterExampleId": "stroke-basics-starter",
+            "solutionExampleId": "stroke-basics-solution",
+            "hint": {
+              "ja": "各ストロークの末尾を見て、ダウンには `.d`、アップには `.u` を使います。",
+              "en": "Check the end of each stroke token: use `.d` for down and `.u` for up."
+            },
+            "explanation": {
+              "ja": "`.d` と `.u` は演奏方向を指定します。小節線の間に4つの4分音符があることも確認してください。",
+              "en": "`.d` and `.u` set the stroke direction. Also check that four quarter notes fit between the barlines."
+            },
+            "checks": [
+              {
+                "kind": "measure-count",
+                "count": 1
+              },
+              {
+                "kind": "rhythm-directions",
+                "measure": 0,
+                "directions": [
+                  "down",
+                  "up",
+                  "down",
+                  "down"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "examples": [
+    {
+      "id": "stroke-basics-starter",
+      "title": {
+        "ja": "ストローク練習の出発点",
+        "en": "Stroke Practice Starter"
+      },
+      "description": {
+        "ja": "1小節をすべてダウンストロークで演奏する例です。",
+        "en": "A one-bar example played entirely with down strokes."
+      },
+      "sourcePath": "docs/tutorials/fixtures/stroke-basics-starter.guitardsl",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
+    },
+    {
+      "id": "stroke-basics-solution",
+      "title": {
+        "ja": "ストローク練習の解答例",
+        "en": "Stroke Practice Solution"
+      },
+      "description": {
+        "ja": "ダウン、アップ、ダウン、ダウンの順で演奏します。",
+        "en": "Play down, up, down, then down."
+      },
+      "sourcePath": "docs/tutorials/fixtures/stroke-basics-solution.guitardsl",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
+    },
+    {
+      "id": "wind-compass-score",
+      "title": {
+        "ja": "風のコンパス",
+        "en": "Wind Compass"
+      },
+      "description": {
+        "ja": "コード進行とリズムパターンを使ったオリジナルのアコースティック譜です。",
+        "en": "An original acoustic score built around chord changes and rhythm patterns."
+      },
+      "sourcePath": "samples/sample.guitardsl",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
+    },
+    {
+      "id": "sunset-compass-melody",
+      "title": {
+        "ja": "ゆうやけコンパス",
+        "en": "Sunset Compass Melody"
+      },
+      "description": {
+        "ja": "コード伴奏にメロディを重ねたオリジナル譜です。",
+        "en": "An original score that layers a melody over chord accompaniment."
+      },
+      "sourcePath": "samples/sample_melody.guitardsl",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "12",
+          "reviewedSourceSha256": "3eb6c161ebd97ff5baced40f5d02f375490fb6bf952792491b56d15322f31f77"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
+    },
+    {
+      "id": "clear-sky-lead-sheet",
+      "title": {
+        "ja": "はれたそら",
+        "en": "Clear Sky Lead Sheet"
+      },
+      "description": {
+        "ja": "メロディとコードを合わせて確認できるリードシートです。",
+        "en": "A lead sheet for reading the melody and chords together."
+      },
+      "sourcePath": "samples/sample_leadsheet.guitardsl",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "12",
+          "reviewedSourceSha256": "3eb6c161ebd97ff5baced40f5d02f375490fb6bf952792491b56d15322f31f77"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
+    },
+    {
+      "id": "guitar-voicing-examples",
+      "title": {
+        "ja": "コードフォーム例",
+        "en": "Guitar Voicing Examples"
+      },
+      "description": {
+        "ja": "複数のコードフォームを譜面上で比較するサンプルです。",
+        "en": "A sample for comparing several chord voicings in a score."
+      },
+      "sourcePath": "samples/sample_voicings.guitardsl",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "7",
+          "reviewedSourceSha256": "daa765b6b3c0ea18dbb9dd4117df390111e99f6c07174845145348bd5f91609d"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
+    },
+    {
+      "id": "notation-catalog-example",
+      "title": {
+        "ja": "音符・リズム記号一覧",
+        "en": "Note and Rhythm Notation Catalog"
+      },
+      "description": {
+        "ja": "音価、休符、付点、タイなどの表記をまとめたサンプルです。",
+        "en": "A curated sample of note values, rests, dots, and ties."
+      },
+      "sourcePath": "samples/sample_notes.guitardsl",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
+    },
+    {
+      "id": "invalid-technique-diagnostic",
+      "title": {
+        "ja": "無効な奏法の診断例",
+        "en": "Invalid Technique Diagnostic"
+      },
+      "description": {
+        "ja": "不明なストローク修飾子に対してparserが返す診断を確認します。",
+        "en": "Inspect the parser diagnostics for an unknown stroke modifier."
+      },
+      "sourcePath": "docs/tutorials/fixtures/invalid-technique-diagnostic.guitardsl",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "expectedDiagnostics": [
+        { "code": "invalidTechnique", "severity": "error" },
+        { "code": "beatCountMismatch", "severity": "warning" }
+      ],
+      "render": false,
+      "playback": false
+    }
+  ],
+  "samples": [
+    {
+      "id": "wind-compass",
+      "title": { "ja": "風のコンパス", "en": "Wind Compass" },
+      "description": { "ja": "コード進行とリズムを使ったアコースティック譜です。", "en": "An acoustic score with chord changes and rhythm patterns." },
+      "category": "accompaniment",
+      "level": "beginner",
+      "exampleId": "wind-compass-score",
+      "topicIds": ["language-rhythm-strokes", "language-chords"],
+      "specRefs": [{ "source": "syntax", "section": "8", "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d" }],
+      "rights": { "license": "MIT", "attribution": "puchinya" }
+    },
+    {
+      "id": "sunset-compass",
+      "title": { "ja": "ゆうやけコンパス", "en": "Sunset Compass" },
+      "description": { "ja": "コード伴奏にメロディを重ねた譜面です。", "en": "A score with a melody over chord accompaniment." },
+      "category": "ballad",
+      "level": "beginner",
+      "exampleId": "sunset-compass-melody",
+      "topicIds": ["language-melody-lyrics", "language-rhythm-strokes"],
+      "specRefs": [{ "source": "syntax", "section": "12", "reviewedSourceSha256": "3eb6c161ebd97ff5baced40f5d02f375490fb6bf952792491b56d15322f31f77" }],
+      "rights": { "license": "MIT", "attribution": "puchinya" }
+    },
+    {
+      "id": "clear-sky",
+      "title": { "ja": "はれたそら", "en": "Clear Sky" },
+      "description": { "ja": "メロディとコードを合わせて読むリードシートです。", "en": "A lead sheet for reading melody and chords together." },
+      "category": "lead-sheet",
+      "level": "beginner",
+      "exampleId": "clear-sky-lead-sheet",
+      "topicIds": ["language-arrangement", "language-chords"],
+      "specRefs": [{ "source": "syntax", "section": "12", "reviewedSourceSha256": "3eb6c161ebd97ff5baced40f5d02f375490fb6bf952792491b56d15322f31f77" }],
+      "rights": { "license": "MIT", "attribution": "puchinya" }
+    },
+    {
+      "id": "guitar-voicings",
+      "title": { "ja": "コードフォーム例", "en": "Guitar Voicing Examples" },
+      "description": { "ja": "譜面でコードフォームの違いを確認します。", "en": "Compare different chord voicings through a score." },
+      "category": "chords",
+      "level": "intermediate",
+      "exampleId": "guitar-voicing-examples",
+      "topicIds": ["language-chord-definitions", "language-chords"],
+      "specRefs": [{ "source": "syntax", "section": "7", "reviewedSourceSha256": "daa765b6b3c0ea18dbb9dd4117df390111e99f6c07174845145348bd5f91609d" }],
+      "rights": { "license": "MIT", "attribution": "puchinya" }
+    },
+    {
+      "id": "notation-catalog",
+      "title": { "ja": "音符・リズム記号一覧", "en": "Note and Rhythm Notation Catalog" },
+      "description": { "ja": "音価やリズム記号を譜面の例で一覧できます。", "en": "Browse note values and rhythm signs in a score example." },
+      "category": "notation-catalog",
+      "level": "beginner",
+      "exampleId": "notation-catalog-example",
+      "topicIds": ["language-rhythm-strokes", "language-note-groups"],
+      "specRefs": [{ "source": "syntax", "section": "8", "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d" }],
+      "rights": { "license": "MIT", "attribution": "puchinya" }
+    }
+  ],
+  "topicExamples": {
+    "language-rhythm-strokes": ["stroke-basics-starter", "stroke-basics-solution", "wind-compass-score", "notation-catalog-example"],
+    "language-melody-lyrics": ["sunset-compass-melody"],
+    "language-arrangement": ["clear-sky-lead-sheet"],
+    "language-chords": ["wind-compass-score", "clear-sky-lead-sheet", "guitar-voicing-examples"],
+    "language-chord-definitions": ["guitar-voicing-examples"],
+    "language-note-groups": ["notation-catalog-example"]
+  },
+  "topicLessons": {
+    "language-rhythm-strokes": ["stroke-basics"]
+  }
+}

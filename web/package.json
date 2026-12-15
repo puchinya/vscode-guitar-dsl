@@ -15,6 +15,7 @@
     "@guitardsl/core": "0.1.0",
     "@guitardsl/document": "0.1.0",
     "@guitardsl/logging": "0.1.0",
+    "@guitardsl/learning": "0.1.0",
     "@guitardsl/pdf": "0.1.0",
     "@guitardsl/ui": "0.1.0",
     "@vue/devtools-api": "^8.2.1",
@@ -25,7 +26,7 @@
     "vue-i18n": "^11.4.22"
   },
   "scripts": {
-    "predev": "npm run build:client --workspace @guitardsl/ui",
+    "predev": "npm run generate:learning --prefix .. && npm run build:learning --prefix .. && npm run build:client --workspace @guitardsl/ui",
     "build:ui-client": "vite build --config vite.shared-ui.config.ts",
     "dev": "vite --host 127.0.0.1",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",

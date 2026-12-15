@@ -16,6 +16,7 @@
 - Related Issue: [Issue #164](https://github.com/puchinya/vscode-guitar-dsl/issues/164)
 - Related Issue: [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203)
 - Related Issue: [Issue #208](https://github.com/puchinya/vscode-guitar-dsl/issues/208)
+- Related Issue: [Issue #215](https://github.com/puchinya/vscode-guitar-dsl/issues/215)
 - Related specification: [Extension specification](../specs/extension.md), [GuitarDSL syntax specification](../specs/guitardsl-syntax.md)
 - System context: [Architecture](architecture.md)
 
@@ -33,6 +34,7 @@ VS Code 上で GuitarDSL を識別・編集・診断・プレビューするホ�
 | 共通 Inspector の登録、表示、文書・進行・設定コンテキスト | Issue #133–#135、拡張機能仕様 §3.9、§3.25、§4B、§4D |
 | Preview の一時楽譜設定と Inspector への導線 | Issue #145、拡張機能仕様 §4.2、§4.4、§4.5、§4D |
 | ロケール、Help と仕様同期 | 拡張機能仕様 §6–§7 |
+| 共通学習カタログ、安定 ID、仕様 digest の同期 | Issue #215、[GuitarDSL syntax specification](../specs/guitardsl-syntax.md) |
 | Code Actions、editor Hint、Quick Fix の登録と文書編集境界 | Issue #87、拡張機能仕様 §5A–§5B、§6.3 |
 | コード進行補完と assistant コマンド | Issue #129、拡張機能仕様 §3.17、§4.8 |
 | public language rules and examples | 言語構文仕様 §1–§18 |
@@ -42,6 +44,7 @@ VS Code 上で GuitarDSL を識別・編集・診断・プレビューするホ�
 - `package.json` が VS Code の言語・コマンド・設定・表示の貢献を宣言し、`language-configuration.json` と `syntaxes/guitardsl.tmLanguage.json` が編集補助と TextMate grammar を提供する。
 - `src/extension.ts` はコマンド登録、文書イベント購読、Document resolver、Preview Panel 等を束ねる。Compiler 診断は `DiagnosticCollection` に反映される。Outline は `src/symbols.ts` の `DocumentSymbolProvider` が提供する。
 - サイドバーと初回利用導線は `src/sidebar.ts` / `src/onboarding.ts`、Help のローカル表示は `src/help.ts` と生成済み `media/help/` が担う。Help は仕様・package metadata 由来の生成物であり、仕様の正本ではない。
+- 共通学習コンテンツは `docs/help/`、`docs/tutorials/`、curated `samples/` の著者資産から生成する `@guitardsl/learning` が読み取り専用で提供する。VS Code は Web と同じビルド済み catalog を bundle し、ロケール解決・検索・Help topic ID の参照だけを行う。文書、進捗、保存、表示 UI はこの package に移さない。
 - 共通 Inspector は `src/inspector/inspectorController.ts` が URI/version 付きの現在コンテキストと明示表示を管理し、`src/inspector/inspectorView.ts` が単一の `WebviewViewProvider` を登録する。View の静的 shell はローカルに同梱した Vue client を nonce 付き CSP で起動し、`packages/ui/` の共通 Inspector SFC を一度 mount する。空状態・文書・variables・settings・progression は discriminated snapshot として送る。progression / settings の状態と編集権限は各ホスト controller が所有し、Inspector controller は最新 snapshot を投影する。
 - ローカライズは `src/i18n.ts` と VS Code の `package.nls*.json` / Webview locale message を通じて拡張機能ホストと UI に提供する。
 
@@ -65,6 +68,8 @@ Inspector はソースや Undo を所有しない。進行候補と設定の一�
 
 Help の編集元は `docs/help/{ja,en}/`、拡張機能に同梱する生成物は `media/help/` である。`openGuitarDslHelp()` はロケールを解決し、同梱 Markdown を存在確認したうえで VS Code 組み込みの `markdown.showPreviewToSide` を開く。Help 専用 Webview / CSP / script bridge は持たず、ネットワーク URL へ fallback しない。生成 manifest は各 Help page が参照する仕様 section とレビュー済み digest を結び付ける。
 
+Issue #215 は既存 Help Markdown と配布結果を維持し、`help-manifest.json` に日英共通の安定 topic ID と検索語を追加する。`docs/tutorials/` のローカライズ本文、catalog JSON、完全な GuitarDSL example source は別々の著者資産として管理し、generator は検証後に同じ catalog package を VS Code と Web に出力する。spec section digest は Help manifest と共有し、仕様変更時は参照する topic・lesson・example のレビューを要求する。VS Code は既存 Help renderer を維持し、この Issue では Tutorial UI や進捗機能を所有しない。
+
 ロケールは extension host と Webview の message bundle で共有する。パッケージ contribution、host message、Preview toolbar、Chord editor、Score settings、採譜 UI、Help、Sidebar / onboarding の翻訳面は仕様 §6 が所有する。
 
 ## Data flow and ownership
@@ -74,6 +79,7 @@ Help の編集元は `docs/help/{ja,en}/`、拡張機能に同梱する生成物
 3. コマンドは対象 TextDocument を解決し、プレビュー・設定エディター・採譜・Help 等の担当機能へ委譲する。
 4. Help ページ本文は `docs/help/` が所有し、`media/help/` は生成する。仕様との対応・レビュー済み digest は `docs/help/help-manifest.json` が記録する。
 5. Inspector の active-document snapshot と表示制御は Inspector Controller が所有し、Webview View はその snapshot を表示するだけである。document switch/close は stale context を消去し、view reveal は明示コマンドだけが行う。
+6. 学習本文・catalog JSON・DSL source は著者資産に置き、生成された `packages/learning/src/generated/catalog.ts` を Web と共通の immutable catalog として bundle する。extension host は同 package を読み取るが、教材本文や学習進捗を保存しない。
 
 ## Failure handling
 
@@ -81,15 +87,25 @@ Help の編集元は `docs/help/{ja,en}/`、拡張機能に同梱する生成物
 
 Help ファイルの欠落・preview 起動例外は `openGuitarDslHelp()` 境界で捕捉し、ローカライズ済みエラーを一度表示する。サンプル読込失敗では新規文書を開かない。sidebar view の読み込みは editor panel の機能 module を eager import しない。
 
+Catalog の stale spec digest、欠落した日英 topic ID、無効な参照、壊れた link、または core parser/render の期待に合わない example は生成・check gate を失敗させる。旧 Help Markdown の生成結果は従来の内容を保ち、同期失敗を空の教材や runtime network fallback に置き換えない。
+
 Inspector View の再解決・再表示時は controller の現在 snapshot を使い、既に閉じた文書の URI/version を復活させない。非表示中の切替・編集は最新 snapshot と generation に反映し、可視化後に HTML 初期状態と `ready` handshake で同期する。provider disposal で Webview への参照とイベント subscription を解放する。
 
 ## Alternatives considered
 
 現行設計は VS Code manifest contribution と provider API を使うが、別エディター統合方式やサイドバー / onboarding の比較記録は見つからない。本書は選定理由を推測しない。Help / localization の成果物を正本にする構成も採用しない。
 
+Issue #215 は教材本文を Vue/i18n source に埋め込まず、構文 parser を複製せず、実行時取得にも依存しない。決定的生成済み package を共有して、オフライン時も同じデータを利用する。
+
 ## Verification strategy
 
-言語 contributions とコマンド宣言は extension manifest 検査、Outline / diagnostics / sidebar / onboarding / Help / localization はそれぞれの既存ユニット検証を参照する。Help は `npm run check:help`、Schema 2 文書は `python -m agent_workflow validate-docs` で検証する。
+言語 contributions とコマンド宣言は extension manifest 検査、Outline / diagnostics / sidebar / onboarding / Help / localization はそれぞれの既存ユニット検証を参照する。Help は `npm run check:help`、学習資産は `npm run check:learning` と core API を使う教材 unit tests、Schema 2 文書は `python -m agent_workflow validate-docs` で検証する。VSIX inventory で生成 catalog の bundle を確認し、Help Markdown の互換性も同期 gate で確認する。
+
+## Issue #215 implementation design
+
+`packages/learning` is a pure workspace package generated from authored Markdown, catalog JSON, Help section metadata, and complete GuitarDSL files. It exposes a frozen catalog snapshot, locale resolution, and deterministic search. Parsing, diagnostics, rendering, score sheets, and playback validation remain owned by `packages/core`; the learning package calls no host API and owns no document, UI, progress, storage, or audio state.
+
+The extension bundles the same generated catalog consumed by the Web workspace. Its version follows the repository package graph, all assets are local for offline use, and the VSIX excludes authored `docs/` files while retaining existing generated Markdown Help and AI assets. Web service-worker precache policy and size limit remain unchanged.
 
 ## Issue #87 implementation design
 

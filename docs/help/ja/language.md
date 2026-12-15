@@ -1,10 +1,12 @@
 ## GuitarDSL 言語
 <!-- help-sources: syntax:2 syntax:3 -->
+<!-- learn-id: language-guide -->
 
 GuitarDSL は行単位で書きます。空行は無視され、コメントは各構文の規則に従って `#` から行末まで無視されます（行全体でも行末でも使えます）。ドキュメントは通常、**ヘッダー**（曲の情報）と、それに続く**楽譜**（セクション見出しと小節行）で構成します。
 
 ### ヘッダー
 <!-- help-sources: syntax:4 -->
+<!-- learn-id: language-headers -->
 
 ヘッダーは `キー: 値` の形式で書きます。キーの大文字・小文字は区別しません。
 
@@ -34,6 +36,7 @@ time: 4/4
 
 ### セクション編曲と出現ごとの歌詞
 <!-- help-sources: syntax:3 syntax:5 syntax:8 syntax:13 -->
+<!-- learn-id: language-arrangement -->
 
 `arrangement { ... }` をヘッダーの後、スコア本文の前に置くと、既存のセクション見出しを並べて演奏順を指定できます。小節を複製して書く必要はありません。
 
@@ -60,6 +63,7 @@ lyr: 雨 夜
 
 ### セクション・小節・小節線
 <!-- help-sources: syntax:5 syntax:6 syntax:8 -->
+<!-- learn-id: language-measures -->
 
 `[Intro]` や `[サビ]` のような行は、次の小節の上にセクション名を表示します。`|` を含む行が小節行です。コードとリズムは 1 つのセルにまとめても、コードのセルとリズムのセルに分けても書けます。行を次の行に続ける書き方はありません。
 
@@ -83,6 +87,7 @@ lyr: 雨 夜
 
 ### コード
 <!-- help-sources: syntax:7 -->
+<!-- learn-id: language-chords -->
 
 コード名は「ルート + 種類 + 任意のベース音」です（例: `C`、`Am7`、`Fmaj7`、`Gsus4`、`Cadd9`、`D/F#`）。
 
@@ -92,6 +97,7 @@ lyr: 雨 夜
 
 #### コード定義
 <!-- help-sources: syntax:7 -->
+<!-- learn-id: language-chord-definitions -->
 
 `chord` 行でダイアグラムの押さえ方を定義します。フレットは 6 弦から 1 弦の順に書きます（`x` = ミュート、`0` = カポ位置での開放、数字 = カポ位置からの相対フレット）。たとえば `capo: 2` の `0` は物理的な2フレットを押さえます。押弦はカポを含めて物理フレット24まで使えます。`@ラベル` を付けると、同じコードの複数の押さえ方を定義できます。不正な定義行は無視され、後続の有効な同名定義を妨げません。有効な定義が複数ある場合は最初のものを使います。
 
@@ -112,6 +118,7 @@ chord C@high  = x,x,10,9,8,8 fingers:--4312
 
 ### リズムとストローク
 <!-- help-sources: syntax:8 -->
+<!-- learn-id: language-rhythm-strokes -->
 
 リズムトークンは「音価 + `.` で区切った修飾子」で書きます。
 
@@ -151,6 +158,7 @@ chord C@high  = x,x,10,9,8,8 fingers:--4312
 
 ### 歌詞
 <!-- help-sources: syntax:9 -->
+<!-- learn-id: language-lyrics -->
 
 小節の中に `l:"..."`（または `~"..."`）を書くと、その小節の下に歌詞を表示します。
 
@@ -160,11 +168,13 @@ chord C@high  = x,x,10,9,8,8 fingers:--4312
 
 ### 改ページ
 <!-- help-sources: syntax:10 -->
+<!-- learn-id: language-page-breaks -->
 
 `---` または `pagebreak` だけの行で改ページします。
 
 ### メロディと音符単位の歌詞
 <!-- help-sources: syntax:12 syntax:13 -->
+<!-- learn-id: language-melody-lyrics -->
 
 `mel:` 行は、その上にある小節のメロディを 1 セル 1 小節で書きます。
 
@@ -189,6 +199,7 @@ lyr: | あさの ひかりを | あびなが ら |
 
 ### ギター TAB
 <!-- help-sources: syntax:17 syntax:19 -->
+<!-- learn-id: language-guitar-tab -->
 
 `tab:`（または `tab[1]:`）で弦とフレットを直接書きます。TAB は `mel:` とは独立しており、どちらか一方でも両方でも使えます。弦番号は 1 が最も高い弦、6 が最も低い弦です。フレットはカポからの相対位置なので、`0` はカポ位置です。実音はスコアの調弦・カポを使って決まります。
 
@@ -213,11 +224,13 @@ TAB を含む段は、6本の弦線を等しい太さ・10単位間隔で配置�
 
 ### 調号と表示設定
 <!-- help-sources: syntax:14 -->
+<!-- learn-id: language-key-signature -->
 
 `key:` ヘッダーからメロディの調号を決めます（例: `C`、`G`、`Bb`、`F#m`）。メロディは常に実際の音高で書きます。`show_rhythm: false` にすると、メロディのある小節ではメロディ譜表だけを表示します。
 
 ### スコアイベント
 <!-- help-sources: syntax:16 -->
+<!-- learn-id: language-score-events -->
 
 `@` で始まる行は、**次の小節**から設定を変えるか、次の小節に記号を付けます。
 
@@ -251,6 +264,7 @@ bpm: 120
 
 ### 再利用フラグメント（`let`）
 <!-- help-sources: syntax:17 -->
+<!-- learn-id: language-reusable-fragments -->
 
 `let` でリズムや音符の並びに名前を付け、小節や `mel:` のセルの中で `$名前` として再利用できます。定義はファイルのどこに書いても構いません。
 
@@ -271,6 +285,7 @@ mel: | $riff $riff | c5/2 r/2 |
 
 ### 同時複数音（Note Groups）
 <!-- help-sources: syntax:18 -->
+<!-- learn-id: language-note-groups -->
 
 同時に鳴る音は、角括弧で囲んで 1 つの長さを共有させます: `[c4,e4,g4]/4`。
 
@@ -287,6 +302,7 @@ mel: | [c4,e4,g4]/2 [d4,f4,a4]/2 | [c4,e4,g4]/4~ [c4,e4,g4]/4 r/2 |
 
 ### 描画とレイアウト
 <!-- help-sources: syntax:11 -->
+<!-- learn-id: language-rendering -->
 
 - 各段の先頭にはト音記号、第 1 段には拍子記号を描画します。
 - コード名は五線の上、ストローク記号はスラッシュの上、歌詞は下に描画します。

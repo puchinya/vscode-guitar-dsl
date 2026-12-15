@@ -27,6 +27,7 @@
 | [言語構文仕様 §1–§10、§12–§13、§15–§18](../specs/guitardsl-syntax.md) | 言語構文、スコアイベント、音符と歌詞、再利用フラグメント | [Language and score processing](language-and-score-processing.md) |
 | [言語構文仕様 §11、§14](../specs/guitardsl-syntax.md) | レンダリング、レイアウト、表示設定 | [Preview, rendering, and export](preview-rendering-and-export.md), [Language and score processing](language-and-score-processing.md) |
 | [言語構文仕様 §19](../specs/guitardsl-syntax.md#19-ギター-tab-guitar-tablature) | 位置優先 TAB、声部、奏法、タイ、TAB 歌詞 | [TAB notation](tab-notation.md), [Language and score processing](language-and-score-processing.md) |
+| Issue #215、言語構文仕様 §1–§19 | Help topic IDs、日英学習catalog、共有オフライン配布と検証 | [VS Code editor experience](vscode-editor-experience.md), [Web application](web-app.md) |
 | [拡張機能仕様 §4.7、§4B.6](../specs/extension.md#47-tab-プレビューレイアウトpdf) | TAB Preview / PDF と変換制限 | [TAB notation](tab-notation.md), [Preview, rendering, and export](preview-rendering-and-export.md) |
 
 ## Architecture

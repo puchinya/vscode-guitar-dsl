@@ -7,6 +7,7 @@
 - Owning Issue: [Issue #180](https://github.com/puchinya/vscode-guitar-dsl/issues/180)
 - Related Issues: [Issue #166](https://github.com/puchinya/vscode-guitar-dsl/issues/166), [Issue #172](https://github.com/puchinya/vscode-guitar-dsl/issues/172), [Issue #174](https://github.com/puchinya/vscode-guitar-dsl/issues/174), [Issue #176](https://github.com/puchinya/vscode-guitar-dsl/issues/176), [Issue #178](https://github.com/puchinya/vscode-guitar-dsl/issues/178), [Issue #181](https://github.com/puchinya/vscode-guitar-dsl/issues/181), [Issue #186](https://github.com/puchinya/vscode-guitar-dsl/issues/186), [Issue #189](https://github.com/puchinya/vscode-guitar-dsl/issues/189), [Issue #192](https://github.com/puchinya/vscode-guitar-dsl/issues/192), [Issue #196](https://github.com/puchinya/vscode-guitar-dsl/issues/196), [Issue #202](https://github.com/puchinya/vscode-guitar-dsl/issues/202), [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203), [Issue #208](https://github.com/puchinya/vscode-guitar-dsl/issues/208)
 - Related Issue: [Issue #212](https://github.com/puchinya/vscode-guitar-dsl/issues/212)
+- Related Issue: [Issue #215](https://github.com/puchinya/vscode-guitar-dsl/issues/215)
 - Related specification: [Web application specification](../specs/web-app.md)
 - Related designs: [System architecture](architecture.md), [Language and score processing](language-and-score-processing.md), [Preview, rendering, and export](preview-rendering-and-export.md), [Score editing](score-editing.md), [VS Code editor experience](vscode-editor-experience.md)
 
@@ -24,6 +25,7 @@ The design follows the approved Issue #172, #174, and #180 contracts. It does no
 | Vue-only Web UI with Controller-owned state and a display-only Pinia projection | `web/src/App.vue`, `web/src/controllers/workspaceController.ts`, `web/src/stores/workspaceStore.ts` |
 | PWA install, static-asset precache, offline Local use, and explicit safe update | `web/vite.config.ts`, `web/public/`, `web/src/pwa/`, `web/src/components/PwaUpdatePrompt.vue` |
 | Shared compiler, score, playback, SVG, and edit planners | `packages/core/` |
+| Shared offline learning catalog, topic/lesson/sample resolution, and search | `packages/learning/`, generated from authored Help, tutorial, catalog, and GuitarDSL example sources |
 | Shared Preview, Inspector, Chord Editor, playback controls, and Practice Guide | Vue SFCs in `packages/ui/src/vue/`, mounted through `packages/ui/src/vue/mount.ts`; Web and VS Code provide typed snapshot/command adapters |
 | Issue #212 Properties and Analysis projections | `packages/core/` pure property/edit and analysis planners; `web/src/workspaceRuntime.ts` owns active document identity, revision, command validation, source edit, and persistence |
 | Stable document identity, revision checks, and source-preserving changes | `packages/document/` and host-specific document adapters |
@@ -58,9 +60,12 @@ The design follows the approved Issue #172, #174, and #180 contracts. It does no
 | Package | Owns | Must not own |
 |---|---|---|
 | `packages/core` | Compiler, parsed score, score transforms, SVG/layout, play order, timeline, shared progression source planner, host-independent Capo/Beginner/Transpose section models and validation | VS Code APIs, browser DOM, storage, OAuth, filesystem APIs, a second AST or timing model |
+| `packages/learning` | Generated read-only localized topics, lessons, examples, samples, stable IDs, spec references, locale resolution, and deterministic search | UI, document editing, progress, persistence, network access, a second parser or renderer |
 | `packages/ui` | Host-independent Vue SFCs for Preview, Inspector sections, Chord Editor, playback controls, and Practice Guide; typed surface protocol; shared labels, theme tokens, and presentation models | Source/document/session ownership, file persistence, application storage, `acquireVsCodeApi`, OAuth, direct host file I/O |
 | `packages/document` | Document identity, revision, session identity, source-preserving change sets, save requests and change event contracts | Host-specific `TextDocument`, IndexedDB or Drive API calls |
 | `packages/pdf` | `renderPdfBytes(dsl, options, fontBytes): Promise<Uint8Array>` and shared page selection/render contract | Node `fs`, `path`, or `Buffer` in common code; separate score-page SVG rendering |
+
+`packages/learning` is generated at build time from authored sources and statically bundled into both the Web SPA and VSIX, so both hosts resolve the same versioned content without runtime fetches. The Web production build includes the catalog in its ordinary same-origin assets; the existing PWA precache budget and policy are not changed for this package. VSIX packaging includes the bundled runtime module, not the authored `docs/` tree, and retains existing Markdown Help and AI assets.
 
 Each app supplies adapters for its host boundary. The VS Code extension adapts `TextDocument` and `WorkspaceEdit`, Webview messaging, Node PDF save dialogs, CSP, and theme values. The Web app adapts the mutable browser buffer, DOM events, IndexedDB, Google Drive, browser fonts, Blob downloads, and browser theme/locale preferences.
 
@@ -231,6 +236,8 @@ The PDF package consumes the common score-page SVG output and returns bytes. Bro
 | Current DSL text | Open document buffer in its host adapter | Compiler, diagnostics, Preview, Inspector, playback, PDF |
 | Document identity and revision | `packages/document` contract plus host adapter | Tabs, persistence, edit validation, save requests |
 | Parsed score, render layout, playback order and timeline | `packages/core` | Shared Preview, Inspector, playback, PDF |
+| Learning source content | `docs/help/`, `docs/tutorials/`, `docs/learning/catalog.json`, and approved sample/example files | Deterministic generators and read-only checkers |
+| Localized learning catalog and search index | `packages/learning/src/generated/catalog.ts` generated artifact | Web and VS Code hosts; neither host mutates or persists the catalog |
 | Shared markup and UI state | `packages/ui` | VS Code Webviews and Web DOM adapters |
 | Local source and draft | IndexedDB adapter | Explorer, tabs, restore flow |
 | Drive file content and version | Google Drive API through Drive adapter | Explorer, tabs, explicit save/transfer |
@@ -264,6 +271,8 @@ The three legal document sources are authored as static content and emitted to n
 
 ## Failure handling
 
+Stale spec digests, mismatched Japanese/English topic identities, invalid catalog references or paths, broken lesson links, missing rights metadata, and examples that fail the contracted core parser/render/playback checks fail the generator or read-only sync gate. Hosts do not fetch alternate content or silently substitute empty entries when generated data is missing or stale.
+
 - A missing IndexedDB implementation, blocked/open failure, transaction abort, quota error, or write failure marks logging persistence unavailable in the Web log service. It does not enter a retry storm or throw into the workspace operation. The view displays the classified failure and any dropped-row count; the source/Drive application keeps working. A successful later batch clears the unavailable state.
 - The write queue never exceeds 1,000 records. Overflow drops the oldest uncommitted rows and increases a non-recursive health counter. A generation mismatch drops the stale batch, adopts the committed generation, and refreshes from IndexedDB; it never appends pre-Clear rows after Clear.
 - Cross-tab notifications contain no log message or event fields. If a notification is missed while a tab is suspended, visibility resume reloads the committed count and rows from the database.
@@ -295,6 +304,8 @@ The three legal document sources are authored as static content and emitted to n
 
 ## Alternatives considered
 
+Issue #215 keeps localized lesson prose in authored Markdown, structure and stable IDs in catalog JSON, and executable DSL in complete source files. It rejects prose embedded in Vue or i18n bundles, a second parser, automatic translation, arbitrary expression evaluation, and runtime content fetch so both hosts share deterministic offline data.
+
 - **Intercepting all `console` output:** rejected. Arbitrary console arguments, third-party output, and raw exception stacks cannot meet the allowlist/privacy contract. Instrument explicit application and Drive boundaries with structured events instead.
 - **Putting logs in the existing workspace database:** rejected. A separate database keeps log migrations, retention transactions, and Clear isolated from score/draft storage while the local display preference remains with other per-device settings.
 - **Updating workspace snapshots for every log:** rejected. Log bursts would trigger expensive workspace redraws; a separate service and display-only store isolate these updates.
@@ -311,6 +322,8 @@ The three legal document sources are authored as static content and emitted to n
 - **A Node-only shared PDF implementation in browser code:** rejected. The common API exchanges byte arrays and SVG page inputs, while host bundling is verified independently.
 
 ## Verification strategy
+
+Learning content verification runs deterministic generation twice, read-only stale-output checks, schema/path/reference/link/rights validation, and `packages/core` parser/render/score-sheet/playback checks. Web production and installed-PWA offline tests verify that both hosts bundle the same generated catalog without changing the existing 8 MiB precache limit; VSIX inventory verifies the learning runtime while excluding authored `docs/` content.
 
 - Build and unit-test the shared packages independently. Compare representative SVG pages and PDFs from VS Code and Web using the same Japanese, TAB, chord-diagram, and multi-page fixtures.
 - Browser tests use mocked IndexedDB and Drive APIs for persistence failures, pagination, scope-limited listing, version conflicts, edits during delayed conflict reload/save-as requests, restored-draft status, account separation and reconnect, interrupted moves, and duplicate retry.

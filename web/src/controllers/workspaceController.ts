@@ -1,9 +1,11 @@
 import type { WebWorkspaceController, WorkspaceCommand, WorkspaceContextMenuRequest, WorkspaceHostBindings, WorkspaceViewSnapshot } from '../types/workspace';
 import { configureWorkspaceLogger, type WorkspaceLogger } from '../logging/workspaceLogger';
+import { getLearningCatalog } from '@guitardsl/learning';
+import type { LearningCatalog, ReadonlyDeep } from '@guitardsl/learning';
 
 export type { WebWorkspaceController } from '../types/workspace';
 
-type RuntimeController = Omit<WebWorkspaceController, 'start'> & WorkspaceHostBindings;
+type RuntimeController = Omit<WebWorkspaceController, 'start' | 'getLearningCatalog'> & WorkspaceHostBindings;
 
 const initialSnapshot: Readonly<WorkspaceViewSnapshot> = Object.freeze({
   ready: false,
@@ -39,6 +41,7 @@ export function createWorkspaceController(logger?: WorkspaceLogger): WebWorkspac
   };
 
   const controller: WebWorkspaceController & WorkspaceHostBindings = {
+    getLearningCatalog: (): ReadonlyDeep<LearningCatalog> => getLearningCatalog(),
     snapshot: () => runtime?.snapshot() ?? current,
     subscribe(callback) {
       listeners.add(callback);

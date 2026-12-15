@@ -31,6 +31,6 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "build:client": "node --import tsx ../../scripts/generate-shared-ui-styles.mjs && npm run build:ui-client --workspace @guitardsl/web"
+    "build:client": "npm run generate:learning --prefix ../.. && npm run build:learning --prefix ../.. && node --import tsx ../../scripts/generate-shared-ui-styles.mjs && npm run build:ui-client --workspace @guitardsl/web"
   }
 }

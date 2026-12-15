@@ -1,8 +1,10 @@
 ## トラブルシューティング
 <!-- help-sources: extension:5A -->
+<!-- learn-id: troubleshooting -->
 
 ### 波線と「問題」パネル
 <!-- help-sources: extension:5A syntax:6 syntax:7 syntax:8 syntax:12 syntax:13 syntax:17 syntax:18 -->
+<!-- learn-id: troubleshooting-diagnostics -->
 
 GuitarDSL は入力中にファイルを検査します。
 
@@ -30,6 +32,7 @@ GuitarDSL は入力中にファイルを検査します。
 
 ### プレビューがおかしい・更新されない
 <!-- help-sources: extension:4 -->
+<!-- learn-id: troubleshooting-preview -->
 
 - プレビューは描画できる部分だけを表示します。エラーで無視された行は表示されないので、まず「問題」パネルの内容を直してください。
 - プレビューはアクティブな GuitarDSL エディタに追従します。別のファイルに切り替えると、プレビューも切り替わります。
@@ -37,6 +40,7 @@ GuitarDSL は入力中にファイルを検査します。
 
 ### PDF を保存できない
 <!-- help-sources: extension:3 -->
+<!-- learn-id: troubleshooting-pdf -->
 
 PDF を保存できないときはエラーメッセージを表示し、途中までのファイルは残しません。
 
@@ -47,6 +51,7 @@ PDF は常に現在のプレビュー（カポの一時変更や初心者モー�
 
 ### カポ・初心者モード・移調を適用できない
 <!-- help-sources: extension:4B syntax:4 -->
+<!-- learn-id: troubleshooting-transform -->
 
 変更できない場合は理由が表示されます。主な理由は次のとおりです。
 
@@ -60,6 +65,7 @@ PDF は常に現在のプレビュー（カポの一時変更や初心者モー�
 
 ### ローカル音源の採譜（実験的）
 <!-- help-sources: extension:3 -->
+<!-- learn-id: troubleshooting-transcription -->
 
 - 入力できる WAV ファイルの条件は次のとおりです。MP3・AAC・M4A・FLAC には対応しません。
   - 非圧縮の整数 PCM
@@ -74,5 +80,6 @@ PDF は常に現在のプレビュー（カポの一時変更や初心者モー�
 
 ### 再生について
 <!-- help-sources: syntax:16 -->
+<!-- learn-id: troubleshooting-playback -->
 
 GuitarDSL は楽譜を描画する拡張機能で、演奏（再生）は行いません。テンポ・強弱などのスコアイベントも記譜として表示するだけです。

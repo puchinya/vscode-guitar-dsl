@@ -8452,7 +8452,7 @@ function disposeWorkspaceRuntime(): void {
   progressionAudioLease.dispose();
 }
 
-export const workspaceRuntimeController: Omit<WebWorkspaceController, 'start'> & WorkspaceHostBindings = {
+export const workspaceRuntimeController: Omit<WebWorkspaceController, 'start' | 'getLearningCatalog'> & WorkspaceHostBindings = {
   snapshot: workspaceSnapshot,
   subscribe(callback) {
     workspaceListeners.add(callback);

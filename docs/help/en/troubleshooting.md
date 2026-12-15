@@ -1,8 +1,10 @@
 ## Troubleshooting
 <!-- help-sources: extension:5A -->
+<!-- learn-id: troubleshooting -->
 
 ### Squiggles and the Problems Panel
 <!-- help-sources: extension:5A syntax:6 syntax:7 syntax:8 syntax:12 syntax:13 syntax:17 syntax:18 -->
+<!-- learn-id: troubleshooting-diagnostics -->
 
 GuitarDSL checks your file as you type.
 
@@ -30,6 +32,7 @@ Hover over a squiggle or open the **Problems** panel to read the message. Common
 
 ### The Preview Looks Wrong or Does Not Change
 <!-- help-sources: extension:4 -->
+<!-- learn-id: troubleshooting-preview -->
 
 - The preview draws what it can. Ignored lines (errors) simply do not appear, so fix the problems listed in the Problems panel first.
 - The preview follows the active GuitarDSL editor. If you switched files, the preview switches too.
@@ -37,11 +40,13 @@ Hover over a squiggle or open the **Problems** panel to read the message. Common
 
 ### PDF Export Fails
 <!-- help-sources: extension:3 -->
+<!-- learn-id: troubleshooting-pdf -->
 
 When the PDF cannot be written, an error message is shown and no partial file is left behind. Check that the target folder is writable and that the file is not open in another program. The PDF always matches the current preview, including a temporary capo or Beginner Mode.
 
 ### Capo, Beginner Mode or Transpose Cannot Be Applied
 <!-- help-sources: extension:4B syntax:4 -->
+<!-- learn-id: troubleshooting-transform -->
 
 These tools show a reason when a change is not possible. Common reasons:
 
@@ -55,6 +60,7 @@ Chord definitions that may become unused are reported but never deleted.
 
 ### Local Audio Transcription (Experimental)
 <!-- help-sources: extension:3 -->
+<!-- learn-id: troubleshooting-transcription -->
 
 - The input must be an uncompressed integer PCM WAV file: 16 or 24 bit, mono or stereo, 44.1 or 48 kHz, up to 128 MiB and 15 minutes long. MP3, AAC, M4A and FLAC are not supported.
 - It runs only in desktop VS Code on local files. It does not work in vscode.dev or remote windows.
@@ -64,5 +70,6 @@ Chord definitions that may become unused are reported but never deleted.
 
 ### About Playback
 <!-- help-sources: syntax:16 -->
+<!-- learn-id: troubleshooting-playback -->
 
 GuitarDSL draws scores. It does not play them. Tempo, dynamics and other score events are shown as notation only.
