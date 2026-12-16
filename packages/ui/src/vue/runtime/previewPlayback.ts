@@ -53,6 +53,22 @@ export class PreviewPlaybackController {
     this.publish();
   }
 
+  /** Prepare the existing transport during a user gesture without opening its playback gate. */
+  prepareFromGesture(): void {
+    if (this.disposed || this.pageCacheSuspended) return;
+    try {
+      if (!this.context || this.context.state === 'closed') {
+        const Constructor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!Constructor) return;
+        this.context = new Constructor();
+        this.masterGain = this.context.createGain();
+        this.masterGain.gain.value = 0;
+        this.masterGain.connect(this.context.destination);
+      }
+      if (this.context.state === 'suspended') void this.context.resume().catch(() => {});
+    } catch { /* Playback remains locked if audio is unavailable. */ }
+  }
+
   update(data: PlaybackHtmlData): void {
     if (this.disposed) return;
     this.stop();

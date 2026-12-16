@@ -368,3 +368,5 @@ The production site is deployed from `marketing/dist` by Worker `guitardsl-marke
 ## Learning Center (Issue #216)
 
 The workspace hosts the shared Vue Learning Center as a separate page while preserving the editor and Inspector. URL fragments represent topic navigation and browser history. The host owns local recent IDs and opening independent documents. The UI reads the bundled learning catalog and uses the core renderer and shared playback controller. No remote content is required.
+
+Each browser history entry records its session and position, including repeated topics. Reopening an entry restores that position. Learning playback shares the workspace Preview/Inspector lease, with one center transport and an acknowledged stop before another owner starts. Navigation and closing cancel pending or active learning playback.

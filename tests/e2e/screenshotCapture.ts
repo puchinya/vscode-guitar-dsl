@@ -147,7 +147,7 @@ async function waitForChordTarget(port: number): Promise<DevToolsTarget> {
   throw new Error(`Expected a GuitarDSL Chord Editor webview target; available targets: ${available || '(none)'}`);
 }
 
-async function evaluateChordTarget<T>(target: DevToolsTarget, expression: string): Promise<T> {
+async function evaluateChordTarget<T>(target: DevToolsTarget, expression: string, userGesture = false): Promise<T> {
   const contexts: Array<{ id: number; frameId?: string; isDefault?: boolean }> = [];
   return withDevToolsTarget(target, async send => {
     await send('Runtime.enable');
@@ -166,7 +166,7 @@ async function evaluateChordTarget<T>(target: DevToolsTarget, expression: string
     await new Promise(resolve => setTimeout(resolve, 20));
     const context = contexts.find(item => item.frameId === frameId && item.isDefault);
     if (!context) throw new Error('Could not find the main Chord Editor webview execution context');
-    const response = await send('Runtime.evaluate', { contextId: context.id, expression, returnByValue: true, awaitPromise: true });
+    const response = await send('Runtime.evaluate', { contextId: context.id, expression, returnByValue: true, awaitPromise: true, userGesture });
     if (response.exceptionDetails) {
       const details = response.exceptionDetails as { text?: string; exception?: { description?: string; value?: string } };
       throw new Error(`Chord Editor Webview evaluation raised an exception (${details.exception?.description ?? details.exception?.value ?? details.text ?? 'unknown'})`);
@@ -179,6 +179,19 @@ async function evaluateChordTarget<T>(target: DevToolsTarget, expression: string
       id: context.id, frameId: context.auxData?.frameId, isDefault: context.auxData?.isDefault
     });
   });
+}
+
+/** Evaluates the real Learning Center panel, including its host message transport. */
+export async function evaluateLearningWebview<T>(expression: string): Promise<T> {
+  const port = Number(process.env.GUITARDSL_E2E_CDP_PORT);
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const targets = await getTargets(port);
+    for (const target of targets.filter(item => item.type === 'iframe' && item.url.includes('extensionId=puchinya.vscode-guitar-dsl'))) {
+      if (await targetContainsInspectorDom(target, '.learning-center')) return evaluateChordTarget<T>(target, expression, true);
+    }
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error('Learning Center webview target was not found');
 }
 
 /** Captures the selected VS Code workbench page through its local DevTools target. */
@@ -599,7 +612,7 @@ export async function evaluateInspectorWebview<T>(expression: string): Promise<T
   });
 }
 
-async function targetContainsInspectorDom(target: DevToolsTarget): Promise<boolean> {
+async function targetContainsInspectorDom(target: DevToolsTarget, selector?: string): Promise<boolean> {
   try {
     return await withDevToolsTarget(target, async send => {
       await send('Runtime.enable');
@@ -617,7 +630,7 @@ async function targetContainsInspectorDom(target: DevToolsTarget): Promise<boole
           const contextId = isolated.executionContextId;
           if (typeof contextId !== 'number') continue;
           const result = await send('Runtime.evaluate', { contextId,
-            expression: "!!document.querySelector('#surface-root[data-surface=inspector]') && !!document.getElementById('inspector-context-tabs') && !!document.getElementById('inspector-state')",
+            expression: selector ? `!!document.querySelector(${JSON.stringify(selector)})` : "!!document.querySelector('#surface-root[data-surface=inspector]') && !!document.getElementById('inspector-context-tabs') && !!document.getElementById('inspector-state')",
             returnByValue: true });
           if ((result.result as { value?: unknown } | undefined)?.value === true) return true;
         } catch { /* Check another frame in this webview target. */ }

@@ -4,7 +4,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { activateInspectorControlWithKeyboard, captureInspectorWebviewScreenshot, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateChordWebview, evaluateInspectorWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
+import { activateInspectorControlWithKeyboard, captureInspectorWebviewScreenshot, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateChordWebview, evaluateInspectorWebview, evaluateLearningWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
 import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, getWorkbenchFocusTrace, isDocumentActiveInColumn, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
 import { captureWorkbenchSnapshot, matchesWorkbenchSnapshot, restoreDefaultPreviewPreferencesForIsolatedTest,
   restoreWorkbenchSnapshot, withWorkbenchSnapshotRestored } from './workbenchState';
@@ -12769,6 +12769,84 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
       } finally {
         const tab = findPanel();
         if (tab) await vscode.window.tabGroups.close(tab, true);
+      }
+    });
+  });
+
+  test('Issue #216 Learning Center transports audio, clipboard and independent documents', async function () {
+    this.timeout(120000);
+    await withWorkbenchSnapshotRestored(async () => {
+      const original = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: 'title: Original\n\n| C |' });
+      const originalVersion = original.version;
+      const clipboard = await vscode.env.clipboard.readText();
+      const findPanel = () => vscode.window.tabGroups.all.flatMap(group => group.tabs)
+        .find(tab => tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('guitardsl.learningCenter'));
+      const waitFor = async (expression: string): Promise<boolean> => {
+        for (let i = 0; i < 100; i++) {
+          if (await evaluateLearningWebview<boolean>(expression)) return true;
+          await settle(50);
+        }
+        return false;
+      };
+      try {
+        await vscode.commands.executeCommand('guitardsl.openLearningCenter');
+        assert.ok(await waitFor("!!document.querySelector('.learning-search input')"));
+        await evaluateLearningWebview<void>(`(() => {
+          const input = document.querySelector('.learning-search input');
+          input.value = 'Rhythm and Strokes'; input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        assert.ok(await waitFor(`!!document.querySelector('a[href="#learning/topic/language-rhythm-strokes"]')`));
+        await evaluateLearningWebview<void>(`document.querySelector('a[href="#learning/topic/language-rhythm-strokes"]').click()`);
+        assert.ok(await waitFor(`document.querySelectorAll('.learning-example').length >= 2`));
+        const source = await evaluateLearningWebview<string>(`document.querySelector('.learning-example pre code').textContent`);
+        await evaluateLearningWebview<void>(`(() => {
+          window.__learningAudioProbe = { starts: 0, suspends: 0 };
+          class Param { value = 0; setValueAtTime() {} linearRampToValueAtTime() {} cancelScheduledValues() {} }
+          class Context {
+            state = 'running'; currentTime = 0; destination = {};
+            createGain() { return { gain: new Param(), connect() {}, disconnect() {} }; }
+            createOscillator() { return { frequency: new Param(), connect() {}, disconnect() {},
+              start() { window.__learningAudioProbe.starts++; }, stop() {} }; }
+            resume() { this.state = 'running'; return Promise.resolve(); }
+            suspend() { this.state = 'suspended'; window.__learningAudioProbe.suspends++; return Promise.resolve(); }
+            close() { this.state = 'closed'; return Promise.resolve(); }
+          }
+          Object.defineProperty(window, 'AudioContext', { configurable: true, value: Context });
+          const buttons = document.querySelectorAll('.learning-example')[0].querySelectorAll('button');
+          buttons[2].click();
+        })()`);
+        assert.ok(await waitFor(`window.__learningAudioProbe.starts > 0`), 'real webview schedules audio after host lease');
+        const lease = require('../../extension').progressionAudioLeaseProbe.coordinator;
+        assert.ok(lease.activeRequestId?.startsWith('learning:'));
+        const starts = await evaluateLearningWebview<number>(`window.__learningAudioProbe.starts`);
+        await evaluateLearningWebview<void>(`document.querySelectorAll('.learning-example')[1].querySelectorAll('button')[2].click()`);
+        assert.ok(await waitFor(`window.__learningAudioProbe.suspends > 0 && window.__learningAudioProbe.starts > ${starts}`), 'switch silences the first scheduler before starting the second');
+        await evaluateLearningWebview<void>(`document.querySelectorAll('.learning-example')[1].querySelectorAll('button')[3].click()`);
+        for (let i = 0; i < 100 && lease.activeLeaseId; i++) await settle(50);
+        assert.equal(lease.activeLeaseId, undefined, 'stop releases the host lease');
+        await evaluateLearningWebview<void>(`document.querySelectorAll('.learning-example')[0].querySelectorAll('button')[0].click()`);
+        for (let i = 0; i < 100 && await vscode.env.clipboard.readText() !== source; i++) await settle(50);
+        assert.equal(await vscode.env.clipboard.readText(), source, 'clipboard receives exact source');
+        for (let n = 0; n < 2; n++) {
+          const before = new Set(vscode.workspace.textDocuments.map(d => d.uri.toString()));
+          await evaluateLearningWebview<void>(`document.querySelectorAll('.learning-example')[0].querySelectorAll('button')[1].click()`);
+          let created: vscode.TextDocument | undefined;
+          for (let i = 0; i < 100 && !created; i++) {
+            created = vscode.workspace.textDocuments.find(d => !before.has(d.uri.toString()) && d.getText() === source);
+            if (!created) await settle(50);
+          }
+          assert.ok(created, 'each open creates an independent editable document');
+        }
+        assert.equal(original.version, originalVersion);
+        assert.equal(original.getText(), 'title: Original\n\n| C |');
+        const tab = findPanel(); if (tab) await vscode.window.tabGroups.close(tab, true);
+        await vscode.commands.executeCommand('guitardsl.openLearningCenter');
+        assert.ok(await waitFor(`!!document.querySelector('a[href="#learning/section/recent"]')`));
+        await evaluateLearningWebview<void>(`document.querySelector('a[href="#learning/section/recent"]').click()`);
+        assert.ok(await waitFor(`!!document.querySelector('.learning-content a[href="#learning/topic/language-rhythm-strokes"]')`), 'recent topic persists on reopen');
+      } finally {
+        const tab = findPanel(); if (tab) await vscode.window.tabGroups.close(tab, true);
+        await vscode.env.clipboard.writeText(clipboard);
       }
     });
   });

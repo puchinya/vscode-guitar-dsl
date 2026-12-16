@@ -21,7 +21,8 @@ import type { LetOperation, VisualEditOperation } from './visualEditing/model';
 import { planVisualEdit } from './visualEditing/planners';
 import { StrummingCodeLensProvider, StrummingCodeLensTarget, promptAndApplyStrummingPattern, APPLY_STRUMMING_PATTERN_COMMAND } from './strummingCodeLens';
 import { OPEN_HELP_COMMAND, openGuitarDslHelp } from './help';
-import { OPEN_LEARNING_COMMAND, registerLearningCenter } from './learningCenter';
+import { OPEN_LEARNING_COMMAND, registerLearningCenter, type LearningAudioBridge } from './learningCenter';
+import { isLearningAudioRequest } from '@guitardsl/ui/learningAudioHost';
 import { NEW_FROM_TEMPLATE_COMMAND, OPEN_SAMPLE_COMMAND, newDocumentFromTemplate, openSample } from './onboarding';
 import { registerGuitarDslSidebar } from './sidebar';
 import { registerGuitarDslSidebarNavigation } from './sidebarNavigation';
@@ -200,14 +201,17 @@ export function activate(context: vscode.ExtensionContext) {
   }>();
   const previewUiModeForUri = (uri: string): PreviewUiMode => previewUiModeUri === uri ? previewUiMode : 'normal';
   context.subscriptions.push({ dispose: () => visualEditingHost.dispose() });
+  const learningAudioBridge: LearningAudioBridge = { post: async () => false };
   const audioLeaseCoordinator = new ProgressionAudioLeaseCoordinator({
     hasPreview: () => !!currentPanel,
     lockPreview: async leaseId => currentPanel ? await currentPanel.webview.postMessage({ command: 'progressionAudioLock', leaseId }) : false,
     unlockPreview: leaseId => { void currentPanel?.webview.postMessage({ command: 'progressionAudioUnlock', leaseId }); },
-    startInspector: message => inspector.postProgressionAudioMessage(message),
-    stopInspector: (leaseId, requestId) => inspector.postProgressionAudioMessage({
-      command: 'progressionAudioStop', leaseId, requestId
-    }),
+    startInspector: message => isLearningAudioRequest(message.requestId)
+      ? learningAudioBridge.post({ type: 'audio.start', id: message.candidateId, token: message.requestId.slice(9), leaseId: message.leaseId, requestId: message.requestId })
+      : inspector.postProgressionAudioMessage(message),
+    stopInspector: (leaseId, requestId) => isLearningAudioRequest(requestId)
+      ? learningAudioBridge.post({ type: 'audio.stop', leaseId, requestId })
+      : inspector.postProgressionAudioMessage({ command: 'progressionAudioStop', leaseId, requestId }),
     reportStartError: (requestId, message) => {
       void inspector.postProgressionAudioMessage({ command: 'progressionAudioError', requestId, message });
     }
@@ -1805,7 +1809,7 @@ export function activate(context: vscode.ExtensionContext) {
     strummingCodeLensDisposable,
     applyStrummingDisposable,
     openHelpDisposable,
-    registerLearningCenter(context),
+    registerLearningCenter(context, audioLeaseCoordinator, learningAudioBridge),
     newFromTemplateDisposable,
     openSampleDisposable
   );

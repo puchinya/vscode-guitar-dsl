@@ -196,3 +196,5 @@ Tests exercise current-document identity, Preview and Inspector context replacem
 ## Learning Center (Issue #216)
 
 A VS Code webview hosts the shared Vue Learning Center. The extension owns panel lifetime, recent topic persistence and creation of untitled documents. Messages are restricted to known catalog IDs and actions. The webview uses bundled assets and the existing shared score and playback APIs. The Markdown Help command remains available.
+
+Learning playback uses the host's existing Preview/Inspector audio lease. The center has one playback controller, and the host grants starts only after Preview confirms silence. Switching examples, hiding or disposing the panel, and leaving a topic stop the current transport. Failed or stale requests cannot release a lease without a stop acknowledgement or panel disposal.

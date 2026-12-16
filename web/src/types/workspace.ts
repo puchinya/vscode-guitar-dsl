@@ -174,6 +174,7 @@ export type WorkspaceCommand =
   | { type: 'menu.activate'; itemId: string }
   | { type: 'learning.open' }
   | { type: 'learning.open-example'; id: string }
+  | { type: 'learning.audio'; action: import('@guitardsl/ui/learningAudioHost').LearningAudioAction }
   | { type: 'help.open' }
   | { type: 'diagnostic.activate'; index: number }
   | { type: 'message.dismiss' }

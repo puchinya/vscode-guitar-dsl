@@ -10,6 +10,7 @@ import type { WorkspaceCommand } from '../types/workspace';
 const props = defineProps<{ locale: 'ja' | 'en'; getInvoker: () => HTMLElement | null }>();
 const emit = defineEmits<{ command: [command: WorkspaceCommand] }>();
 const dialog = ref<HTMLDialogElement>();
+const center = ref<InstanceType<typeof LearningCenter>>();
 const open = ref(false);
 const recent = ref<string[]>([]);
 let invoker: HTMLElement | null = null;
@@ -32,9 +33,10 @@ async function show(fromUrl = false) {
   await nextTick();
   if (dialog.value && !dialog.value.open) dialog.value.showModal();
 }
-function close(updateUrl = true) {
+async function close(updateUrl = true) {
   ++opening;
   if (!open.value) return;
+  await center.value?.stopAudio();
   dialog.value?.close();
   open.value = false;
   if (updateUrl && routeFromHash(location.hash)) history.pushState({}, '', previousUrl || location.pathname + location.search);
@@ -57,7 +59,9 @@ async function copySource(source: string) {
   window.dispatchEvent(new CustomEvent('guitardsl-learning-copy-result', { detail: ok }));
 }
 function action(a: LearningAction) {
-  if (a.type === 'recent') {
+  if (a.type === 'audio.request' || a.type === 'audio.cancel' || a.type === 'audio.ack') {
+    emit('command', { type: 'learning.audio', action: a });
+  } else if (a.type === 'recent') {
     recent.value = recentRoutes(a.routes).map(routeKey);
     const snapshot = [...recent.value];
     writes = writes.catch(() => {}).then(() => indexedDb.setValue('settings', key, snapshot));
@@ -65,15 +69,15 @@ function action(a: LearningAction) {
     const example = getLearningCatalog().examples.find(x => x.id === a.id);
     if (example) void copySource(example.source);
   } else if (a.type === 'open' && a.id) {
-    close(); emit('command', { type: 'learning.open-example', id: a.id });
-  } else if (a.type === 'tutorial') { close(); emit('command', { type: 'tutorial.open' }); }
-  else if (a.type === 'help') { close(); emit('command', { type: 'help.open' }); }
-  else if (a.type === 'close') close();
+    void close().then(() => emit('command', { type: 'learning.open-example', id: a.id! }));
+  } else if (a.type === 'tutorial') { void close().then(() => emit('command', { type: 'tutorial.open' })); }
+  else if (a.type === 'help') { void close().then(() => emit('command', { type: 'help.open' })); }
+  else if (a.type === 'close') void close();
 }
 const onOpen = () => { void show(); };
 const onLocation = () => {
   if (routeFromHash(location.hash)) { if (!open.value) void show(true); }
-  else close(false);
+  else void close(false);
 };
 onMounted(() => {
   window.addEventListener('guitardsl-learning-open', onOpen);
@@ -91,7 +95,7 @@ onBeforeUnmount(() => {
 
 <template>
   <dialog v-if="open" ref="dialog" class="web-learning-dialog" :aria-label="locale === 'ja' ? '学習センター' : 'Learning Center'" @cancel.prevent="close()">
-    <LearningCenter :locale="locale" :initial-recent="recent" browser-history @action="action" />
+    <LearningCenter ref="center" :locale="locale" :initial-recent="recent" browser-history @action="action" />
   </dialog>
 </template>
 

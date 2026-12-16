@@ -18,6 +18,7 @@ import type { ProgressionBars, ProgressionCandidate, ProgressionTarget } from '@
 import { planProgressionEdit, type ProgressionEditOperation } from '@guitardsl/core/progressionSourceEdits';
 import { buildPreviewModel, buildProgressionAuditionPlaybackData } from '@guitardsl/ui/previewHtml';
 import { ProgressionAudioLeaseCoordinator, type ProgressionAudioStartMessage } from '@guitardsl/ui/progressionAudioLease';
+import { LearningAudioHost, isLearningAudioRequest } from '@guitardsl/ui/learningAudioHost';
 import type { InspectorTabId, PreviewPreferences } from '@guitardsl/ui/vue/model/protocol';
 import type { PageOrientation, PageSize } from '@guitardsl/pdf';
 import type { DocumentIdentity, DocumentSnapshot, StorageKind } from '@guitardsl/document';
@@ -957,6 +958,7 @@ function sendPreviewProgressionAudioLeaseState(leaseId = progressionAudioLease.a
   return true;
 }
 
+let learningAudio: LearningAudioHost;
 progressionAudioLease = new ProgressionAudioLeaseCoordinator({
   hasPreview: () => Boolean(activeTab() && scoreFrame.contentWindow),
   lockPreview: async leaseId => {
@@ -969,17 +971,26 @@ progressionAudioLease = new ProgressionAudioLeaseCoordinator({
     previewLeaseStateAcknowledged = undefined;
     sendPreviewProgressionAudioLeaseState();
   },
-  startInspector: message => startWebAuditionAudio(message),
+  startInspector: message => isLearningAudioRequest(message.requestId)
+    ? Promise.resolve((window.dispatchEvent(new CustomEvent('guitardsl-learning-audio-message', { detail: {
+      type: 'audio.start', id: message.candidateId, token: message.requestId.slice(9), leaseId: message.leaseId, requestId: message.requestId
+    } })), true)) : startWebAuditionAudio(message),
   stopInspector: (leaseId, requestId) => {
+    if (isLearningAudioRequest(requestId)) return learningAudio.stop(leaseId, requestId);
     stopWebAuditionAudio(leaseId, requestId);
     return Promise.resolve(true);
   },
   reportStartError: requestId => {
+    if (isLearningAudioRequest(requestId)) return;
     audioResumePromises.delete(requestId);
     state.audioStatus = strings().audioUnavailable;
     state.audioCandidateId = undefined;
     renderInspector();
   }
+});
+learningAudio = new LearningAudioHost(progressionAudioLease, async message => {
+  window.dispatchEvent(new CustomEvent('guitardsl-learning-audio-message', { detail: message }));
+  return true;
 });
 
 function strings() { return STRINGS[state.locale]; }
@@ -8110,6 +8121,7 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
     }
     case 'learning.open': window.dispatchEvent(new Event('guitardsl-learning-open')); return;
     case 'learning.open-example': return openLearningExample(command.id);
+    case 'learning.audio': return learningAudio.handle(command.action);
     case 'help.open': return openHelp();
     case 'diagnostic.activate': {
       const diagnostic = workspaceSnapshot().diagnostics[command.index];

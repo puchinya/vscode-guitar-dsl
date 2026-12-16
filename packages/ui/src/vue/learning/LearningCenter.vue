@@ -4,9 +4,18 @@ import { getLearningCatalog, searchLearning, type ReadonlyDeep, type LearningTop
 import { chapterTitle, homeRoute, parseLearningRoute, recentRoutes, routeFromHash, routeKey, searchChapters, type LearningRoute } from './navigation';
 import { safeMarkdown } from './markdown';
 import LearningExample from './LearningExample.vue';
+import { useLearningAudio } from './useLearningAudio';
+import type { LearningAudioAction } from '../../learningAudioHost';
 
 const props = defineProps<{ locale: 'ja' | 'en'; initialRecent?: unknown; browserHistory?: boolean; initialRoute?: string }>();
-const emit = defineEmits<{ action: [action: { type: 'copy' | 'open' | 'recent' | 'tutorial' | 'help' | 'close'; id?: string; routes?: string[] }] }>();
+const emit = defineEmits<{ action: [action: { type: 'copy' | 'open' | 'recent' | 'tutorial' | 'help' | 'close'; id?: string; routes?: string[] } | LearningAudioAction] }>();
+const audio = useLearningAudio(() => props.locale, action => emit('action', action));
+const { playingId, failed: audioFailed } = audio;
+defineExpose({ stopAudio: audio.cancel });
+async function leaveCenter(type: 'close' | 'help' | 'tutorial' | 'open', id?: string) {
+  await audio.cancel();
+  emit('action', { type, id });
+}
 const t = (ja: string, en: string) => props.locale === 'ja' ? ja : en;
 const catalog = getLearningCatalog();
 const initial = (props.browserHistory ? routeFromHash(window.location.hash) : parseLearningRoute(props.initialRoute ?? '')) ?? homeRoute;
@@ -14,6 +23,30 @@ const route = ref<LearningRoute>(initial);
 const recent = ref<LearningRoute[]>(recentRoutes(props.initialRecent));
 const history = ref<LearningRoute[]>([initial]);
 const position = ref(0);
+let browserSession = '';
+type BrowserEntry = { session: string; index: number };
+function restoreBrowserEntry(): boolean {
+  const entry = window.history.state?.guitardslLearning as BrowserEntry | undefined;
+  if (!entry || typeof entry.session !== 'string' || !Number.isSafeInteger(entry.index)) return false;
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem('guitardsl.learning.history.' + entry.session) ?? 'null');
+    if (!Array.isArray(saved)) return false;
+    const routes = saved.map(x => typeof x === 'string' ? parseLearningRoute(x) : undefined);
+    if (routes.some(x => !x) || !routes[entry.index] || routeKey(routes[entry.index]!) !== routeKey(routeFromHash(location.hash) ?? homeRoute)) return false;
+    browserSession = entry.session;
+    history.value = routes as LearningRoute[];
+    position.value = entry.index;
+    return true;
+  } catch { return false; }
+}
+function saveBrowserHistory() {
+  try { sessionStorage.setItem('guitardsl.learning.history.' + browserSession, JSON.stringify(history.value.map(routeKey))); } catch { /* Storage may be unavailable. */ }
+}
+function beginBrowserHistory(r: LearningRoute) {
+  browserSession = crypto.randomUUID();
+  history.value = [r]; position.value = 0; saveBrowserHistory();
+  window.history.replaceState({ ...window.history.state, guitardslLearning: { session: browserSession, index: 0 } }, '');
+}
 const query = ref('');
 const heading = ref<HTMLElement>();
 const sectionLabels: Record<string, [string, string]> = {
@@ -49,22 +82,24 @@ function visit(r: LearningRoute) {
 }
 async function focusHeading() { await nextTick(); heading.value?.focus(); }
 function setRoute(r: LearningRoute) {
+  void audio.cancel();
   route.value = r; query.value = ''; visit(r); void focusHeading();
 }
 function navigate(r: LearningRoute) {
-  if (routeKey(r) === routeKey(route.value)) return;
+  if (routeKey(r) === routeKey(route.value)) { query.value = ''; void focusHeading(); return; }
   history.value = [...history.value.slice(0, position.value + 1), r];
   position.value++;
-  if (props.browserHistory) window.history.pushState({ learning: true }, '', href(r));
+  if (props.browserHistory) {
+    saveBrowserHistory();
+    window.history.pushState({ guitardslLearning: { session: browserSession, index: position.value } }, '', href(r));
+  }
   setRoute(r);
 }
 function onPop() {
   if (!props.browserHistory) return;
   const r = routeFromHash(window.location.hash);
   if (!r) { emit('action', { type: 'close' }); return; }
-  const index = history.value.findIndex(x => routeKey(x) === routeKey(r));
-  if (index >= 0) position.value = index;
-  else { history.value = [...history.value, r]; position.value = history.value.length - 1; }
+  if (!restoreBrowserEntry()) beginBrowserHistory(r);
   setRoute(r);
 }
 function move(delta: number) {
@@ -78,6 +113,7 @@ function onCopyResult(event: Event) {
   status.value = ok ? t('コピーしました', 'Copied') : t('コピーできませんでした', 'Copy failed');
 }
 onMounted(() => {
+  if (props.browserHistory && !restoreBrowserEntry()) beginBrowserHistory(initial);
   visit(initial);
   window.addEventListener('guitardsl-learning-copy-result', onCopyResult);
   if (props.browserHistory) window.addEventListener('popstate', onPop);
@@ -112,9 +148,12 @@ const sectionTopics = computed(() => catalog.topics.filter(x => section.value ==
   : section.value === 'quick-start' ? x.id === 'about-getting-started' : false));
 const bodyHtml = computed(() => topic.value ? safeMarkdown(topic.value.body[props.locale]) : '');
 const status = ref('');
-function exampleAction(action: { type: 'copy' | 'open'; id: string }) {
+function exampleAction(action: { type: 'copy' | 'open' | 'play' | 'stop'; id: string }) {
   status.value = '';
-  emit('action', action);
+  if (action.type === 'play') audio.request(action.id);
+  else if (action.type === 'stop') void audio.cancel();
+  else if (action.type === 'open') void leaveCenter('open', action.id);
+  else emit('action', { type: 'copy', id: action.id });
 }
 const sampleExample = computed(() => catalog.examples.find(x => x.id === sample.value?.exampleId));
 function link(kind: LearningRoute['kind'], id: string): LearningRoute { return { kind, id }; }
@@ -123,9 +162,9 @@ function link(kind: LearningRoute['kind'], id: string): LearningRoute { return {
 <template>
   <main class="learning-center" :aria-label="sectionLabel('home')">
     <header class="learning-header">
-      <button type="button" @click="emit('action', { type: 'close' })">{{ t('閉じる', 'Close') }}</button>
+      <button type="button" @click="leaveCenter('close')">{{ t('閉じる', 'Close') }}</button>
       <h1 ref="heading" tabindex="-1">{{ title }}</h1>
-      <button type="button" @click="emit('action', { type: 'help' })">{{ t('既存のヘルプ', 'Markdown Help') }}</button>
+      <button type="button" @click="leaveCenter('help')">{{ t('既存のヘルプ', 'Markdown Help') }}</button>
     </header>
     <div class="learning-layout">
       <aside class="learning-sidebar">
@@ -175,7 +214,7 @@ function link(kind: LearningRoute['kind'], id: string): LearningRoute { return {
           </template>
           <template v-if="section === 'tutorials' || section === 'quick-start'">
             <ul><li v-for="item in catalog.lessons" :key="item.id"><a :href="href(link('lesson', item.id))" @click.prevent="navigate(link('lesson', item.id))">{{ item.title[locale] }}</a></li></ul>
-            <button v-if="browserHistory" type="button" @click="emit('action', { type: 'tutorial' })">{{ t('チュートリアルを開く', 'Open tutorial') }}</button>
+            <button v-if="browserHistory" type="button" @click="leaveCenter('tutorial')">{{ t('チュートリアルを開く', 'Open tutorial') }}</button>
           </template>
           <ul v-if="section === 'samples'"><li v-for="item in catalog.samples" :key="item.id"><a :href="href(link('sample', item.id))" @click.prevent="navigate(link('sample', item.id))">{{ item.title[locale] }}</a></li></ul>
           <template v-if="section === 'recent'">
@@ -191,10 +230,10 @@ function link(kind: LearningRoute['kind'], id: string): LearningRoute { return {
           </template>
           <p v-if="sample">{{ sample.description[locale] }}</p>
           <LearningExample v-if="example || sampleExample" :key="(example || sampleExample)!.id"
-            :example="(example || sampleExample)!" :locale="locale" @action="exampleAction" />
+            :example="(example || sampleExample)!" :locale="locale" :playing="playingId === (example || sampleExample)!.id" @action="exampleAction" />
           <template v-if="relatedExamples.length">
             <h2>{{ t('関連する例', 'Related examples') }}</h2>
-            <LearningExample v-for="item in relatedExamples" :key="item.id" :example="item" :locale="locale" @action="exampleAction" />
+            <LearningExample v-for="item in relatedExamples" :key="item.id" :example="item" :locale="locale" :playing="playingId === item.id" @action="exampleAction" />
           </template>
           <template v-if="relatedLessons.length">
             <h2>{{ t('関連教材', 'Related lessons') }}</h2>
@@ -202,6 +241,7 @@ function link(kind: LearningRoute['kind'], id: string): LearningRoute { return {
           </template>
         </template>
         <p v-if="status" role="status">{{ status }}</p>
+        <p v-if="audioFailed" role="status">{{ t('再生できません', 'Playback unavailable') }}</p>
       </div>
     </div>
   </main>

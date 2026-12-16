@@ -73,6 +73,8 @@ export class ProgressionAudioLeaseCoordinator {
     return this.active?.leaseId;
   }
 
+  get activeRequestId(): string | undefined { return this.active?.request.requestId; }
+
   get activeSessionUri(): string | undefined {
     return this.active?.request.sessionUri;
   }

@@ -3,13 +3,19 @@ import * as vscode from 'vscode';
 import { getLearningCatalog, resolveLocale } from '@guitardsl/learning';
 import { recentRoutes, routeKey } from '@guitardsl/ui/vue/learning/navigation';
 import { openGuitarDslHelp } from './help';
+import { LearningAudioHost, isLearningAudioRequest, type LearningAudioAction, type LearningAudioMessage } from '@guitardsl/ui/learningAudioHost';
+import type { ProgressionAudioLeaseCoordinator } from './progressionAudioLease';
 
 export const OPEN_LEARNING_COMMAND = 'guitardsl.openLearningCenter';
 const RECENT_KEY = 'guitardsl.learning.recent.v1';
 
 /** The host owns panel lifetime, persistence and all document/clipboard mutations. */
-export function registerLearningCenter(context: vscode.ExtensionContext): vscode.Disposable {
+export interface LearningAudioBridge { post(message: LearningAudioMessage): Promise<boolean> }
+export function registerLearningCenter(context: vscode.ExtensionContext, lease: ProgressionAudioLeaseCoordinator,
+  bridge: LearningAudioBridge): vscode.Disposable {
   let panel: vscode.WebviewPanel | undefined;
+  bridge.post = async message => panel ? await panel.webview.postMessage({ type: 'learningAudio', message }) : false;
+  const audio = new LearningAudioHost(lease, message => bridge.post(message));
   return vscode.commands.registerCommand(OPEN_LEARNING_COMMAND, () => {
     if (panel) { panel.reveal(vscode.ViewColumn.Beside); return; }
     const locale = resolveLocale(vscode.env.language);
@@ -36,6 +42,8 @@ export function registerLearningCenter(context: vscode.ExtensionContext): vscode
       window.addEventListener('message', event => {
         if (event.data?.type === 'learningCopyResult')
           window.dispatchEvent(new CustomEvent('guitardsl-learning-copy-result', { detail: event.data.ok === true }));
+        if (event.data?.type === 'learningAudio')
+          window.dispatchEvent(new CustomEvent('guitardsl-learning-audio-message', { detail: event.data.message }));
       });
       window.GuitarDslUI.mountLearningCenter(document.getElementById('learning-root'), {
         ...options, onAction: action => api.postMessage(action)
@@ -43,7 +51,14 @@ export function registerLearningCenter(context: vscode.ExtensionContext): vscode
     const messages = current.webview.onDidReceiveMessage(async (message: unknown) => {
       if (!message || typeof message !== 'object') return;
       const m = message as Record<string, unknown>;
-      if (m.type === 'recent') {
+      if (m.type === 'audio.request' || m.type === 'audio.cancel' || m.type === 'audio.ack') {
+        if (m.type === 'audio.ack') {
+          const ack = m.message as Record<string, unknown> | undefined;
+          if (!ack || typeof ack.requestId !== 'string' || !isLearningAudioRequest(ack.requestId)
+            || typeof ack.leaseId !== 'string' || !['progressionAudioStarted', 'progressionAudioStopped', 'progressionAudioFailed'].includes(String(ack.command))) return;
+        } else if (m.type === 'audio.request' && (typeof m.id !== 'string' || typeof m.token !== 'string')) return;
+        await audio.handle(m as unknown as LearningAudioAction);
+      } else if (m.type === 'recent') {
         await context.globalState.update(RECENT_KEY, recentRoutes(m.routes).map(routeKey));
       } else if ((m.type === 'copy' || m.type === 'open') && typeof m.id === 'string') {
         const example = getLearningCatalog().examples.find(item => item.id === m.id);
@@ -59,6 +74,12 @@ export function registerLearningCenter(context: vscode.ExtensionContext): vscode
       } else if (m.type === 'help') await openGuitarDslHelp(context.extensionUri, vscode.env.language);
       else if (m.type === 'close') current.dispose();
     });
-    current.onDidDispose(() => { messages.dispose(); if (panel === current) panel = undefined; });
+    current.onDidChangeViewState(event => { if (!event.webviewPanel.visible) void audio.dispose(); });
+    current.onDidDispose(() => {
+      messages.dispose();
+      if (panel === current) panel = undefined;
+      if (isLearningAudioRequest(lease.activeRequestId)) lease.inspectorDisposed();
+      void audio.dispose();
+    });
   });
 }
