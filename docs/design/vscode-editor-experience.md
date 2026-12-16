@@ -192,3 +192,7 @@ No editor switch, Preview reveal, alternate document fallback, or source write i
 ### Verification strategy
 
 Tests exercise current-document identity, Preview and Inspector context replacement, one-Undo edits, stale and duplicate messages, no-op selection, shared command/Webview toggles, draft discard cancellation, progression Stop/lease behavior, and separation from the existing Settings and Progression flows. Real Extension Development Host captures cover Japanese/English, light/dark, Preview widths 421 / 600 / 840 / 1100 CSS px and short heights, Inspector variable states, visible focus, scroll preservation, and comparison with the approved proposal SVGs. Manual screen-reader and non-macOS results are recorded separately.
+
+## Learning Center (Issue #216)
+
+A VS Code webview hosts the shared Vue Learning Center. The extension owns panel lifetime, recent topic persistence and creation of untitled documents. Messages are restricted to known catalog IDs and actions. The webview uses bundled assets and the existing shared score and playback APIs. The Markdown Help command remains available.

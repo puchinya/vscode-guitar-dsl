@@ -6,6 +6,13 @@
 - **最終更新日**: 2026-12-13
 - **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。Issue #203 / [PR #207](https://github.com/puchinya/vscode-guitar-dsl/pull/207) は `main` へマージ済みで、Issue #203はclosed。[Issue #208 / PR #209](https://github.com/puchinya/vscode-guitar-dsl/pull/209) はreview #7453631370 のPreview/Guideとreview #7455885100 のInspector ACK/audio E2E指摘に対応し、capture-enabled音声E2E 6/6、current-HEAD self-review、Required Checksを通過。PRはreview中で、mergeは行わない。Issue #210 / [PR #211](https://github.com/puchinya/vscode-guitar-dsl/pull/211) はreview #7591968143 のP1/P2に加え、再レビュー #7623195118/#7637304094 の安定GET retry境界P2を修正。ローカル最終hookはPASSし、GitHub CIとself-reviewの最新状態はPR本文に記録する。Draftを維持し、mergeしない。[Issue #212 / PR #213](https://github.com/puchinya/vscode-guitar-dsl/pull/213) は非Draftでreview中。review #7663198642 の追加指摘と再レビュー #7664513492 を反映し、現HEADの自己レビューとRequired Checksを更新する。mergeしない。
 
+## Issue #216: Learning Center
+
+- **状態**: 共通 Vue の学習センター、19章の目次、ローカル検索、深いリンク、履歴、例の表示・試聴・コピー・独立文書作成を実装。Web と VS Code はホスト側で履歴と文書を管理する。
+- **教材**: #215 の既存 Help・例・サンプルを使用。全構文の詳細な日英解説、正常・誤り例と修正の網羅は別コンテンツ PR 待ち。未提供項目には未収録を表示し、全構文受入は未検証。
+- **画面証拠**: [Web](evidence/issue-216/web-learning-rhythm.png)、[Web 楽譜](evidence/issue-216/web-learning-score.png)、[VS Code](evidence/issue-216/vscode-learning-center.png)。
+- **検証**: Web Chromium / WebKit の学習導線・検索・履歴・描画・焦点復帰・既存 Help fallback、VS Code パネル再利用、production PWA の focused E2E が PASS。Help / AI / learning / legal、ビルドと VS Code パッケージ作成も PASS。全体テストは既存の VS Code Pickup reset と WebKit Google Drive reconciliation のテストでそれぞれ失敗。失敗原因は未確定で、基準ブランチの個別実行は PASS。全体ゲートは未通過として PR に記録する。
+
 ## Issue #212: Inspectorのプロパティ、パターン、変換、コード進行、分析
 
 - **状態**: 承認済みImplementation Contract comment `7648096236`（SHA-256 `1e17c8982830abe106dfb4cfe4f5d461d9bac7f318952b74543937adf93d2948`、15,499 bytes）に基づく。branch `feature/212-inspector-reorganization`、Milestone #1、対象バージョン `0.1.0`。[PR #213](https://github.com/puchinya/vscode-guitar-dsl/pull/213)は非Draft・openで、Issueは`phase:review`。レビュー comment `7663198642` の3指摘を修正し、再レビュー `7664513492` は追加指摘なし。current-HEADの自己レビューと必須CIを更新する。マージは行わない。

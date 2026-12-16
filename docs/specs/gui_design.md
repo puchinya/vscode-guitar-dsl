@@ -424,3 +424,8 @@ The Developer Log view uses the existing bottom panel width and a compact filter
 ## Verification strategy
 
 画面仕様の図は SVG として XML 解析でき、`image` 要素やスクリーンショット画像の埋め込みを含まないことを確認する。SVG は各ファイルに記載した寸法でベクターレンダラーを使って出力する。実装画面は概念図と区別して、Issue #172 の受入条件にあるサイズ・ロケール・テーマで撮影し、同じ状態の DOM rectangle とともに記録する。Markdown の参照先と仕様書メタデータは `python3 -m agent_workflow validate-docs --issue 172` で検証する。
+
+
+## Learning Center (Issue #216)
+
+The Learning Center has a section navigation, search, breadcrumb and content area. On narrow screens navigation stacks above the content. Search results link directly to their topic, lesson or sample. The content area presents related material and applicable example actions. Returning from the page restores focus to the invoking control.

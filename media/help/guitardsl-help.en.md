@@ -571,6 +571,7 @@ Run these from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`). This list i
 | GuitarDSL: Transcribe Local Audio (Experimental) | `guitardsl.transcribeAudio` |
 | GuitarDSL: Change Accompaniment Pattern (Strumming / Arpeggio) | `guitardsl.applyStrummingPattern` |
 | GuitarDSL: Open Help | `guitardsl.openHelp` |
+| GuitarDSL: Open Learning Center | `guitardsl.openLearningCenter` |
 | GuitarDSL: New from Template | `guitardsl.newDocumentFromTemplate` |
 | GuitarDSL: Open Sample | `guitardsl.openSample` |
 | GuitarDSL: Play / Pause Preview Playback | `guitardsl.playback.togglePlayPause` |

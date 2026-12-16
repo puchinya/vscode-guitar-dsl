@@ -2486,8 +2486,11 @@ test('Welcome Links open the existing Help flow and preserve the active locale i
   await page.goto('/?welcome=1');
   const englishLinks = await assertWelcomeLinks(page, 'en');
   const source = await readEditorSource(page);
-  const popupPromise = page.waitForEvent('popup');
   await englishLinks.getByRole('button', { name: 'Help', exact: true }).click();
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await expect(center).toBeVisible();
+  const popupPromise = page.waitForEvent('popup');
+  await center.getByRole('button', { name: 'Markdown Help' }).click();
   const helpWindow = await popupPromise;
   await expect(helpWindow.locator('h1')).toContainText('GuitarDSL Help');
   await expect(helpWindow.locator('nav a')).toHaveCount(5);
@@ -5461,8 +5464,11 @@ test('temporarily collapses side panels on narrow viewports without changing man
 
 test('opens Help, Settings, and host-owned context menus from workspace surfaces', async ({ page }) => {
   await page.goto('/');
-  const popupPromise = page.waitForEvent('popup');
   await page.getByRole('button', { name: 'Help' }).click();
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await expect(center).toBeVisible();
+  const popupPromise = page.waitForEvent('popup');
+  await center.getByRole('button', { name: 'Markdown Help' }).click();
   const helpWindow = await popupPromise;
   await expect(helpWindow.locator('h1')).toContainText('GuitarDSL Help');
   await expect(helpWindow.locator('nav a')).toHaveCount(5);
@@ -5516,7 +5522,7 @@ test('captures the Help menu in both locales, themes, and desktop viewports', as
         await page.locator('#menu-help-trigger').click();
         const menu = page.locator('#help-menu');
         await expect(menu).toBeVisible();
-        await expect(menu.getByRole('menuitem')).toHaveCount(9);
+        await expect(menu.getByRole('menuitem')).toHaveCount(10);
         await page.screenshot({
           path: testInfo.outputPath(`help-menu-${locale}-${theme}-${viewport.width}x${viewport.height}.png`)
         });
@@ -5527,7 +5533,7 @@ test('captures the Help menu in both locales, themes, and desktop viewports', as
   }
 });
 
-test('Help menu keeps its nine ordered actions, safe links, and versioned About dialog', async ({ page }) => {
+test('Help menu keeps its ordered actions, safe links, and versioned About dialog', async ({ page }) => {
   await page.goto('/');
   await waitForWorkspaceReady(page);
   const trigger = page.locator('#menu-help-trigger');
@@ -5535,7 +5541,7 @@ test('Help menu keeps its nine ordered actions, safe links, and versioned About 
   const menu = page.locator('#help-menu');
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitem')).toHaveText([
-    'Welcome', 'Tutorial', 'Product introduction', 'Help', 'Source code (GitHub)',
+    'Welcome', 'Tutorial', 'Product introduction', 'Learning Center', 'Help', 'Source code (GitHub)',
     'Licenses', 'Privacy Policy', 'Terms of Service', 'About GuitarDSL'
   ]);
   await expect(menu.getByRole('separator')).toHaveCount(2);
@@ -5642,6 +5648,8 @@ test('blocked Help popups expose a usable same-origin tab link', async ({ page }
   await page.addInitScript(() => { Object.defineProperty(window, 'open', { configurable: true, value: () => null }); });
   await page.goto('/');
   await page.getByRole('button', { name: 'Help' }).click();
+  await expect(page.getByRole('dialog', { name: 'Learning Center' })).toBeVisible();
+  await page.getByRole('button', { name: 'Markdown Help' }).click();
   await expect(page.locator('#help-dialog')).toBeVisible();
   await expect(page.locator('#help-popup-note')).toBeVisible();
   const link = page.getByRole('link', { name: 'Open Help in a new tab' });
@@ -5655,6 +5663,7 @@ test('blocked Help popups expose a usable same-origin tab link', async ({ page }
   await page.getByRole('menuitemradio', { name: 'Language: 日本語' }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
   await page.locator('#help-button').click();
+  await page.getByRole('button', { name: '既存のヘルプ' }).click();
   await expect(page.locator('#help-dialog')).toBeVisible();
   await expect(page.locator('#help-title')).toHaveText('ヘルプ');
   await expect(page.locator('#help-direct-link')).toHaveText('ヘルプを新しいタブで開く');
@@ -11629,3 +11638,49 @@ test('dedicated log IndexedDB trims 10,001 and 100,001 rows and makes Clear win 
   expect(['committed', 'stale']).toContain(result.race.appendKind);
 });
 
+
+
+test('Learning Center searches, links, renders examples and restores focus', async ({ page }) => {
+  await page.goto('/');
+  const help = page.locator('#help-button');
+  await help.click();
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await expect(center).toBeVisible();
+  await center.getByRole('navigation', { name: 'Learning navigation' }).getByRole('link', { name: 'Syntax Reference' }).click();
+  await expect(center.locator('ol > li')).toHaveCount(19);
+  await center.getByRole('link', { name: 'Guitar Tablature' }).click();
+  await expect(page).toHaveURL(/#learning\/chapter\/19$/);
+  await expect(center.getByRole('heading', { name: '19. Guitar Tablature' })).toBeVisible();
+  await center.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/#learning\/section\/syntax$/);
+  await center.getByRole('button', { name: 'Forward', exact: true }).click();
+  await expect(page).toHaveURL(/#learning\/chapter\/19$/);
+  await center.getByRole('searchbox').fill('stroke');
+  await expect(center.getByRole('status').first()).toContainText('results');
+  await center.getByRole('searchbox').fill('no-such-learning-term-xyz');
+  await expect(center.getByText('No results found.')).toBeVisible();
+  await center.getByRole('searchbox').fill('');
+  await center.getByRole('link', { name: 'Samples', exact: true }).click();
+  await center.locator('.learning-content li a').first().click();
+  await expect(center.locator('.learning-score svg').first()).toBeVisible();
+  await expect(center.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(help).toBeFocused();
+  await page.goto('/#learning/chapter/19');
+  await expect(page.getByRole('heading', { name: '19. Guitar Tablature' })).toBeVisible();
+});
+
+
+test('Learning Center visual evidence', async ({ page, browserName }) => {
+  test.skip(process.env.GUITARDSL_E2E_216_CAPTURE !== '1' || browserName !== 'chromium');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#learning/topic/language-rhythm-strokes');
+  await expect(page.getByRole('heading', { name: 'Rhythm and Strokes' })).toBeVisible();
+  await expect(page.locator('.learning-score svg').first()).toBeVisible();
+  const dir = resolve('..', 'docs/status/evidence/issue-216');
+  await mkdir(dir, { recursive: true });
+  await page.screenshot({ path: resolve(dir, 'web-learning-rhythm.png') });
+  await page.goto('/#learning/example/stroke-basics-solution');
+  await expect(page.locator('.learning-score svg').first()).toBeVisible();
+  await page.screenshot({ path: resolve(dir, 'web-learning-score.png') });
+});

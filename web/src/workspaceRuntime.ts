@@ -1,3 +1,4 @@
+import { getLearningCatalog } from '@guitardsl/learning';
 import { parseGuitarDsl, type ParsedScore } from '@guitardsl/core/compiler';
 import { buildScoreAnalysis } from '@guitardsl/core/scoreAnalysis';
 import { buildScoreProperties, planScorePropertyEdit, SCORE_PROPERTY_DEFINITIONS, type ScorePropertyEditRequest } from '@guitardsl/core/scoreProperties';
@@ -4658,6 +4659,19 @@ async function deleteLocal(tab: OpenTab): Promise<void> {
   } catch (error) { showMessage(shortError(error), 'error'); }
 }
 
+async function openLearningExample(id: string): Promise<void> {
+  const example = getLearningCatalog().examples.find(item => item.id === id);
+  if (!example) return;
+  const generation = workspaceOperationGeneration;
+  try {
+    const row = await indexedDb.createLocal('Learning ' + example.id + '.guitardsl', example.source);
+    if (!workspaceOperationIsCurrent(generation)) { deferredExplorerRefresh = true; return; }
+    await openDocument(row, row.source);
+  } catch (error) {
+    if (workspaceOperationIsCurrent(generation)) showMessage(shortError(error), 'error');
+  }
+}
+
 async function createNewScore(): Promise<void> {
   const operationGeneration = workspaceOperationGeneration;
   const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration);
@@ -6726,7 +6740,7 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
       handlePreviewMessage({ command: 'savePdf', pageSize: tab.pageSize, orientation: tab.orientation, ...identity }, postToFrame);
       return;
     }
-    if (action.command === 'preview.openHelp') { openHelp(); return; }
+    if (action.command === 'preview.openHelp') { window.dispatchEvent(new Event('guitardsl-learning-open')); return; }
     if (action.command === 'preview.editChord' && typeof payload.key === 'string') {
       handlePreviewMessage({ command: 'editChord', key: payload.key, ...identity }, postToFrame);
       return;
@@ -7647,6 +7661,7 @@ function openHelpMenu(): void {
     { label: t.menuWelcome, run: showWelcome },
     { label: t.menuTutorial, run: openTutorial },
     { label: t.menuProductIntro, href: __PRODUCT_INTRO_URL__ },
+    { label: state.locale === 'ja' ? '学習センター' : 'Learning Center', run: () => { window.dispatchEvent(new Event('guitardsl-learning-open')); } },
     { label: t.help, run: openHelp },
     { label: t.menuSource, href: 'https://github.com/puchinya/vscode-guitar-dsl' },
     { label: '', separator: true },
@@ -8093,6 +8108,8 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       } catch (error) { showMessage(shortError(error), 'error'); }
       return;
     }
+    case 'learning.open': window.dispatchEvent(new Event('guitardsl-learning-open')); return;
+    case 'learning.open-example': return openLearningExample(command.id);
     case 'help.open': return openHelp();
     case 'diagnostic.activate': {
       const diagnostic = workspaceSnapshot().diagnostics[command.index];

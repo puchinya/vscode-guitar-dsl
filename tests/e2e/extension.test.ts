@@ -12749,4 +12749,28 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
     assert.ok(caught instanceof Error && caught.message.includes('intentional E2E cleanup probe'), 'the original assertion failure remains observable');
     assert.strictEqual(await matchesWorkbenchSnapshot(initial), true, 'tabs, groups, width, visibility, theme, Preview, and focus return to their initial state');
   });
+
+  test('Issue #216 Learning Center opens without modifying documents', async function () {
+    this.timeout(120000);
+    await withWorkbenchSnapshotRestored(async () => {
+      await vscode.commands.executeCommand('guitardsl.openLearningCenter');
+      const findPanel = () => vscode.window.tabGroups.all.flatMap(group => group.tabs)
+        .find(tab => tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('guitardsl.learningCenter'));
+      for (let attempt = 0; attempt < 100 && !findPanel(); attempt++) await settle(50);
+      try {
+        assert.ok(findPanel(), 'Learning Center webview opens');
+        await vscode.commands.executeCommand('guitardsl.openLearningCenter');
+        assert.equal(vscode.window.tabGroups.all.flatMap(group => group.tabs)
+          .filter(tab => tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('guitardsl.learningCenter')).length, 1);
+        if (process.env.GUITARDSL_E2E_CAPTURE_216 === '1') {
+          await settle(1500);
+          await captureWorkbenchScreenshot('vscode-learning-center.png', 216, 1440);
+        }
+      } finally {
+        const tab = findPanel();
+        if (tab) await vscode.window.tabGroups.close(tab, true);
+      }
+    });
+  });
+
 });

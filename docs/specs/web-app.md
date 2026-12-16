@@ -286,3 +286,10 @@ The pages use the approved light visual design in both light and dark operating-
 - Test Logger redaction and boundaries, queue/flush behavior, line length, IndexedDB failures, queue overflow, exact retention after 10,001 and 100,000 records, concurrent multi-tab writes, and Clear races.
 - Use fixtures—not live user accounts—to cover Drive success/failure, OAuth cancellation, save conflict/retry, stale-session rejection, and secret removal from IndexedDB, display, copy, and export. Verify committed-log recovery after reload/restart/PWA update and the filters, scrolling, copy, export, count, and Clear behaviors.
 - Preserve Problems behavior, layout, splitter interaction, keyboard accessibility, Japanese/English, and Light/Dark presentation. Run Web unit/browser checks for Chromium and WebKit plus the existing Safari smoke where available. Record unsupported or unrun browser/OS coverage as NOT RUN.
+
+
+## 14. Learning Center (Issue #216)
+
+Welcome, Help and the help control open a standalone Learning Center page. It provides quick start, tutorials, syntax reference, samples, user guide, troubleshooting and recent learning navigation. Local search accepts Japanese and English terms, syntax symbols and aliases. Topic links support browser history and direct navigation. The existing Help popup remains available, with a direct link and in-page fallback when blocked.
+
+Examples use the shared score renderer and playback controller. Copy and open actions never modify an existing document. The page supports narrow layouts, light and dark themes, keyboard focus and screen-reader announcements. Recent topic IDs are stored locally. Legal and product links retain their existing destinations. All catalog data is bundled for offline use.

@@ -109,6 +109,10 @@
         "title": "%command.openHelp.title%"
       },
       {
+        "command": "guitardsl.openLearningCenter",
+        "title": "%command.openLearningCenter.title%"
+      },
+      {
         "command": "guitardsl.newDocumentFromTemplate",
         "title": "%command.newDocumentFromTemplate.title%"
       },

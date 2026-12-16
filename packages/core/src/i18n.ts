@@ -258,6 +258,7 @@ export interface Messages {
   sidebarExportPdf: string;
   sidebarExportGuitarPro: string;
   sidebarOpenGuitarDslHelp: string;
+  sidebarOpenLearningCenter: string;
   sidebarTranscribeAudio: string;
   inspectorHeading: string;
   inspectorRegionLabel: string;
@@ -609,6 +610,7 @@ export const MESSAGES_JA: Messages = {
   sidebarExportPdf: 'PDF に書き出す',
   sidebarExportGuitarPro: 'Guitar Pro 7 に書き出す',
   sidebarOpenGuitarDslHelp: 'GuitarDSL ヘルプを見る',
+  sidebarOpenLearningCenter: '学習センター',
   sidebarTranscribeAudio: 'ローカルWAVから採譜（実験的）',
   inspectorHeading: 'GuitarDSL Inspector',
   inspectorRegionLabel: 'GuitarDSL Inspector',
@@ -1004,6 +1006,7 @@ export const MESSAGES_EN: Messages = {
   sidebarExportPdf: 'Export PDF',
   sidebarExportGuitarPro: 'Export Guitar Pro 7',
   sidebarOpenGuitarDslHelp: 'Open GuitarDSL Help',
+  sidebarOpenLearningCenter: 'Learning Center',
   sidebarTranscribeAudio: 'Transcribe Local WAV (Experimental)',
   inspectorHeading: 'GuitarDSL Inspector',
   inspectorRegionLabel: 'GuitarDSL Inspector',

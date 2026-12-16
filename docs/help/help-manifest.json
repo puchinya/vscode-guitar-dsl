@@ -876,7 +876,7 @@
       "source": "extension",
       "section": "3",
       "helpPage": "features",
-      "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+      "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
     },
     {
       "source": "extension",
@@ -1018,6 +1018,16 @@
       "source": "web",
       "section": "10",
       "reason": "Verification procedures are developer-facing."
+    },
+    {
+      "source": "extension",
+      "section": "9",
+      "reason": "The Learning Center provides its own local navigation to the existing reviewed Help and learning catalog."
+    },
+    {
+      "source": "web",
+      "section": "14",
+      "reason": "The standalone Learning Center exposes its own navigation to the reviewed Help and learning catalog."
     }
   ]
 }

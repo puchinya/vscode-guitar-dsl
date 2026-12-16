@@ -78,7 +78,10 @@ export class GuitarDslSidebarProvider implements vscode.TreeDataProvider<GuitarD
           cmd(m.sidebarExportGuitarPro, 'guitardsl.navigation.exportGuitarProActive', 'music')
         ];
       case 'help':
-        return [cmd(m.sidebarOpenGuitarDslHelp, 'guitardsl.openHelp', 'question')];
+        return [
+          cmd(m.sidebarOpenLearningCenter, 'guitardsl.openLearningCenter', 'book'),
+          cmd(m.sidebarOpenGuitarDslHelp, 'guitardsl.openHelp', 'question')
+        ];
     }
   }
 

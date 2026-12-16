@@ -21,6 +21,7 @@ import type { LetOperation, VisualEditOperation } from './visualEditing/model';
 import { planVisualEdit } from './visualEditing/planners';
 import { StrummingCodeLensProvider, StrummingCodeLensTarget, promptAndApplyStrummingPattern, APPLY_STRUMMING_PATTERN_COMMAND } from './strummingCodeLens';
 import { OPEN_HELP_COMMAND, openGuitarDslHelp } from './help';
+import { OPEN_LEARNING_COMMAND, registerLearningCenter } from './learningCenter';
 import { NEW_FROM_TEMPLATE_COMMAND, OPEN_SAMPLE_COMMAND, newDocumentFromTemplate, openSample } from './onboarding';
 import { registerGuitarDslSidebar } from './sidebar';
 import { registerGuitarDslSidebarNavigation } from './sidebarNavigation';
@@ -1324,7 +1325,7 @@ export function activate(context: vscode.ExtensionContext) {
             }
           } else if (message.command === 'openHelp') {
             pendingPreviewFocusRestore = undefined;
-            await vscode.commands.executeCommand(OPEN_HELP_COMMAND);
+            await vscode.commands.executeCommand(OPEN_LEARNING_COMMAND);
           } else if (message.command === 'layoutChanged') {
             const activeDoc = lastActiveGuitarDslDoc;
             if (!activeDoc
@@ -1804,6 +1805,7 @@ export function activate(context: vscode.ExtensionContext) {
     strummingCodeLensDisposable,
     applyStrummingDisposable,
     openHelpDisposable,
+    registerLearningCenter(context),
     newFromTemplateDisposable,
     openSampleDisposable
   );

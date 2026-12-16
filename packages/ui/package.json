@@ -5,7 +5,11 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "typesVersions": {
-    "*": { "*": ["dist/*.d.ts"] }
+    "*": {
+      "*": [
+        "dist/*.d.ts"
+      ]
+    }
   },
   "exports": {
     ".": {
@@ -22,6 +26,8 @@
   "dependencies": {
     "@guitardsl/core": "0.1.0",
     "@guitardsl/document": "0.1.0",
+    "@guitardsl/learning": "^0.1.0",
+    "marked": "^15.0.12",
     "vue": "^3.5.45"
   },
   "devDependencies": {
