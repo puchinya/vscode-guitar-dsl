@@ -37,11 +37,11 @@ jobs:
       - name: Verify Web app build output
         run: test -f web/dist/index.html
       - name: Verify production Help link target and isolation
-        run: npm run test:e2e --workspace web -- --project=chromium --grep "Help menu keeps its nine ordered actions"
+        run: npm run test:e2e --workspace web -- --project=chromium --grep "Help menu keeps its ordered actions"
         env:
           VITE_GUITARDSL_PRODUCT_INTRO_URL: https://www.guitardsl.app/
       - name: Verify development Help link target and isolation
-        run: npm run test:e2e --workspace web -- --project=chromium --grep "Help menu keeps its nine ordered actions"
+        run: npm run test:e2e --workspace web -- --project=chromium --grep "Help menu keeps its ordered actions"
         env:
           VITE_GUITARDSL_PRODUCT_INTRO_URL: https://wwwdev.guitardsl.app/
       - name: Build and verify development product introduction
@@ -82,7 +82,7 @@ jobs:
           VITE_GOOGLE_API_KEY: ${{ vars.VITE_GOOGLE_API_KEY }}
           VITE_GOOGLE_APP_ID: ${{ vars.VITE_GOOGLE_APP_ID }}
       - name: Verify development Help link target and isolation
-        run: npm run test:e2e --workspace web -- --project=chromium --grep "Help menu keeps its nine ordered actions"
+        run: npm run test:e2e --workspace web -- --project=chromium --grep "Help menu keeps its ordered actions"
         env:
           VITE_GUITARDSL_PRODUCT_INTRO_URL: https://wwwdev.guitardsl.app/
       - name: Verify build output
@@ -154,7 +154,7 @@ jobs:
           VITE_GOOGLE_API_KEY: ${{ vars.VITE_GOOGLE_API_KEY }}
           VITE_GOOGLE_APP_ID: ${{ vars.VITE_GOOGLE_APP_ID }}
       - name: Verify production Help link target and isolation
-        run: npm run test:e2e --workspace web -- --project=chromium --grep "Help menu keeps its nine ordered actions"
+        run: npm run test:e2e --workspace web -- --project=chromium --grep "Help menu keeps its ordered actions"
         env:
           VITE_GUITARDSL_PRODUCT_INTRO_URL: https://www.guitardsl.app/
       - name: Verify build output
