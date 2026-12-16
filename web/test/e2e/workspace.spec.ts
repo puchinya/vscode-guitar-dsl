@@ -10325,6 +10325,11 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
   await expect(page.locator('#property-default-feel')).toContainText('straight');
 
   await title.fill('After');
+  await page.evaluate(async () => {
+    window.dispatchEvent(new Event('offline'));
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+  await expect(title).toHaveValue('After');
   await title.press('Tab');
   const changed = initial.replace('title: Before', 'title: After');
   await expectEditorSource(page, changed);
