@@ -11767,6 +11767,7 @@ test('Learning audio fails closed when Inspector stop acknowledgement is withhel
 test('Learning audio keeps the latest rapid intent and stops on topic navigation', async ({ page }) => {
   await installFakeAudio(page);
   await page.goto('/#learning/topic/language-rhythm-strokes');
+  await waitForInitialPreviewToSettle(page);
   const center = page.getByRole('dialog', { name: 'Learning Center' });
   await expect(center.getByRole('region', { name: 'Stroke Practice Starter' })).toBeVisible();
   await center.locator('.learning-example').evaluateAll(examples => {
