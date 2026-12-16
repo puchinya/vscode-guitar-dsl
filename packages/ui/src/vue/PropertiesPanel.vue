@@ -24,7 +24,7 @@ const fieldsByGroup = computed(() => ({
   fonts: properties.value.filter(item => item.id.startsWith('style_'))
 }));
 const sectionLabels: Record<string, string> = { song: 'propertySong', music: 'propertyMusic', layout: 'propertyLayout', fonts: 'propertyFonts', file: 'propertyFile' };
-watch(() => [props.identity.documentUri, props.identity.documentVersion] as const, () => {
+watch([() => props.identity.documentUri, () => props.identity.documentVersion], () => {
   discardDrafts();
 }, { flush: 'sync' });
 function value(item: InspectorPropertySnapshot): string {

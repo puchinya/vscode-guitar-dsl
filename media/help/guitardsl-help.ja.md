@@ -638,6 +638,7 @@ GuitarDSL は楽譜を描画する拡張機能で、演奏（再生）は行い�
 | GuitarDSL: ローカル音源から採譜（実験的） | `guitardsl.transcribeAudio` |
 | GuitarDSL: 伴奏パターンを変更（ストローク／アルペジオ） | `guitardsl.applyStrummingPattern` |
 | GuitarDSL: ヘルプを開く | `guitardsl.openHelp` |
+| GuitarDSL: 学習センターを開く | `guitardsl.openLearningCenter` |
 | GuitarDSL: テンプレートから新規作成 | `guitardsl.newDocumentFromTemplate` |
 | GuitarDSL: サンプルを開く | `guitardsl.openSample` |
 | GuitarDSL: プレビュー再生を再生 / 一時停止 | `guitardsl.playback.togglePlayPause` |

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 import { storeToRefs } from 'pinia';
 import HeaderBar from './components/HeaderBar.vue';
+import WebLearningCenter from './components/WebLearningCenter.vue';
 import WorkspaceShell from './components/WorkspaceShell.vue';
 import Snackbar from './components/Snackbar.vue';
 import MenuLayer from './components/MenuLayer.vue';
@@ -31,6 +32,14 @@ const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
 const systemDark = ref(systemTheme.matches);
 const updateSystemTheme = (event: MediaQueryListEvent) => { systemDark.value = event.matches; };
 systemTheme.addEventListener('change', updateSystemTheme);
+let learningInvoker: HTMLElement | null = null;
+function captureLearningInvoker(event: MouseEvent): void {
+  const target = event.target instanceof Element ? event.target.closest<HTMLElement>('button, a') : null;
+  if (!target || target.closest('.web-learning-dialog')) return;
+  learningInvoker = target.closest('[role=menu]') ? document.getElementById('menu-help-trigger') : target;
+  queueMicrotask(() => { learningInvoker = null; });
+}
+const getLearningInvoker = () => learningInvoker;
 let disposed = false;
 const disposeController = () => {
   if (disposed) return;
@@ -97,8 +106,9 @@ function closeAbout(): void {
 </script>
 
 <template>
-  <main class="app-shell" :data-theme="theme" :aria-busy="!snapshot.ready" aria-label="GuitarDSL">
+  <main @click.capture="captureLearningInvoker" class="app-shell" :data-theme="theme" :aria-busy="!snapshot.ready" aria-label="GuitarDSL">
     <div class="icon-sprite" aria-hidden="true" v-html="iconSprite"></div>
+    <WebLearningCenter :get-invoker="getLearningInvoker" :locale="snapshot.locale" @command="dispatch" />
     <HeaderBar ref="headerBar" @command="dispatch" />
     <WorkspaceShell :snapshot="snapshot" :controller="controller" :developer-logs="developerLogs" @command="dispatch" />
     <Snackbar :message="snapshot.message" @dismiss="dispatch({ type: 'message.dismiss' })" />

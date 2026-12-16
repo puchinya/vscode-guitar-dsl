@@ -2486,8 +2486,11 @@ test('Welcome Links open the existing Help flow and preserve the active locale i
   await page.goto('/?welcome=1');
   const englishLinks = await assertWelcomeLinks(page, 'en');
   const source = await readEditorSource(page);
-  const popupPromise = page.waitForEvent('popup');
   await englishLinks.getByRole('button', { name: 'Help', exact: true }).click();
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await expect(center).toBeVisible();
+  const popupPromise = page.waitForEvent('popup');
+  await center.getByRole('button', { name: 'Markdown Help' }).click();
   const helpWindow = await popupPromise;
   await expect(helpWindow.locator('h1')).toContainText('GuitarDSL Help');
   await expect(helpWindow.locator('nav a')).toHaveCount(5);
@@ -4295,6 +4298,7 @@ async function installFakeAudio(page: Page): Promise<void> {
       resume(): Promise<void> { this.state = 'running'; return Promise.resolve(); }
       suspend(): Promise<void> {
         const target = window as Window & {
+          __guitarDslFailAudioSuspend?: boolean;
           __guitarDslHoldAudioSuspend?: boolean;
           __guitarDslAudioSuspendPending?: boolean;
           __guitarDslAudioSuspendCalls?: number;
@@ -4302,6 +4306,7 @@ async function installFakeAudio(page: Page): Promise<void> {
           __guitarDslAudioSuspendLastHold?: boolean;
           __guitarDslReleaseAudioSuspend?: () => void;
         };
+        if (target.__guitarDslFailAudioSuspend) return Promise.reject(new Error('Test suspend failure'));
         const held = target.__guitarDslHoldAudioSuspend === true;
         target.__guitarDslAudioSuspendCalls = (target.__guitarDslAudioSuspendCalls ?? 0) + 1;
         target.__guitarDslAudioSuspendLastState = this.state;
@@ -5461,8 +5466,11 @@ test('temporarily collapses side panels on narrow viewports without changing man
 
 test('opens Help, Settings, and host-owned context menus from workspace surfaces', async ({ page }) => {
   await page.goto('/');
-  const popupPromise = page.waitForEvent('popup');
   await page.getByRole('button', { name: 'Help' }).click();
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await expect(center).toBeVisible();
+  const popupPromise = page.waitForEvent('popup');
+  await center.getByRole('button', { name: 'Markdown Help' }).click();
   const helpWindow = await popupPromise;
   await expect(helpWindow.locator('h1')).toContainText('GuitarDSL Help');
   await expect(helpWindow.locator('nav a')).toHaveCount(5);
@@ -5516,7 +5524,7 @@ test('captures the Help menu in both locales, themes, and desktop viewports', as
         await page.locator('#menu-help-trigger').click();
         const menu = page.locator('#help-menu');
         await expect(menu).toBeVisible();
-        await expect(menu.getByRole('menuitem')).toHaveCount(9);
+        await expect(menu.getByRole('menuitem')).toHaveCount(10);
         await page.screenshot({
           path: testInfo.outputPath(`help-menu-${locale}-${theme}-${viewport.width}x${viewport.height}.png`)
         });
@@ -5527,7 +5535,7 @@ test('captures the Help menu in both locales, themes, and desktop viewports', as
   }
 });
 
-test('Help menu keeps its nine ordered actions, safe links, and versioned About dialog', async ({ page }) => {
+test('Help menu keeps its ordered actions, safe links, and versioned About dialog', async ({ page }) => {
   await page.goto('/');
   await waitForWorkspaceReady(page);
   const trigger = page.locator('#menu-help-trigger');
@@ -5535,7 +5543,7 @@ test('Help menu keeps its nine ordered actions, safe links, and versioned About 
   const menu = page.locator('#help-menu');
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitem')).toHaveText([
-    'Welcome', 'Tutorial', 'Product introduction', 'Help', 'Source code (GitHub)',
+    'Welcome', 'Tutorial', 'Product introduction', 'Learning Center', 'Help', 'Source code (GitHub)',
     'Licenses', 'Privacy Policy', 'Terms of Service', 'About GuitarDSL'
   ]);
   await expect(menu.getByRole('separator')).toHaveCount(2);
@@ -5642,6 +5650,8 @@ test('blocked Help popups expose a usable same-origin tab link', async ({ page }
   await page.addInitScript(() => { Object.defineProperty(window, 'open', { configurable: true, value: () => null }); });
   await page.goto('/');
   await page.getByRole('button', { name: 'Help' }).click();
+  await expect(page.getByRole('dialog', { name: 'Learning Center' })).toBeVisible();
+  await page.getByRole('button', { name: 'Markdown Help' }).click();
   await expect(page.locator('#help-dialog')).toBeVisible();
   await expect(page.locator('#help-popup-note')).toBeVisible();
   const link = page.getByRole('link', { name: 'Open Help in a new tab' });
@@ -5655,6 +5665,7 @@ test('blocked Help popups expose a usable same-origin tab link', async ({ page }
   await page.getByRole('menuitemradio', { name: 'Language: 日本語' }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
   await page.locator('#help-button').click();
+  await page.getByRole('button', { name: '既存のヘルプ' }).click();
   await expect(page.locator('#help-dialog')).toBeVisible();
   await expect(page.locator('#help-title')).toHaveText('ヘルプ');
   await expect(page.locator('#help-direct-link')).toHaveText('ヘルプを新しいタブで開く');
@@ -10316,6 +10327,11 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
   await expect(page.locator('#property-default-feel')).toContainText('straight');
 
   await title.fill('After');
+  await page.evaluate(async () => {
+    window.dispatchEvent(new Event('offline'));
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+  await expect(title).toHaveValue('After');
   await title.press('Tab');
   const changed = initial.replace('title: Before', 'title: After');
   await expectEditorSource(page, changed);
@@ -10338,6 +10354,7 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
   const redo = await page.evaluate(() => (window as Window & { __guitarDslRedo?: () => boolean }).__guitarDslRedo?.() ?? false);
   expect(redo).toBe(true);
   await expectEditorSource(page, changed);
+  await waitForInitialPreviewToSettle(page);
 
   await propertiesTab.click();
   const bpm = page.locator('#property-bpm');
@@ -10348,6 +10365,7 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
 
   const importedInvalid = 'bpm: Infinity\n\n| C |';
   await editor.fill(importedInvalid);
+  await expect.poll(async () => (await readFirstWorkspaceTab(page))?.source).toBe(importedInvalid);
   const importedBpm = page.locator('#property-bpm');
   await expect(importedBpm).toHaveAttribute('type', 'text');
   await expect(importedBpm).toHaveValue('Infinity');
@@ -11629,3 +11647,281 @@ test('dedicated log IndexedDB trims 10,001 and 100,001 rows and makes Clear win 
   expect(['committed', 'stale']).toContain(result.race.appendKind);
 });
 
+
+
+test('Learning Center searches, links, renders examples and restores focus', async ({ page }) => {
+  await page.goto('/');
+  const help = page.locator('#help-button');
+  await help.click();
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await expect(center).toBeVisible();
+  await center.getByRole('navigation', { name: 'Learning navigation' }).getByRole('link', { name: 'Syntax Reference' }).click();
+  await expect(center.locator('ol > li')).toHaveCount(19);
+  await center.getByRole('link', { name: 'Guitar Tablature' }).click();
+  await expect(page).toHaveURL(/#learning\/chapter\/19$/);
+  await expect(center.getByRole('heading', { name: '19. Guitar Tablature' })).toBeVisible();
+  await center.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/#learning\/section\/syntax$/);
+  await center.getByRole('button', { name: 'Forward', exact: true }).click();
+  await expect(page).toHaveURL(/#learning\/chapter\/19$/);
+  await center.getByRole('searchbox').fill('stroke');
+  await expect(center.getByRole('status').first()).toContainText('results');
+  await center.getByRole('searchbox').fill('no-such-learning-term-xyz');
+  await expect(center.getByText('No results found.')).toBeVisible();
+  await center.getByRole('searchbox').fill('');
+  await center.getByRole('link', { name: 'Samples', exact: true }).click();
+  await center.locator('.learning-content li a').first().click();
+  await expect(center.locator('.learning-score svg').first()).toBeVisible();
+  await expect(center.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(help).toBeFocused();
+  await page.goto('/#learning/chapter/19');
+  await expect(page.getByRole('heading', { name: '19. Guitar Tablature' })).toBeVisible();
+});
+
+test('Learning history preserves repeated entries across close and browser navigation', async ({ page }) => {
+  await page.goto('/#learning/section/home');
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  const nav = center.getByRole('navigation', { name: 'Learning navigation' });
+  await nav.getByRole('link', { name: 'Syntax Reference' }).click();
+  await center.getByRole('link', { name: 'Guitar Tablature' }).click();
+  await nav.getByRole('link', { name: 'Syntax Reference' }).click();
+  await center.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/#learning\/chapter\/19$/);
+  await center.getByRole('button', { name: 'Forward', exact: true }).click();
+  await expect(page).toHaveURL(/#learning\/section\/syntax$/);
+  await expect(center.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.goBack();
+  await expect(center).toBeVisible();
+  await expect(center.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
+  await center.getByRole('link', { name: 'Guitar Tablature' }).click();
+  await center.getByRole('searchbox').fill('Guitar Tablature');
+  await center.locator('.learning-content').getByRole('link', { name: '19. Guitar Tablature' }).click();
+  await expect(center.getByRole('searchbox')).toHaveValue('');
+  await expect(center.getByRole('heading', { name: '19. Guitar Tablature' })).toBeVisible();
+  await center.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/#learning\/section\/syntax$/);
+});
+
+test('Learning audio owns one scheduler and releases Preview and Inspector in order', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.goto('/');
+  await recordAudioTimeline(page);
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  await editor.fill('key: C\n\n[Verse]\nC | G | Am | F |\n');
+  await waitForInitialPreviewToSettle(page);
+  const preview = page.frameLocator('#score-frame');
+  await preview.locator('#btn-play').click();
+  await expect.poll(async () => (await readAudioTimeline(page)).some(e => e.scope === 'preview' && e.kind === 'oscillator-started')).toBe(true);
+  await page.locator('#help-button').click();
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await center.getByRole('searchbox').fill('Rhythm and Strokes');
+  await center.locator('a[href="#learning/topic/language-rhythm-strokes"]').click();
+  const starter = center.getByRole('region', { name: 'Stroke Practice Starter' });
+  const solution = center.getByRole('region', { name: 'Stroke Practice Solution' });
+  await starter.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(starter.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(2);
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'true');
+  await solution.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(solution.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(2);
+  await expect(starter.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+  await page.locator('#inspector-tab-progression').click();
+  await page.getByRole('button', { name: 'Audition' }).click();
+  await expect(page.locator('#progression-audio-status')).toHaveText('Audition playing.');
+  await page.locator('#help-button').click();
+  await center.getByRole('searchbox').fill('Rhythm and Strokes');
+  await center.locator('a[href="#learning/topic/language-rhythm-strokes"]').click();
+  await center.getByRole('region', { name: 'Stroke Practice Starter' }).getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(center.getByRole('region', { name: 'Stroke Practice Starter' }).getByRole('button', { name: 'Stop', exact: true })).toHaveCount(2);
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+  await preview.locator('#btn-play').click();
+  const timeline = await readAudioTimeline(page);
+  assertPreviewAndInspectorAudioNeverOverlap(timeline);
+  const active = new Map<string, string>();
+  for (const event of timeline) {
+    if (event.kind === 'oscillator-started' && event.contextId) active.set(event.id, event.contextId);
+    if (event.kind === 'oscillator-stopped') active.delete(event.id);
+    if (event.kind === 'closed') for (const [id, context] of active) if (context === event.id) active.delete(id);
+    expect(new Set(active.values()).size, 'only one audio context may schedule sound').toBeLessThanOrEqual(1);
+  }
+});
+
+test('Learning audio fails closed when Inspector stop acknowledgement is withheld', async ({ page }) => {
+  await startInspectorAudition(page);
+  await recordAudioTimeline(page);
+  await holdInspectorStopAcknowledgement(page);
+  await page.locator('#help-button').click();
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await center.getByRole('searchbox').fill('Rhythm and Strokes');
+  await center.locator('a[href="#learning/topic/language-rhythm-strokes"]').click();
+  await center.getByRole('region', { name: 'Stroke Practice Starter' }).getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __issue212StopAckHeld?: boolean }).__issue212StopAckHeld)).toBe(true);
+  await expect(center.getByText('Playback unavailable')).toBeVisible({ timeout: 6000 });
+  expect((await readAudioTimeline(page)).filter(e => e.kind === 'oscillator-started')).toHaveLength(0);
+  await releaseInspectorStopAcknowledgement(page);
+  await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+});
+
+test('Learning audio keeps the latest rapid intent and stops on topic navigation', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.goto('/#learning/topic/language-rhythm-strokes');
+  await waitForInitialPreviewToSettle(page);
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await expect(center.getByRole('region', { name: 'Stroke Practice Starter' })).toBeVisible();
+  await center.locator('.learning-example').evaluateAll(examples => {
+    (examples[0]!.querySelectorAll('button')[2] as HTMLButtonElement).click();
+    (examples[1]!.querySelectorAll('button')[2] as HTMLButtonElement).click();
+  });
+  const solution = center.getByRole('region', { name: 'Stroke Practice Solution' });
+  await expect(solution.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(2);
+  await expect(center.getByRole('region', { name: 'Stroke Practice Starter' }).getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  await center.getByRole('navigation', { name: 'Learning navigation' }).getByRole('link', { name: 'Syntax Reference' }).click();
+  await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+});
+
+test('Learning audio releases its lease across persisted page transitions', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.goto('/#learning/topic/language-rhythm-strokes');
+  await waitForInitialPreviewToSettle(page);
+  await recordAudioTimeline(page);
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  const starter = center.getByRole('region', { name: 'Stroke Practice Starter' });
+  await starter.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(async () => (await readAudioTimeline(page)).some(e => e.scope === 'host' && e.kind === 'oscillator-started')).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.activeLeaseId).toBeUndefined();
+  await expect.poll(async () => {
+    const events = (await readAudioTimeline(page)).filter(e => e.scope === 'host');
+    const started = new Set(events.filter(e => e.kind === 'oscillator-started').map(e => e.id));
+    for (const event of events) if (event.kind === 'oscillator-stopped') started.delete(event.id);
+    return started.size;
+  }).toBe(0);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
+  const preview = page.frameLocator('#score-frame');
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await preview.locator('#btn-play').click();
+  await expect.poll(async () => (await readAudioTimeline(page)).some(e => e.scope === 'preview' && e.kind === 'oscillator-started')).toBe(true);
+  await preview.locator('#btn-stop').click();
+  await page.locator('#help-button').click();
+  await center.getByRole('searchbox').fill('Rhythm and Strokes');
+  await center.locator('a[href="#learning/topic/language-rhythm-strokes"]').click();
+  const priorStarts = (await readAudioTimeline(page)).filter(e => e.scope === 'host' && e.kind === 'oscillator-started').length;
+  await starter.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(starter.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(2);
+  await expect.poll(async () => (await readAudioTimeline(page)).filter(e => e.scope === 'host' && e.kind === 'oscillator-started').length).toBeGreaterThan(priorStarts);
+});
+
+test('Learning audio keeps the center open on Stop failure and allows recovery', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.goto('/#learning/topic/language-rhythm-strokes');
+  await waitForInitialPreviewToSettle(page);
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  const starter = center.getByRole('region', { name: 'Stroke Practice Starter' });
+  await starter.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(starter.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(2);
+  await page.evaluate(() => { (window as Window & { __guitarDslFailAudioSuspend?: boolean }).__guitarDslFailAudioSuspend = true; });
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(center.getByText('Playback unavailable')).toBeVisible();
+  await expect(center).toBeVisible();
+  await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-progression-audio-locked', 'true');
+  await page.evaluate(() => { (window as Window & { __guitarDslFailAudioSuspend?: boolean }).__guitarDslFailAudioSuspend = false; });
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(center).toBeHidden();
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.activeLeaseId).toBeUndefined();
+  await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+});
+
+test('Learning history truncates forward entries when closing from the middle', async ({ page }) => {
+  await page.goto('/#learning/section/home');
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await center.getByRole('navigation', { name: 'Learning navigation' }).getByRole('link', { name: 'Syntax Reference' }).click();
+  await center.getByRole('link', { name: 'Guitar Tablature' }).click();
+  await center.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/#learning\/section\/syntax$/);
+  await expect(center.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.goBack();
+  await expect(center).toBeVisible();
+  await expect(center.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
+});
+
+test('Learning examples copy exact source, open independent documents and persist recents', async ({ page }) => {
+  await installDeferredClipboard(page);
+  await page.goto('/');
+  const original = 'title: Original\n\n| C |';
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill(original);
+  await page.locator('#help-button').click();
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await center.getByRole('navigation', { name: 'Learning navigation' }).getByRole('link', { name: 'Samples' }).click();
+  await center.locator('.learning-content li a').first().click();
+  const source = await center.locator('.learning-example pre code').innerText();
+  await center.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect(center.getByText('Copied', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as Window & { __clipboardWritten?: string }).__clipboardWritten)).toBe(source);
+  await center.getByRole('button', { name: 'Open example' }).click();
+  await expectEditorSource(page, source);
+  await page.locator('#help-button').click();
+  await center.getByRole('navigation', { name: 'Learning navigation' }).getByRole('link', { name: 'Samples' }).click();
+  await center.locator('.learning-content li a').first().click();
+  await center.getByRole('button', { name: 'Open example' }).click();
+  await expectEditorSource(page, source);
+  const tabs = await page.evaluate(() => (window as Window & { __guitarDslReadTabs?: () => Array<{ source: string; revision: number }> }).__guitarDslReadTabs?.() ?? []);
+  expect(tabs.filter(t => t.source === source)).toHaveLength(2);
+  expect(tabs.some(t => t.source === original)).toBe(true);
+  await page.reload();
+  await page.locator('#help-button').click();
+  await center.getByRole('navigation', { name: 'Learning navigation' }).getByRole('link', { name: 'Recent Learning' }).click();
+  await expect(center.locator('.learning-content li a').first()).toBeVisible();
+});
+
+test('Learning Center reports copy failure and supports keyboard in narrow Japanese dark mode', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('unavailable'); } } });
+    document.execCommand = () => false;
+  });
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto('/');
+  await page.locator('#settings-button').click();
+  await page.getByRole('menuitemradio', { name: 'Language: 日本語' }).click();
+  await page.locator('#settings-button').click();
+  await page.getByRole('menuitemradio', { name: 'テーマ: ダーク' }).click();
+  const help = page.locator('#help-button');
+  await help.click();
+  const center = page.getByRole('dialog', { name: '学習センター' });
+  await expect(center.getByRole('heading', { name: '学習センター' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(center.getByRole('button', { name: '既存のヘルプ' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(center.getByRole('button', { name: '閉じる' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(center.getByRole('button', { name: '既存のヘルプ' })).toBeFocused();
+  await center.getByRole('navigation', { name: '学習メニュー' }).getByRole('link', { name: 'サンプル' }).click();
+  await center.locator('.learning-content li a').first().click();
+  await center.getByRole('button', { name: 'コピー', exact: true }).click();
+  await expect(center.getByText('コピーできませんでした')).toBeVisible();
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', 'dark');
+  expect(await center.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(help).toBeFocused();
+});
+
+
+test('Learning Center visual evidence', async ({ page, browserName }) => {
+  test.skip(process.env.GUITARDSL_E2E_216_CAPTURE !== '1' || browserName !== 'chromium');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#learning/topic/language-rhythm-strokes');
+  await expect(page.getByRole('heading', { name: 'Rhythm and Strokes' })).toBeVisible();
+  await expect(page.locator('.learning-score svg').first()).toBeVisible();
+  const dir = resolve('..', 'docs/status/evidence/issue-216');
+  await mkdir(dir, { recursive: true });
+  await page.screenshot({ path: resolve(dir, 'web-learning-rhythm.png') });
+  await page.goto('/#learning/example/stroke-basics-solution');
+  await expect(page.locator('.learning-score svg').first()).toBeVisible();
+  await page.screenshot({ path: resolve(dir, 'web-learning-score.png') });
+});

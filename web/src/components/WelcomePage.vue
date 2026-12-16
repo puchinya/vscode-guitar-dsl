@@ -63,7 +63,7 @@ function setWelcomeSuppressed(event: Event): void {
         <nav class="welcome-links" aria-labelledby="welcome-links-heading">
           <h2 id="welcome-links-heading">{{ t('welcome.links') }}</h2>
           <ul class="welcome-link-list">
-            <li><button type="button" @click="emit('command', { type: 'help.open' })">{{ t('welcome.help') }}</button></li>
+            <li><button type="button" @click="emit('command', { type: 'learning.open' })">{{ t('welcome.help') }}</button></li>
             <li><a :href="legalHref('terms')" target="_blank" rel="noopener noreferrer">{{ t('welcome.terms') }}</a></li>
             <li><a :href="legalHref('licenses')" target="_blank" rel="noopener noreferrer">{{ t('welcome.licenses') }}</a></li>
             <li><a :href="legalHref('privacy')" target="_blank" rel="noopener noreferrer">{{ t('welcome.privacy') }}</a></li>

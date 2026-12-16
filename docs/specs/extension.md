@@ -102,7 +102,7 @@
 
 ## 3. コマンド仕様 (Commands)
 
-拡張機能は以下の31のコマンドを提供する（`package.json` の `contributes.commands` と一致しなければならない。§7.3）。
+拡張機能は以下の32のコマンドを提供する（`package.json` の `contributes.commands` と一致しなければならない。§7.3）。
 
 | コマンドID | コマンドタイトル | 実行可能コンテキスト | アイコン |
 |---|---|---|---|
@@ -118,7 +118,8 @@
 | `guitardsl.editCapo` | `GuitarDSL: Edit Capo / Playability` | コマンドパレット、共通 Inspector の Capo / Playability セクション | - |
 | `guitardsl.transcribeAudio` | `GuitarDSL: Transcribe Local Audio (Experimental)` | コマンドパレット | - |
 | `guitardsl.applyStrummingPattern` | `GuitarDSL: Change Accompaniment Pattern (Strumming / Arpeggio)` | コマンドパレット、セクション見出し行の CodeLens | - |
-| `guitardsl.openHelp` | `GuitarDSL: Open Help` | コマンドパレット、プレビュー内ツールバー、サイドバー | - |
+| `guitardsl.openHelp` | `GuitarDSL: Open Help` | コマンドパレット、サイドバー | - |
+| `guitardsl.openLearningCenter` | `GuitarDSL: Open Learning Center` | コマンドパレット、プレビュー内ツールバー、サイドバー | - |
 | `guitardsl.newDocumentFromTemplate` | `GuitarDSL: New from Template` | コマンドパレット、サイドバー | - |
 | `guitardsl.openSample` | `GuitarDSL: Open Sample` | コマンドパレット、サイドバー | - |
 | `guitardsl.playback.togglePlayPause` | `GuitarDSL: Play / Pause Preview Playback` | コマンドパレット、ユーザー設定可能なキー割り当て | - |
@@ -246,7 +247,7 @@ activation 時には旧専用 SecretStorage key `guitardsl.geminiApiKey` の削�
 ### 3.11 `guitardsl.openHelp`
 GuitarDSL ヘルプ（GuitarDSL の概要と使い始め方、拡張機能の機能、GuitarDSL 言語、トラブルシューティング、コマンド・設定一覧）を開く。
 
-- **実行コンテキスト**: コマンドパレット、プレビューツールバーのヘルプボタン（§4.2）。どちらも同じ処理を実行する。
+- **実行コンテキスト**: コマンドパレットとサイドバー。プレビューツールバーのヘルプボタンは §9 の Learning Center を開く。
 - **前提条件**: なし。GuitarDSL ドキュメントやアクティブなエディタがなくても実行できる。
 - **表示**: 拡張機能に同梱されたヘルプ Markdown（`media/help/guitardsl-help.ja.md` または `media/help/guitardsl-help.en.md`）を、VS Code 組み込みの Markdown プレビューでエディタ横に開く。ファイルは実行時のロケール（§6.1）で選ぶ。日本語なら `.ja.md`、それ以外は `.en.md`。
 - **オフライン**: ヘルプは VSIX に同梱されたローカルファイルのみを表示し、ネットワークからは取得しない。ネットワーク上の URL に切り替えることもしない。
@@ -390,6 +391,9 @@ GuitarDSL 共通 Inspector（§4D）を明示的に開く。対象は現在ア�
 
 ### 3.27 `guitardsl.showVariables`
 現在アクティブな GuitarDSL 文書のlet変数を、既存の単一 Inspector のvariablesコンテキストで表示する。GuitarDSL文書がない場合は空状態を維持し、別文書へフォールバックしない。chord定義編集には遷移しない。
+
+### 3.28 `guitardsl.openLearningCenter`
+§9 の学習センターを開く。繰り返し実行した場合は既存パネルを表示する。GuitarDSL 文書は不要で、既存の文書を変更しない。
 
 ## 4. プレビュー機能仕様 (Webview Preview Specification)
 
@@ -1163,3 +1167,10 @@ VS Code 標準の Agent / Chat が GuitarDSL の言語仕様と既存の決定�
 - 失敗（`ok: false`。文書を変更しない）: `invalidInput`、`documentNotFound`、`documentBusy`、`cancelled`、`sectionNotFound`、`duplicateSectionPlan`、`mixedMeterSection`、`mixedFeelSection`、`invalidPresetForContext`、`invalidGridAttack`、`invalidRhythmPattern`、`rhythmBeatCountMismatch`、`unnaturalStrokeDirection`、`measureContainsInlinePitch`、`repeatWouldChangeMeaning`、`patternMissesChordChange`、`noCompatibleAdaptation`、`invalidVariationRelationship`、`unsupportedCrossBarSyncopation`、`editRejected`。
 - セクション切替・エンディングの候補の不採用理由（`rationale` に含める。候補の不採用だけでは失敗にしない）: `invalidTransitionCandidate`、`transitionConflictsWithVocal`、`transitionConflictsWithChordChange`、`invalidEndingCandidate`、`endingConflictsWithVocal`、`endingConflictsWithChordChange`。
 - 警告（`warnings`。`code`、`sectionIndex`、1 始まりの `measureNumber`）: `partialMeasurePreserved`、`vocalTimingUnknown`（切替またはエンディングの対象の歌唱のタイミングが `exact` でない）。
+
+
+## 9. Learning Center
+
+Issue #216 adds a reusable Learning Center to the VS Code extension. The Preview help control opens the Learning Center, while `guitardsl.openHelp` continues to open the packaged Markdown Help. The command opens a single reusable webview with local catalog navigation, bilingual search, topic breadcrumbs and back/forward history. Recent topic IDs are stored in extension global state. The packaged Markdown Help command remains available. Opening an example creates an independent untitled GuitarDSL document. Scores and playback use the shared renderer and playback controller. Learning content is supplied through the reviewed learning catalog and remains available offline.
+
+The page supports keyboard navigation, accessible names, focus restoration and the VS Code theme. Missing content is indicated without inventing reference text. Existing editor documents and Inspector state remain unchanged.

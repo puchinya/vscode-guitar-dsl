@@ -112,7 +112,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         },
         {
           "source": "extension",
@@ -186,7 +186,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         },
         {
           "source": "extension",
@@ -227,7 +227,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         }
       ]
     },
@@ -260,7 +260,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         },
         {
           "source": "extension",
@@ -299,7 +299,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         },
         {
           "source": "extension",
@@ -526,7 +526,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         },
         {
           "source": "extension",
@@ -569,7 +569,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         },
         {
           "source": "extension",
@@ -607,7 +607,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         },
         {
           "source": "extension",
@@ -645,7 +645,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         },
         {
           "source": "extension",
@@ -683,7 +683,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         }
       ]
     },
@@ -818,7 +818,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         },
         {
           "source": "extension",
@@ -856,7 +856,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         }
       ]
     },
@@ -891,7 +891,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         }
       ]
     },
@@ -1704,7 +1704,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         }
       ]
     },
@@ -1775,7 +1775,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "cc86719f1f393819d4b102528b2ae873b2fbac777c04e5ee1af5cf24aafd0e59"
+          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
         }
       ]
     },
@@ -1822,8 +1822,8 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "en": "Command Reference"
       },
       "body": {
-        "ja": "コマンドパレット（`Ctrl+Shift+P` / `Cmd+Shift+P`）から実行できます。この一覧は `package.json` から自動生成されています。\n\n| コマンド | ID |\n|---|---|\n| GuitarDSL: プレビューを横に開く | `guitardsl.showPreview` |\n| GuitarDSL: Inspectorを開く | `guitardsl.openInspector` |\n| GuitarDSL: プレビュー編集モード切替 | `guitardsl.togglePreviewEditMode` |\n| GuitarDSL: let 変数を管理 | `guitardsl.showVariables` |\n| GuitarDSL: PDF出力 / 印刷 | `guitardsl.exportPdf` |\n| GuitarDSL: Guitar Pro 7/8をインポート | `guitardsl.importGuitarPro` |\n| GuitarDSL: Guitar Pro 7へエクスポート | `guitardsl.exportGuitarPro` |\n| GuitarDSL: コードダイアグラムを編集 | `guitardsl.editChordDiagram` |\n| GuitarDSL: 楽譜設定を編集 | `guitardsl.editScoreSettings` |\n| GuitarDSL: カポ / 弾きやすさを編集 | `guitardsl.editCapo` |\n| GuitarDSL: ローカル音源から採譜（実験的） | `guitardsl.transcribeAudio` |\n| GuitarDSL: 伴奏パターンを変更（ストローク／アルペジオ） | `guitardsl.applyStrummingPattern` |\n| GuitarDSL: ヘルプを開く | `guitardsl.openHelp` |\n| GuitarDSL: テンプレートから新規作成 | `guitardsl.newDocumentFromTemplate` |\n| GuitarDSL: サンプルを開く | `guitardsl.openSample` |\n| GuitarDSL: プレビュー再生を再生 / 一時停止 | `guitardsl.playback.togglePlayPause` |\n| GuitarDSL: プレビュー再生を停止 | `guitardsl.playback.stop` |\n| GuitarDSL: 練習モードを切り替え | `guitardsl.practice.toggle` |\n| GuitarDSL: 練習ループの開始位置 (A) を設定 | `guitardsl.practice.setLoopStart` |\n| GuitarDSL: 練習ループの終了位置 (B) を設定 | `guitardsl.practice.setLoopEnd` |\n| GuitarDSL: 練習ループを解除 | `guitardsl.practice.clearLoop` |\n| GuitarDSL: 練習速度を下げる | `guitardsl.practice.slower` |\n| GuitarDSL: 練習速度を上げる | `guitardsl.practice.faster` |\n| GuitarDSL: コード進行を提案 | `guitardsl.suggestChordProgression` |\n| GuitarDSL: コード進行候補を選択 | `guitardsl.progression.chooseCandidate` |\n| GuitarDSL: コード進行を試聴 | `guitardsl.progression.play` |\n| GuitarDSL: 試聴を停止 | `guitardsl.progression.stop` |\n| GuitarDSL: 元の進行を表示 (A) | `guitardsl.progression.showOriginal` |\n| GuitarDSL: 候補を表示 (B) | `guitardsl.progression.showCandidate` |\n| GuitarDSL: コード進行候補を適用 | `guitardsl.progression.apply` |\n| GuitarDSL: コード進行アシスタントを閉じる | `guitardsl.progression.close` |",
-        "en": "Run these from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`). This list is generated from `package.json`.\n\n| Command | ID |\n|---|---|\n| GuitarDSL: Open Preview to the Side | `guitardsl.showPreview` |\n| GuitarDSL: Open Inspector | `guitardsl.openInspector` |\n| GuitarDSL: Toggle Preview Editing | `guitardsl.togglePreviewEditMode` |\n| GuitarDSL: Manage let Variables | `guitardsl.showVariables` |\n| GuitarDSL: Export PDF / Print | `guitardsl.exportPdf` |\n| GuitarDSL: Import Guitar Pro 7/8 | `guitardsl.importGuitarPro` |\n| GuitarDSL: Export Guitar Pro 7 | `guitardsl.exportGuitarPro` |\n| GuitarDSL: Edit Chord Diagram | `guitardsl.editChordDiagram` |\n| GuitarDSL: Edit Score Settings | `guitardsl.editScoreSettings` |\n| GuitarDSL: Edit Capo / Playability | `guitardsl.editCapo` |\n| GuitarDSL: Transcribe Local Audio (Experimental) | `guitardsl.transcribeAudio` |\n| GuitarDSL: Change Accompaniment Pattern (Strumming / Arpeggio) | `guitardsl.applyStrummingPattern` |\n| GuitarDSL: Open Help | `guitardsl.openHelp` |\n| GuitarDSL: New from Template | `guitardsl.newDocumentFromTemplate` |\n| GuitarDSL: Open Sample | `guitardsl.openSample` |\n| GuitarDSL: Play / Pause Preview Playback | `guitardsl.playback.togglePlayPause` |\n| GuitarDSL: Stop Preview Playback | `guitardsl.playback.stop` |\n| GuitarDSL: Toggle Practice Mode | `guitardsl.practice.toggle` |\n| GuitarDSL: Set Practice Loop Start (A) | `guitardsl.practice.setLoopStart` |\n| GuitarDSL: Set Practice Loop End (B) | `guitardsl.practice.setLoopEnd` |\n| GuitarDSL: Clear Practice Loop | `guitardsl.practice.clearLoop` |\n| GuitarDSL: Practice Slower | `guitardsl.practice.slower` |\n| GuitarDSL: Practice Faster | `guitardsl.practice.faster` |\n| GuitarDSL: Suggest Chord Progression | `guitardsl.suggestChordProgression` |\n| GuitarDSL: Choose Progression Candidate | `guitardsl.progression.chooseCandidate` |\n| GuitarDSL: Play Progression Candidate | `guitardsl.progression.play` |\n| GuitarDSL: Stop Progression Audition | `guitardsl.progression.stop` |\n| GuitarDSL: Show Original (A) | `guitardsl.progression.showOriginal` |\n| GuitarDSL: Show Candidate (B) | `guitardsl.progression.showCandidate` |\n| GuitarDSL: Apply Progression Candidate | `guitardsl.progression.apply` |\n| GuitarDSL: Close Progression Assistant | `guitardsl.progression.close` |"
+        "ja": "コマンドパレット（`Ctrl+Shift+P` / `Cmd+Shift+P`）から実行できます。この一覧は `package.json` から自動生成されています。\n\n| コマンド | ID |\n|---|---|\n| GuitarDSL: プレビューを横に開く | `guitardsl.showPreview` |\n| GuitarDSL: Inspectorを開く | `guitardsl.openInspector` |\n| GuitarDSL: プレビュー編集モード切替 | `guitardsl.togglePreviewEditMode` |\n| GuitarDSL: let 変数を管理 | `guitardsl.showVariables` |\n| GuitarDSL: PDF出力 / 印刷 | `guitardsl.exportPdf` |\n| GuitarDSL: Guitar Pro 7/8をインポート | `guitardsl.importGuitarPro` |\n| GuitarDSL: Guitar Pro 7へエクスポート | `guitardsl.exportGuitarPro` |\n| GuitarDSL: コードダイアグラムを編集 | `guitardsl.editChordDiagram` |\n| GuitarDSL: 楽譜設定を編集 | `guitardsl.editScoreSettings` |\n| GuitarDSL: カポ / 弾きやすさを編集 | `guitardsl.editCapo` |\n| GuitarDSL: ローカル音源から採譜（実験的） | `guitardsl.transcribeAudio` |\n| GuitarDSL: 伴奏パターンを変更（ストローク／アルペジオ） | `guitardsl.applyStrummingPattern` |\n| GuitarDSL: ヘルプを開く | `guitardsl.openHelp` |\n| GuitarDSL: 学習センターを開く | `guitardsl.openLearningCenter` |\n| GuitarDSL: テンプレートから新規作成 | `guitardsl.newDocumentFromTemplate` |\n| GuitarDSL: サンプルを開く | `guitardsl.openSample` |\n| GuitarDSL: プレビュー再生を再生 / 一時停止 | `guitardsl.playback.togglePlayPause` |\n| GuitarDSL: プレビュー再生を停止 | `guitardsl.playback.stop` |\n| GuitarDSL: 練習モードを切り替え | `guitardsl.practice.toggle` |\n| GuitarDSL: 練習ループの開始位置 (A) を設定 | `guitardsl.practice.setLoopStart` |\n| GuitarDSL: 練習ループの終了位置 (B) を設定 | `guitardsl.practice.setLoopEnd` |\n| GuitarDSL: 練習ループを解除 | `guitardsl.practice.clearLoop` |\n| GuitarDSL: 練習速度を下げる | `guitardsl.practice.slower` |\n| GuitarDSL: 練習速度を上げる | `guitardsl.practice.faster` |\n| GuitarDSL: コード進行を提案 | `guitardsl.suggestChordProgression` |\n| GuitarDSL: コード進行候補を選択 | `guitardsl.progression.chooseCandidate` |\n| GuitarDSL: コード進行を試聴 | `guitardsl.progression.play` |\n| GuitarDSL: 試聴を停止 | `guitardsl.progression.stop` |\n| GuitarDSL: 元の進行を表示 (A) | `guitardsl.progression.showOriginal` |\n| GuitarDSL: 候補を表示 (B) | `guitardsl.progression.showCandidate` |\n| GuitarDSL: コード進行候補を適用 | `guitardsl.progression.apply` |\n| GuitarDSL: コード進行アシスタントを閉じる | `guitardsl.progression.close` |",
+        "en": "Run these from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`). This list is generated from `package.json`.\n\n| Command | ID |\n|---|---|\n| GuitarDSL: Open Preview to the Side | `guitardsl.showPreview` |\n| GuitarDSL: Open Inspector | `guitardsl.openInspector` |\n| GuitarDSL: Toggle Preview Editing | `guitardsl.togglePreviewEditMode` |\n| GuitarDSL: Manage let Variables | `guitardsl.showVariables` |\n| GuitarDSL: Export PDF / Print | `guitardsl.exportPdf` |\n| GuitarDSL: Import Guitar Pro 7/8 | `guitardsl.importGuitarPro` |\n| GuitarDSL: Export Guitar Pro 7 | `guitardsl.exportGuitarPro` |\n| GuitarDSL: Edit Chord Diagram | `guitardsl.editChordDiagram` |\n| GuitarDSL: Edit Score Settings | `guitardsl.editScoreSettings` |\n| GuitarDSL: Edit Capo / Playability | `guitardsl.editCapo` |\n| GuitarDSL: Transcribe Local Audio (Experimental) | `guitardsl.transcribeAudio` |\n| GuitarDSL: Change Accompaniment Pattern (Strumming / Arpeggio) | `guitardsl.applyStrummingPattern` |\n| GuitarDSL: Open Help | `guitardsl.openHelp` |\n| GuitarDSL: Open Learning Center | `guitardsl.openLearningCenter` |\n| GuitarDSL: New from Template | `guitardsl.newDocumentFromTemplate` |\n| GuitarDSL: Open Sample | `guitardsl.openSample` |\n| GuitarDSL: Play / Pause Preview Playback | `guitardsl.playback.togglePlayPause` |\n| GuitarDSL: Stop Preview Playback | `guitardsl.playback.stop` |\n| GuitarDSL: Toggle Practice Mode | `guitardsl.practice.toggle` |\n| GuitarDSL: Set Practice Loop Start (A) | `guitardsl.practice.setLoopStart` |\n| GuitarDSL: Set Practice Loop End (B) | `guitardsl.practice.setLoopEnd` |\n| GuitarDSL: Clear Practice Loop | `guitardsl.practice.clearLoop` |\n| GuitarDSL: Practice Slower | `guitardsl.practice.slower` |\n| GuitarDSL: Practice Faster | `guitardsl.practice.faster` |\n| GuitarDSL: Suggest Chord Progression | `guitardsl.suggestChordProgression` |\n| GuitarDSL: Choose Progression Candidate | `guitardsl.progression.chooseCandidate` |\n| GuitarDSL: Play Progression Candidate | `guitardsl.progression.play` |\n| GuitarDSL: Stop Progression Audition | `guitardsl.progression.stop` |\n| GuitarDSL: Show Original (A) | `guitardsl.progression.showOriginal` |\n| GuitarDSL: Show Candidate (B) | `guitardsl.progression.showCandidate` |\n| GuitarDSL: Apply Progression Candidate | `guitardsl.progression.apply` |\n| GuitarDSL: Close Progression Assistant | `guitardsl.progression.close` |"
       },
       "keywords": {
         "ja": [],

@@ -731,3 +731,19 @@ test('production PWA cold-starts offline from the same persistent browser profil
     await rm(userDataDir, { recursive: true, force: true });
   }
 });
+
+
+test('Learning Center opens a bundled score after an offline reload', async ({ page, context }) => {
+  await page.goto('/');
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await context.setOffline(true);
+  await page.goto('/#learning/example/wind-compass-score');
+  await page.reload();
+  await expect(page.getByRole('dialog', { name: 'Learning Center' })).toBeVisible();
+  await expect(page.locator('.learning-score svg').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  await page.getByRole('searchbox').fill('ストローク');
+  await expect(page.locator('.learning-content li a').first()).toBeVisible();
+});

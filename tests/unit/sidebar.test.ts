@@ -60,7 +60,7 @@ describe('GuitarDslSidebarProvider', () => {
       navigation.SIDEBAR_EXPORT_PDF_ACTIVE_COMMAND, navigation.SIDEBAR_EXPORT_GUITAR_PRO_ACTIVE_COMMAND
     ]);
     assert.strictEqual((p.getTreeItem(section(p, 'export')[1]) as any).iconPath.id, 'music', 'Export Guitar Pro uses a supported Codicon');
-    assert.deepStrictEqual(commandsOf(section(p, 'help')), ['guitardsl.openHelp']);
+    assert.deepStrictEqual(commandsOf(section(p, 'help')), ['guitardsl.openLearningCenter', 'guitardsl.openHelp']);
   });
 
   it('uses the active GuitarDSL filename only on the informational target row', () => {

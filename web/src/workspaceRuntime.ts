@@ -1,3 +1,4 @@
+import { getLearningCatalog } from '@guitardsl/learning';
 import { parseGuitarDsl, type ParsedScore } from '@guitardsl/core/compiler';
 import { buildScoreAnalysis } from '@guitardsl/core/scoreAnalysis';
 import { buildScoreProperties, planScorePropertyEdit, SCORE_PROPERTY_DEFINITIONS, type ScorePropertyEditRequest } from '@guitardsl/core/scoreProperties';
@@ -17,6 +18,7 @@ import type { ProgressionBars, ProgressionCandidate, ProgressionTarget } from '@
 import { planProgressionEdit, type ProgressionEditOperation } from '@guitardsl/core/progressionSourceEdits';
 import { buildPreviewModel, buildProgressionAuditionPlaybackData } from '@guitardsl/ui/previewHtml';
 import { ProgressionAudioLeaseCoordinator, type ProgressionAudioStartMessage } from '@guitardsl/ui/progressionAudioLease';
+import { LearningAudioHost, isLearningAudioRequest } from '@guitardsl/ui/learningAudioHost';
 import type { InspectorTabId, PreviewPreferences } from '@guitardsl/ui/vue/model/protocol';
 import type { PageOrientation, PageSize } from '@guitardsl/pdf';
 import type { DocumentIdentity, DocumentSnapshot, StorageKind } from '@guitardsl/document';
@@ -956,6 +958,7 @@ function sendPreviewProgressionAudioLeaseState(leaseId = progressionAudioLease.a
   return true;
 }
 
+let learningAudio: LearningAudioHost;
 progressionAudioLease = new ProgressionAudioLeaseCoordinator({
   hasPreview: () => Boolean(activeTab() && scoreFrame.contentWindow),
   lockPreview: async leaseId => {
@@ -968,17 +971,26 @@ progressionAudioLease = new ProgressionAudioLeaseCoordinator({
     previewLeaseStateAcknowledged = undefined;
     sendPreviewProgressionAudioLeaseState();
   },
-  startInspector: message => startWebAuditionAudio(message),
+  startInspector: message => isLearningAudioRequest(message.requestId)
+    ? Promise.resolve((window.dispatchEvent(new CustomEvent('guitardsl-learning-audio-message', { detail: {
+      type: 'audio.start', id: message.candidateId, token: message.requestId.slice(9), leaseId: message.leaseId, requestId: message.requestId
+    } })), true)) : startWebAuditionAudio(message),
   stopInspector: (leaseId, requestId) => {
+    if (isLearningAudioRequest(requestId)) return learningAudio.stop(leaseId, requestId);
     stopWebAuditionAudio(leaseId, requestId);
     return Promise.resolve(true);
   },
   reportStartError: requestId => {
+    if (isLearningAudioRequest(requestId)) return;
     audioResumePromises.delete(requestId);
     state.audioStatus = strings().audioUnavailable;
     state.audioCandidateId = undefined;
     renderInspector();
   }
+});
+learningAudio = new LearningAudioHost(progressionAudioLease, async message => {
+  window.dispatchEvent(new CustomEvent('guitardsl-learning-audio-message', { detail: message }));
+  return true;
 });
 
 function strings() { return STRINGS[state.locale]; }
@@ -4658,6 +4670,19 @@ async function deleteLocal(tab: OpenTab): Promise<void> {
   } catch (error) { showMessage(shortError(error), 'error'); }
 }
 
+async function openLearningExample(id: string): Promise<void> {
+  const example = getLearningCatalog().examples.find(item => item.id === id);
+  if (!example) return;
+  const generation = workspaceOperationGeneration;
+  try {
+    const row = await indexedDb.createLocal('Learning ' + example.id + '.guitardsl', example.source);
+    if (!workspaceOperationIsCurrent(generation)) { deferredExplorerRefresh = true; return; }
+    await openDocument(row, row.source);
+  } catch (error) {
+    if (workspaceOperationIsCurrent(generation)) showMessage(shortError(error), 'error');
+  }
+}
+
 async function createNewScore(): Promise<void> {
   const operationGeneration = workspaceOperationGeneration;
   const operationIsCurrent = () => workspaceOperationIsCurrent(operationGeneration);
@@ -6726,7 +6751,7 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
       handlePreviewMessage({ command: 'savePdf', pageSize: tab.pageSize, orientation: tab.orientation, ...identity }, postToFrame);
       return;
     }
-    if (action.command === 'preview.openHelp') { openHelp(); return; }
+    if (action.command === 'preview.openHelp') { window.dispatchEvent(new Event('guitardsl-learning-open')); return; }
     if (action.command === 'preview.editChord' && typeof payload.key === 'string') {
       handlePreviewMessage({ command: 'editChord', key: payload.key, ...identity }, postToFrame);
       return;
@@ -7647,6 +7672,7 @@ function openHelpMenu(): void {
     { label: t.menuWelcome, run: showWelcome },
     { label: t.menuTutorial, run: openTutorial },
     { label: t.menuProductIntro, href: __PRODUCT_INTRO_URL__ },
+    { label: state.locale === 'ja' ? '学習センター' : 'Learning Center', run: () => { window.dispatchEvent(new Event('guitardsl-learning-open')); } },
     { label: t.help, run: openHelp },
     { label: t.menuSource, href: 'https://github.com/puchinya/vscode-guitar-dsl' },
     { label: '', separator: true },
@@ -7938,6 +7964,8 @@ async function init(): Promise<void> {
 
 function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> {
   if (runtimeDisposed) return;
+  if (command.type === 'learning.audio' && command.action.type === 'audio.ack'
+    && learningAudio.acknowledgeStop(command.action.message)) return;
   if (command.type === 'lifecycle.pagehide' || command.type === 'lifecycle.pageshow') return dispatchWorkspaceCommand(command);
   if (command.type === 'pwa.update') return pwaRuntime.applyUpdate();
   if (command.type === 'preview.safe-reload') return reloadFailedPreviewSafely();
@@ -7947,6 +7975,8 @@ function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> 
 
 function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> {
   if (runtimeDisposed) return;
+  if (command.type === 'learning.audio' && command.action.type === 'audio.ack'
+    && learningAudio.acknowledgeStop(command.action.message)) return;
   if (command.type === 'lifecycle.pagehide') {
     if (command.persisted) suspendWorkspaceForBfcache();
     return;
@@ -8093,6 +8123,9 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       } catch (error) { showMessage(shortError(error), 'error'); }
       return;
     }
+    case 'learning.open': window.dispatchEvent(new Event('guitardsl-learning-open')); return;
+    case 'learning.open-example': return openLearningExample(command.id);
+    case 'learning.audio': return learningAudio.handle(command.action);
     case 'help.open': return openHelp();
     case 'diagnostic.activate': {
       const diagnostic = workspaceSnapshot().diagnostics[command.index];
