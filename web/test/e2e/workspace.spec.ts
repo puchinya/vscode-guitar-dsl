@@ -11897,6 +11897,10 @@ test('Learning Center reports copy failure and supports keyboard in narrow Japan
   await expect(center.getByRole('heading', { name: '学習センター' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(center.getByRole('button', { name: '既存のヘルプ' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(center.getByRole('button', { name: '閉じる' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(center.getByRole('button', { name: '既存のヘルプ' })).toBeFocused();
   await center.getByRole('navigation', { name: '学習メニュー' }).getByRole('link', { name: 'サンプル' }).click();
   await center.locator('.learning-content li a').first().click();
   await center.getByRole('button', { name: 'コピー', exact: true }).click();

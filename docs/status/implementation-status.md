@@ -13,6 +13,7 @@
 - **画面証拠**: [Web](evidence/issue-216/web-learning-rhythm.png)、[Web 楽譜](evidence/issue-216/web-learning-score.png)、[VS Code](evidence/issue-216/vscode-learning-center.png)。
 - **レビュー対応**: A01 の音声を既存 Preview / Inspector リースに接続し、A02 の Web 履歴を履歴エントリー単位で復元する。A03 の Web・VS Code 実ホスト検証を追加。音声切替、停止失敗、連続操作、コピー、独立文書、履歴、狭幅・日本語・暗色・キーボードを検証。手動スクリーンリーダー確認と全教材受入は未検証。最終ゲートの結果は PR に記録する。
 - **再レビュー対応**: BFCache・更新準備中も現在の Learning リースの停止 ACK を受理する。停止確認に失敗した場合はセンターを保持して再試行できる。履歴途中の Close では切り捨てられた Forward を破棄する。該当ライフサイクルと履歴のブラウザー回帰を追加。
+- **Web キーボード**: macOS の Tab 設定に依存せず、センター内の操作を順方向・逆方向に移動できるようにする。
 
 ## Issue #212: Inspectorのプロパティ、パターン、変換、コード進行、分析
 

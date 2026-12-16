@@ -86,6 +86,25 @@ function visit(r: LearningRoute) {
   emit('action', { type: 'recent', routes: recent.value.map(routeKey) });
 }
 async function focusHeading() { await nextTick(); heading.value?.focus(); }
+function moveBrowserFocus(event: KeyboardEvent) {
+  if (!props.browserHistory || event.altKey || event.ctrlKey || event.metaKey) return;
+  const root = event.currentTarget as HTMLElement;
+  const targets = Array.from(root.querySelectorAll<HTMLElement>(
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  )).filter(element => element.getClientRects().length > 0 && !element.closest('[inert]'));
+  if (!targets.length) return;
+  const current = document.activeElement as HTMLElement | null;
+  const index = current ? targets.indexOf(current) : -1;
+  let next: HTMLElement | undefined;
+  if (index >= 0) next = targets[(index + (event.shiftKey ? -1 : 1) + targets.length) % targets.length];
+  else if (current && root.contains(current)) {
+    const ordered = event.shiftKey ? [...targets].reverse() : targets;
+    const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    next = ordered.find(element => Boolean(current.compareDocumentPosition(element) & direction));
+  }
+  event.preventDefault();
+  (next ?? (event.shiftKey ? targets.at(-1) : targets[0]))?.focus();
+}
 function setRoute(r: LearningRoute) {
   void audio.cancel();
   route.value = r; query.value = ''; visit(r); void focusHeading();
@@ -165,7 +184,7 @@ function link(kind: LearningRoute['kind'], id: string): LearningRoute { return {
 </script>
 
 <template>
-  <main class="learning-center" :aria-label="sectionLabel('home')">
+  <main class="learning-center" :aria-label="sectionLabel('home')" @keydown.tab="moveBrowserFocus">
     <header class="learning-header">
       <button type="button" @click="leaveCenter('close')">{{ t('閉じる', 'Close') }}</button>
       <h1 ref="heading" tabindex="-1">{{ title }}</h1>
