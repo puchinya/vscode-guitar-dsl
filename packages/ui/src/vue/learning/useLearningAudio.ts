@@ -49,7 +49,10 @@ export function useLearningAudio(locale: () => 'ja' | 'en', send: (action: Learn
       if (pending === message.token) { pending = ''; failed.value = true; playingId.value = ''; }
       return;
     }
-    if (message.type === 'audio.stop') { await stopLocal(message.leaseId, message.requestId); return; }
+    if (message.type === 'audio.stop') {
+      if (pending && message.requestId === 'learning:' + pending) { pending = ''; ++operation; }
+      await stopLocal(message.leaseId, message.requestId); return;
+    }
     const { id, token, leaseId, requestId } = message;
     if (pending !== token) { acknowledge('progressionAudioFailed', leaseId, requestId); return; }
     const serial = ++operation;
