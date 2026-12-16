@@ -10347,6 +10347,7 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
   const redo = await page.evaluate(() => (window as Window & { __guitarDslRedo?: () => boolean }).__guitarDslRedo?.() ?? false);
   expect(redo).toBe(true);
   await expectEditorSource(page, changed);
+  await waitForInitialPreviewToSettle(page);
 
   await propertiesTab.click();
   const bpm = page.locator('#property-bpm');
@@ -10357,6 +10358,7 @@ test('Issue #212 Inspector properties use one source edit and the read-only anal
 
   const importedInvalid = 'bpm: Infinity\n\n| C |';
   await editor.fill(importedInvalid);
+  await expect.poll(async () => (await readFirstWorkspaceTab(page))?.source).toBe(importedInvalid);
   const importedBpm = page.locator('#property-bpm');
   await expect(importedBpm).toHaveAttribute('type', 'text');
   await expect(importedBpm).toHaveValue('Infinity');

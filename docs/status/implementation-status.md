@@ -11,7 +11,7 @@
 - **状態**: 共通 Vue の学習センター、19章の目次、ローカル検索、深いリンク、履歴、例の表示・試聴・コピー・独立文書作成を実装。Web と VS Code はホスト側で履歴と文書を管理する。
 - **教材**: #215 の既存 Help・例・サンプルを使用。全構文の詳細な日英解説、正常・誤り例と修正の網羅は別コンテンツ PR 待ち。未提供項目には未収録を表示し、全構文受入は未検証。
 - **画面証拠**: [Web](evidence/issue-216/web-learning-rhythm.png)、[Web 楽譜](evidence/issue-216/web-learning-score.png)、[VS Code](evidence/issue-216/vscode-learning-center.png)。
-- **検証**: Web Chromium / WebKit の学習導線・検索・履歴・描画・焦点復帰・既存 Help fallback、VS Code パネル再利用、production PWA の focused E2E が PASS。Help / AI / learning / legal、ビルドと VS Code パッケージ作成も PASS。全体テストは既存の VS Code Pickup reset と WebKit Google Drive reconciliation のテストでそれぞれ失敗。失敗原因は未確定で、基準ブランチの個別実行は PASS。全体ゲートは未通過として PR に記録する。
+- **検証**: Web Chromium / WebKit の学習導線・検索・履歴・描画・焦点復帰・既存 Help fallback、VS Code パネル再利用、production PWA の focused E2E が PASS。Help / AI / learning / legal、ビルドと VS Code パッケージ作成も PASS。ローカル全体テストは VS Code Pickup reset と WebKit Google Drive reconciliation で失敗し、基準ブランチの個別実行は PASS。CI の WebKit は #212 Inspector テストで再実行時も失敗。編集反映の待機を追加し、個別 WebKit 5 回は PASS。最終 CI 結果は PR に記録する。
 
 ## Issue #212: Inspectorのプロパティ、パターン、変換、コード進行、分析
 
