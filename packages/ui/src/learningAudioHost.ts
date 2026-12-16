@@ -19,6 +19,14 @@ export class LearningAudioHost {
   constructor(private readonly lease: ProgressionAudioLeaseCoordinator,
     private readonly send: (message: LearningAudioMessage) => Promise<boolean>) {}
 
+  /** Lifecycle control is accepted only for the currently owned Learning lease. */
+  acknowledgeStop(message: ProgressionAudioAcknowledgement): boolean {
+    if (!message || message.command !== 'progressionAudioStopped' || typeof message.requestId !== 'string' || !isLearningAudioRequest(message.requestId)
+      || this.lease.activeRequestId !== message.requestId || this.lease.activeLeaseId !== message.leaseId) return false;
+    this.lease.acknowledge(message);
+    return true;
+  }
+
   async handle(action: LearningAudioAction): Promise<void> {
     if (action.type === 'audio.ack') { this.lease.acknowledge(action.message); return; }
     const generation = ++this.generation;

@@ -11,9 +11,8 @@ const props = defineProps<{ locale: 'ja' | 'en'; initialRecent?: unknown; browse
 const emit = defineEmits<{ action: [action: { type: 'copy' | 'open' | 'recent' | 'tutorial' | 'help' | 'close'; id?: string; routes?: string[] } | LearningAudioAction] }>();
 const audio = useLearningAudio(() => props.locale, action => emit('action', action));
 const { playingId, failed: audioFailed } = audio;
-defineExpose({ stopAudio: audio.cancel });
 async function leaveCenter(type: 'close' | 'help' | 'tutorial' | 'open', id?: string) {
-  await audio.cancel();
+  if (!await audio.cancel()) return;
   emit('action', { type, id });
 }
 const t = (ja: string, en: string) => props.locale === 'ja' ? ja : en;
@@ -42,6 +41,12 @@ function restoreBrowserEntry(): boolean {
 function saveBrowserHistory() {
   try { sessionStorage.setItem('guitardsl.learning.history.' + browserSession, JSON.stringify(history.value.map(routeKey))); } catch { /* Storage may be unavailable. */ }
 }
+function truncateBrowserHistory() {
+  if (!props.browserHistory) return;
+  history.value = history.value.slice(0, position.value + 1);
+  saveBrowserHistory();
+}
+defineExpose({ stopAudio: audio.cancel, truncateBrowserHistory });
 function beginBrowserHistory(r: LearningRoute) {
   browserSession = crypto.randomUUID();
   history.value = [r]; position.value = 0; saveBrowserHistory();

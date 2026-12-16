@@ -7964,6 +7964,8 @@ async function init(): Promise<void> {
 
 function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> {
   if (runtimeDisposed) return;
+  if (command.type === 'learning.audio' && command.action.type === 'audio.ack'
+    && learningAudio.acknowledgeStop(command.action.message)) return;
   if (command.type === 'lifecycle.pagehide' || command.type === 'lifecycle.pageshow') return dispatchWorkspaceCommand(command);
   if (command.type === 'pwa.update') return pwaRuntime.applyUpdate();
   if (command.type === 'preview.safe-reload') return reloadFailedPreviewSafely();
@@ -7973,6 +7975,8 @@ function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> 
 
 function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> {
   if (runtimeDisposed) return;
+  if (command.type === 'learning.audio' && command.action.type === 'audio.ack'
+    && learningAudio.acknowledgeStop(command.action.message)) return;
   if (command.type === 'lifecycle.pagehide') {
     if (command.persisted) suspendWorkspaceForBfcache();
     return;

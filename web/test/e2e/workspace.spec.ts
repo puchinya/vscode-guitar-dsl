@@ -4298,6 +4298,7 @@ async function installFakeAudio(page: Page): Promise<void> {
       resume(): Promise<void> { this.state = 'running'; return Promise.resolve(); }
       suspend(): Promise<void> {
         const target = window as Window & {
+          __guitarDslFailAudioSuspend?: boolean;
           __guitarDslHoldAudioSuspend?: boolean;
           __guitarDslAudioSuspendPending?: boolean;
           __guitarDslAudioSuspendCalls?: number;
@@ -4305,6 +4306,7 @@ async function installFakeAudio(page: Page): Promise<void> {
           __guitarDslAudioSuspendLastHold?: boolean;
           __guitarDslReleaseAudioSuspend?: () => void;
         };
+        if (target.__guitarDslFailAudioSuspend) return Promise.reject(new Error('Test suspend failure'));
         const held = target.__guitarDslHoldAudioSuspend === true;
         target.__guitarDslAudioSuspendCalls = (target.__guitarDslAudioSuspendCalls ?? 0) + 1;
         target.__guitarDslAudioSuspendLastState = this.state;
@@ -11779,6 +11781,74 @@ test('Learning audio keeps the latest rapid intent and stops on topic navigation
   await expect(center.getByRole('region', { name: 'Stroke Practice Starter' }).getByRole('button', { name: 'Play', exact: true })).toBeVisible();
   await center.getByRole('navigation', { name: 'Learning navigation' }).getByRole('link', { name: 'Syntax Reference' }).click();
   await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+});
+
+test('Learning audio releases its lease across persisted page transitions', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.goto('/#learning/topic/language-rhythm-strokes');
+  await waitForInitialPreviewToSettle(page);
+  await recordAudioTimeline(page);
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  const starter = center.getByRole('region', { name: 'Stroke Practice Starter' });
+  await starter.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(async () => (await readAudioTimeline(page)).some(e => e.scope === 'host' && e.kind === 'oscillator-started')).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.activeLeaseId).toBeUndefined();
+  await expect.poll(async () => {
+    const events = (await readAudioTimeline(page)).filter(e => e.scope === 'host');
+    const started = new Set(events.filter(e => e.kind === 'oscillator-started').map(e => e.id));
+    for (const event of events) if (event.kind === 'oscillator-stopped') started.delete(event.id);
+    return started.size;
+  }).toBe(0);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
+  const preview = page.frameLocator('#score-frame');
+  await expect(preview.locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await preview.locator('#btn-play').click();
+  await expect.poll(async () => (await readAudioTimeline(page)).some(e => e.scope === 'preview' && e.kind === 'oscillator-started')).toBe(true);
+  await preview.locator('#btn-stop').click();
+  await page.locator('#help-button').click();
+  await center.getByRole('searchbox').fill('Rhythm and Strokes');
+  await center.locator('a[href="#learning/topic/language-rhythm-strokes"]').click();
+  const priorStarts = (await readAudioTimeline(page)).filter(e => e.scope === 'host' && e.kind === 'oscillator-started').length;
+  await starter.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(starter.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(2);
+  await expect.poll(async () => (await readAudioTimeline(page)).filter(e => e.scope === 'host' && e.kind === 'oscillator-started').length).toBeGreaterThan(priorStarts);
+});
+
+test('Learning audio keeps the center open on Stop failure and allows recovery', async ({ page }) => {
+  await installFakeAudio(page);
+  await page.goto('/#learning/topic/language-rhythm-strokes');
+  await waitForInitialPreviewToSettle(page);
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  const starter = center.getByRole('region', { name: 'Stroke Practice Starter' });
+  await starter.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(starter.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(2);
+  await page.evaluate(() => { (window as Window & { __guitarDslFailAudioSuspend?: boolean }).__guitarDslFailAudioSuspend = true; });
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(center.getByText('Playback unavailable')).toBeVisible();
+  await expect(center).toBeVisible();
+  await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-progression-audio-locked', 'true');
+  await page.evaluate(() => { (window as Window & { __guitarDslFailAudioSuspend?: boolean }).__guitarDslFailAudioSuspend = false; });
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(center).toBeHidden();
+  await expect.poll(async () => (await readPreviewDeliveryTestState(page))?.activeLeaseId).toBeUndefined();
+  await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
+});
+
+test('Learning history truncates forward entries when closing from the middle', async ({ page }) => {
+  await page.goto('/#learning/section/home');
+  const center = page.getByRole('dialog', { name: 'Learning Center' });
+  await center.getByRole('navigation', { name: 'Learning navigation' }).getByRole('link', { name: 'Syntax Reference' }).click();
+  await center.getByRole('link', { name: 'Guitar Tablature' }).click();
+  await center.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/#learning\/section\/syntax$/);
+  await expect(center.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
+  await center.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.goBack();
+  await expect(center).toBeVisible();
+  await expect(center.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
 });
 
 test('Learning examples copy exact source, open independent documents and persist recents', async ({ page }) => {

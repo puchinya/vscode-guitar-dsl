@@ -36,10 +36,13 @@ async function show(fromUrl = false) {
 async function close(updateUrl = true) {
   ++opening;
   if (!open.value) return;
-  await center.value?.stopAudio();
+  if (await center.value?.stopAudio() === false) return;
   dialog.value?.close();
   open.value = false;
-  if (updateUrl && routeFromHash(location.hash)) history.pushState({}, '', previousUrl || location.pathname + location.search);
+  if (updateUrl && routeFromHash(location.hash)) {
+    center.value?.truncateBrowserHistory();
+    history.pushState({}, '', previousUrl || location.pathname + location.search);
+  }
   void nextTick(() => window.requestAnimationFrame(() => {
     if (invoker?.isConnected) invoker.focus();
     else document.getElementById('help-button')?.focus();

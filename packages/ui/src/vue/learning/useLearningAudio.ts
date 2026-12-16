@@ -14,7 +14,7 @@ export function useLearningAudio(locale: () => 'ja' | 'en', send: (action: Learn
   let operation = 0;
   let stopping = false;
   let advancing = false;
-  let stopPromise: Promise<void> | undefined;
+  let stopPromise: Promise<boolean> | undefined;
   function acknowledge(command: 'progressionAudioStarted' | 'progressionAudioStopped' | 'progressionAudioFailed', leaseId: string, requestId: string) {
     send({ type: 'audio.ack', message: { command, leaseId, requestId } });
   }
@@ -30,17 +30,19 @@ export function useLearningAudio(locale: () => 'ja' | 'en', send: (action: Learn
     else player.update(data);
     return player;
   }
-  function stopLocal(leaseId: string, requestId: string): Promise<void> {
+  function stopLocal(leaseId: string, requestId: string): Promise<boolean> {
     if (!active || active.leaseId !== leaseId || active.requestId !== requestId) {
-      acknowledge('progressionAudioStopped', leaseId, requestId); return Promise.resolve();
+      acknowledge('progressionAudioStopped', leaseId, requestId); return Promise.resolve(true);
     }
     if (stopPromise) return stopPromise;
     ++operation; stopping = true;
     stopPromise = (async () => {
       const stopped = await player?.stopAndLock() ?? true;
-      if (stopped && active?.leaseId === leaseId) { active = undefined; playingId.value = ''; }
+      if (stopped && active?.leaseId === leaseId) { active = undefined; playingId.value = ''; failed.value = false; }
       stopping = false;
       if (stopped) acknowledge('progressionAudioStopped', leaseId, requestId);
+      else failed.value = true;
+      return stopped;
     })().finally(() => { stopPromise = undefined; });
     return stopPromise;
   }
@@ -79,10 +81,10 @@ export function useLearningAudio(locale: () => 'ja' | 'en', send: (action: Learn
     pending = crypto.randomUUID();
     send({ type: 'audio.request', id, token: pending });
   }
-  async function cancel() {
-    if (!pending && !active) return;
+  async function cancel(): Promise<boolean> {
+    if (!pending && !active) return true;
     pending = ''; ++operation; send({ type: 'audio.cancel' });
-    if (active) await stopLocal(active.leaseId, active.requestId);
+    return active ? stopLocal(active.leaseId, active.requestId) : true;
   }
   const onMessage = (event: Event) => { void receive((event as CustomEvent<LearningAudioMessage>).detail); };
   const onVisibility = () => { if (document.hidden) void cancel(); };
@@ -92,10 +94,12 @@ export function useLearningAudio(locale: () => 'ja' | 'en', send: (action: Learn
     document.addEventListener('visibilitychange', onVisibility);
   });
   onBeforeUnmount(() => {
+    const lease = active;
     void cancel();
-    if (active) void stopLocal(active.leaseId, active.requestId);
     const current = player;
-    if (current) void current.stopAndLock().finally(() => current.dispose());
+    if (current) void current.disposeAndConfirm().then(confirmed => {
+      if (confirmed && lease) acknowledge('progressionAudioStopped', lease.leaseId, lease.requestId);
+    });
     window.removeEventListener('guitardsl-learning-audio-message', onMessage);
     window.removeEventListener('pagehide', cancel);
     document.removeEventListener('visibilitychange', onVisibility);

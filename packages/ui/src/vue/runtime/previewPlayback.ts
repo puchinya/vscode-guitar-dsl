@@ -363,6 +363,20 @@ export class PreviewPlaybackController {
     if (context && context.state !== 'closed') void context.close().catch(() => {});
   }
 
+  /** Confirm the audio context is closed before releasing an outstanding host lease. */
+  async disposeAndConfirm(): Promise<boolean> {
+    this.locked = true;
+    this.synchronized = false;
+    this.stop();
+    const context = this.context;
+    try {
+      if (context && context.state !== 'closed') await context.close();
+      if (context && context.state !== 'closed') return false;
+      this.dispose();
+      return true;
+    } catch { return false; }
+  }
+
   private publish(): void {
     const position = this.isAdvancing() ? this.currentScoreTime() : this.position;
     this.onChange({
