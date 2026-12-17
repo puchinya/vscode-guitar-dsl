@@ -4,7 +4,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { practiceGuideLayoutReady, type PracticeGuideLayoutObservation } from './previewLayoutReadiness';
+import { waitForPracticeGuideLayout as waitForObservedPracticeGuideLayout, type PracticeGuideLayoutObservation } from './previewLayoutReadiness';
 import { activateInspectorControlWithKeyboard, captureInspectorWebviewScreenshot, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateChordWebview, evaluateInspectorWebview, evaluateLearningWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
 import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, getWorkbenchFocusTrace, isDocumentActiveInColumn, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
 import { captureWorkbenchSnapshot, matchesWorkbenchSnapshot, restoreDefaultPreviewPreferencesForIsolatedTest,
@@ -309,9 +309,8 @@ async function setPreviewPracticeEnabled(enabled: boolean): Promise<void> {
 }
 
 async function waitForPracticeGuideLayout(width: number, grid: number): Promise<void> {
-  let last: PracticeGuideLayoutObservation | undefined;
-  for (let attempt = 0; attempt < 80; attempt++) {
-    last = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
+  const read = async (): Promise<PracticeGuideLayoutObservation> =>
+    JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
       const panel = document.getElementById('practice-guide-panel');
       const stage = document.getElementById('practice-guide-pair-page');
       return {
@@ -320,14 +319,14 @@ async function waitForPracticeGuideLayout(width: number, grid: number): Promise<
         cards: [...(stage?.querySelectorAll('.practice-guide-compact-measure') || [])].map(card => {
           const svg = card.querySelector('.practice-guide-compact-svg');
           return { width: card.getBoundingClientRect().width, svgWidth: svg?.viewBox.baseVal.width || 0,
-            grid: Number(svg?.dataset.guideGrid) };
+            grid: Number(svg?.dataset.guideGrid),
+            measureMatches: Number(svg?.dataset.guideMeasureNumber) === Number(card.dataset.guideMeasureIndex) + 1,
+            visibleSymbols: [...(svg?.querySelectorAll('.practice-guide-compact-symbol') || [])]
+              .filter(symbol => getComputedStyle(symbol).display !== 'none').length };
         })
       };
     })())`)) as PracticeGuideLayoutObservation;
-    if (practiceGuideLayoutReady(last, width, grid)) return;
-    await settle(50);
-  }
-  assert.fail(`Practice Guide layout did not settle at ${width}px / grid ${grid}: ${JSON.stringify(last)}`);
+  await waitForObservedPracticeGuideLayout(width, grid, read, async () => { await settle(50); });
 }
 
 async function waitForPreviewBottomPanelsStable(
@@ -1046,6 +1045,9 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       const positions: number[] = [];
       for (const audioTime of [0.1, 0.25, 0.4]) {
         await advanceClock(audioTime);
+        const previousX = positions.at(-1) ?? initialX;
+        await waitForPreviewWebview(`Number(document.querySelector('.practice-guide-compact-measure.is-current .practice-guide-compact-playhead')?.getAttribute('x1')) > ${previousX}`,
+          `Guide playhead renders after audio clock advances to ${audioTime}`);
         const state = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
           const refs = window.__issue208GuideNodes;
           const card = document.querySelector('.practice-guide-compact-measure.is-current');

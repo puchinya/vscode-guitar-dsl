@@ -8,10 +8,12 @@
 
 ## Issue #223: VS Code E2E の計測と接続
 
-- #162 の計測前に実 viewport、Practice Guide の実幅、選択グリッド、4カードの SVG viewBox 幅の一致を待つ。既存の幾何アサーションと許容値は維持した。#208 の Preview 評価は接続準備中の切断に限り同一文書を再探索し、評価送信後は再実行しない。
-- 基準 `4d6015a` と main `47f4ce2` の調査時 E2E はそれぞれ 147/149 passing、各 7 pending。元の障害原因との因果関係は未確定。模擬 CDP の切断回帰は基準コードで失敗し、修正後に通過。送信後の切断で再実行しないことも検証した。
-- 修正後の対象 E2E は 4/4 PASS。全体 E2E は初回 148 passing / 7 pending / 1 failing。失敗は #212 Inspector の入力検証で、個別診断は 1/1 PASS。2回目は 149 passing / 7 pending。初回の `npm test` は FAIL のまま記録する。
-- `npm run compile`、`npm run vscode:prepublish`、`npx @vscode/vsce ls` は PASS。root unit は 1,183 PASS、別実行の Web E2E は 446 PASS / 4 skipped。必須 CI の結果は PR に記録する。製品描画、仕様、閾値に変更はない。
+- #162 は実 viewport、Practice Guide の実幅、選択グリッド、4カードの SVG 幅、対応する小節と表示内容の一致を待つ。既存の幾何アサーションと許容値は維持した。#208 は音声時計の進行後に実際の playhead 移動を待って計測する。
+- #208 の Preview 評価は実行コンテキスト内で文書 URI を検証する。送信前の切断のみ同一文書を再探索し、送信後は再実行しない。待機中に保留要求がない状態での切断も記録する。
+- 模擬 CDP で文書切替、再探索後の切替、要求間の切断を修正前に再現し、修正後は全7件 PASS。遅延レイアウトの制御試験では旧180ms待機で128px / grid 8 / 内容未表示を計測し失敗、新方式は250msで89px / grid 16 / 16記号を確認して成功した。実障害との因果関係は未確定。
+- 対象 E2E は 5/5 PASS。全体 E2E 安定性試験は独立5回すべて149 passing / 7 pending、再試行なし。macOS arm64、Node 26.7.0、VS Code 1.151.0。試験時は修正を作業ツリーに保持していたため、記録された Git HEAD は修正前のコミットを指す。
+- `npm test` は unit 1,187 PASS 後、#212 の「invalid values stay in the field with an inline error」で失敗し、E2E は148 passing / 7 pending / 1 failing。Web 検証は未到達。修正前 HEAD でも同じ #212 失敗を観測した。ベース `47f4ce2` の同環境全体 E2E は初回 #208 playhead 失敗、追加比較は149 passing / 7 pending。#212 個別とベースの遅延診断は PASS。#212 の実障害が独立した既存不具合か、タイミングに影響を受けた回帰かは未確定。最終ゲートは FAIL のまま記録する。
+- `npm run compile`、`npm run vscode:prepublish`、`npx @vscode/vsce ls` は PASS。必須 CI の結果は PR に記録する。製品仕様と閾値は変更していない。
 
 ## Issue #216: Learning Center
 

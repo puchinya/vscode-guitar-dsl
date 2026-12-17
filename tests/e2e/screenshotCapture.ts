@@ -685,8 +685,14 @@ async function evaluatePreviewTarget<T>(target: DevToolsTarget, expression: stri
       }
     }
     if (contextId === undefined) throw new Error(`Could not create a Preview evaluation context for ${lastFrames.join(' | ')}`);
+    if (!target.previewDocumentUri) throw new Error('Preview evaluation requires a document identity');
+    // Check and start the operation in one renderer task. Discovery used a different
+    // connection and the singleton Preview may have switched documents since then.
+    const guardedExpression = `if (document.body?.dataset.previewDocumentUri !== ${JSON.stringify(target.previewDocumentUri)}) {
+      throw new Error('Preview document identity changed before evaluation');
+    }\n${expression}`;
     // Once evaluation is sent its effects are unknown on disconnect. Never replay it.
-    const response = await send('Runtime.evaluate', { contextId, expression, returnByValue: true, awaitPromise: true })
+    const response = await send('Runtime.evaluate', { contextId, expression: guardedExpression, returnByValue: true, awaitPromise: true })
       .catch(error => {
         if (error instanceof DevToolsDisconnectedError) throw new Error(error.message);
         throw error;
@@ -1303,6 +1309,7 @@ async function withDevToolsTarget<T>(
   });
 
   let nextId = 0;
+  let disconnected: DevToolsDisconnectedError | undefined;
   const pending = new Map<number, {
     resolve: (value: Record<string, unknown>) => void;
     reject: (error: Error) => void;
@@ -1324,15 +1331,24 @@ async function withDevToolsTarget<T>(
     if (message.error) handler.reject(new Error(message.error.message ?? 'DevTools command failed'));
     else handler.resolve(message.result ?? {});
   });
-  socket.addEventListener('close', () => {
+  const markDisconnected = (): DevToolsDisconnectedError => {
+    disconnected ??= new DevToolsDisconnectedError('DevTools connection closed before the command completed');
     for (const [id, handler] of pending) {
       pending.delete(id);
       clearTimeout(handler.timeout);
-      handler.reject(new DevToolsDisconnectedError('DevTools connection closed before the command completed'));
+      handler.reject(disconnected);
     }
-  });
+    return disconnected;
+  };
+  socket.addEventListener('close', markDisconnected);
+  socket.addEventListener('error', markDisconnected);
 
   const send: SendDevToolsCommand = (method, params = {}) => {
+    // A close can arrive while there are no pending commands, including during
+    // the frame retry delay. WebSocket.send may silently discard on a closed socket.
+    if (disconnected || socket.readyState === 2 || socket.readyState === 3) {
+      return Promise.reject(new DevToolsDisconnectedError(`${method}: ${markDisconnected().message}`));
+    }
     const id = ++nextId;
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
@@ -1351,7 +1367,11 @@ async function withDevToolsTarget<T>(
       } catch (error) {
         pending.delete(id);
         clearTimeout(timeout);
-        reject(new Error(`${method}: ${error instanceof Error ? error.message : String(error)}`));
+        if (disconnected || socket.readyState === 2 || socket.readyState === 3) {
+          reject(new DevToolsDisconnectedError(`${method}: ${markDisconnected().message}`));
+        } else {
+          reject(new Error(`${method}: ${error instanceof Error ? error.message : String(error)}`));
+        }
       }
     });
   };
