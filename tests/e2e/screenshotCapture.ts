@@ -8,6 +8,7 @@ interface DevToolsTarget {
   readonly title: string;
   readonly url: string;
   readonly webSocketDebuggerUrl: string;
+  readonly previewDocumentUri?: string;
 }
 
 interface DevToolsResponse {
@@ -24,6 +25,13 @@ class DevToolsTimeoutError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'DevToolsTimeoutError';
+  }
+}
+
+class DevToolsDisconnectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DevToolsDisconnectedError';
   }
 }
 
@@ -83,7 +91,7 @@ async function waitForPreviewTarget(port: number, expectedDocumentUri?: string):
       && !item.url.includes('purpose=webviewView'));
     for (const candidate of previewTargets) {
       try {
-        const containsPreviewDom = await withDevToolsTarget(candidate, async send => {
+        const previewUri = await withDevToolsTarget(candidate, async send => {
           await send('Runtime.enable');
           const tree = await send('Page.getFrameTree');
           const frameTree = tree.frameTree as Record<string, unknown> | undefined;
@@ -100,18 +108,19 @@ async function waitForPreviewTarget(port: number, expectedDocumentUri?: string):
               if (root?.url?.startsWith('vscode-webview://')) frameId = root.id;
             }
           }
-          if (!frameId) return false;
+          if (!frameId) return undefined;
           const isolated = await send('Page.createIsolatedWorld', { frameId, worldName: 'guitardsl-preview-target-check' });
-          if (typeof isolated.executionContextId !== 'number') return false;
+          if (typeof isolated.executionContextId !== 'number') return undefined;
           const result = await send('Runtime.evaluate', {
             contextId: isolated.executionContextId,
             expression: `JSON.stringify({ ready: !!document.querySelector('.toolbar-container') && !!document.getElementById('preview-edit-row'), uri: document.body?.dataset.previewDocumentUri })`,
             returnByValue: true
           });
           const state = JSON.parse(String((result.result as { value?: unknown } | undefined)?.value ?? '{}')) as { ready?: boolean; uri?: string };
-          return state.ready === true && (!expectedDocumentUri || state.uri === expectedDocumentUri);
+          return state.ready === true && typeof state.uri === 'string' && state.uri.length > 0
+            && (!expectedDocumentUri || state.uri === expectedDocumentUri) ? state.uri : undefined;
         });
-        if (containsPreviewDom) return candidate;
+        if (previewUri) return { ...candidate, previewDocumentUri: previewUri };
       } catch (error) {
         if (error instanceof DevToolsTimeoutError) throw error;
         // A webview may be shutting down while a different Preview target is opening.
@@ -676,7 +685,12 @@ async function evaluatePreviewTarget<T>(target: DevToolsTarget, expression: stri
       }
     }
     if (contextId === undefined) throw new Error(`Could not create a Preview evaluation context for ${lastFrames.join(' | ')}`);
-    const response = await send('Runtime.evaluate', { contextId, expression, returnByValue: true, awaitPromise: true });
+    // Once evaluation is sent its effects are unknown on disconnect. Never replay it.
+    const response = await send('Runtime.evaluate', { contextId, expression, returnByValue: true, awaitPromise: true })
+      .catch(error => {
+        if (error instanceof DevToolsDisconnectedError) throw new Error(error.message);
+        throw error;
+      });
     if (response.exceptionDetails) {
       const details = response.exceptionDetails as { text?: string; exception?: { description?: string; value?: string } };
       throw new Error(`Preview Webview evaluation raised an exception (${details.exception?.description ?? details.exception?.value ?? details.text ?? 'unknown'})`);
@@ -689,12 +703,14 @@ async function evaluatePreviewTarget<T>(target: DevToolsTarget, expression: stri
 /** Evaluates an expression in the singleton Preview WebviewPanel renderer. */
 export async function evaluatePreviewWebview<T>(expression: string, expectedDocumentUri?: string): Promise<T> {
   const port = Number(process.env.GUITARDSL_E2E_CDP_PORT);
+  let documentUri = expectedDocumentUri;
   for (let evaluationAttempt = 0; evaluationAttempt < 3; evaluationAttempt++) {
-    const target = await waitForPreviewTarget(port, expectedDocumentUri);
+    const target = await waitForPreviewTarget(port, documentUri);
+    documentUri ??= target.previewDocumentUri;
     try {
       return await evaluatePreviewTarget<T>(target, expression);
     } catch (error) {
-      if (!(error instanceof Error) || !/Cannot find context with specified id/.test(error.message) || evaluationAttempt === 2) throw error;
+      if (!(error instanceof DevToolsDisconnectedError) || !documentUri || evaluationAttempt === 2) throw error;
       await new Promise(resolve => setTimeout(resolve, 40));
     }
   }
@@ -1276,13 +1292,13 @@ async function withDevToolsTarget<T>(
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      reject(new Error(`Could not connect to DevTools target: ${target.title}`));
+      reject(new DevToolsDisconnectedError(`Could not connect to DevTools target: ${target.title}`));
     }, { once: true });
     socket.addEventListener('close', () => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      reject(new Error(`DevTools target closed before connecting: ${target.title}`));
+      reject(new DevToolsDisconnectedError(`DevTools target closed before connecting: ${target.title}`));
     }, { once: true });
   });
 
@@ -1312,7 +1328,7 @@ async function withDevToolsTarget<T>(
     for (const [id, handler] of pending) {
       pending.delete(id);
       clearTimeout(handler.timeout);
-      handler.reject(new Error('DevTools connection closed before the command completed'));
+      handler.reject(new DevToolsDisconnectedError('DevTools connection closed before the command completed'));
     }
   });
 
@@ -1325,7 +1341,9 @@ async function withDevToolsTarget<T>(
       }, DEVTOOLS_TIMEOUT_MS);
       pending.set(id, {
         resolve,
-        reject: error => reject(new Error(`${method}: ${error.message}`)),
+        reject: error => reject(error instanceof DevToolsDisconnectedError
+          ? new DevToolsDisconnectedError(`${method}: ${error.message}`)
+          : new Error(`${method}: ${error.message}`)),
         timeout
       });
       try {

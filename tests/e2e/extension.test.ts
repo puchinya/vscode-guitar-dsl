@@ -4,6 +4,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { practiceGuideLayoutReady, type PracticeGuideLayoutObservation } from './previewLayoutReadiness';
 import { activateInspectorControlWithKeyboard, captureInspectorWebviewScreenshot, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateChordWebview, evaluateInspectorWebview, evaluateLearningWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
 import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, getWorkbenchFocusTrace, isDocumentActiveInColumn, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
 import { captureWorkbenchSnapshot, matchesWorkbenchSnapshot, restoreDefaultPreviewPreferencesForIsolatedTest,
@@ -305,6 +306,28 @@ async function setPreviewPracticeEnabled(enabled: boolean): Promise<void> {
     await settle(20);
   }
   assert.fail(`Preview did not converge to ${targetMode} mode with matching Practice aria/row state: ${JSON.stringify(lastState)}`);
+}
+
+async function waitForPracticeGuideLayout(width: number, grid: number): Promise<void> {
+  let last: PracticeGuideLayoutObservation | undefined;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    last = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
+      const panel = document.getElementById('practice-guide-panel');
+      const stage = document.getElementById('practice-guide-pair-page');
+      return {
+        viewportWidth: innerWidth, panelWidth: panel?.clientWidth || 0,
+        slotWidth: Number(panel?.dataset.guideSlotWidth), grid: Number(panel?.dataset.guideGrid),
+        cards: [...(stage?.querySelectorAll('.practice-guide-compact-measure') || [])].map(card => {
+          const svg = card.querySelector('.practice-guide-compact-svg');
+          return { width: card.getBoundingClientRect().width, svgWidth: svg?.viewBox.baseVal.width || 0,
+            grid: Number(svg?.dataset.guideGrid) };
+        })
+      };
+    })())`)) as PracticeGuideLayoutObservation;
+    if (practiceGuideLayoutReady(last, width, grid)) return;
+    await settle(50);
+  }
+  assert.fail(`Practice Guide layout did not settle at ${width}px / grid ${grid}: ${JSON.stringify(last)}`);
 }
 
 async function waitForPreviewBottomPanelsStable(
@@ -2055,7 +2078,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         await setPreviewPracticeEnabled(true);
         await setPreviewWebviewViewportWidth(400);
         await evaluatePreviewWebview<void>("(() => { const grid = document.getElementById('practice-guide-grid'); grid.value = '16'; grid.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await settle(180);
+        await waitForPracticeGuideLayout(400, 16);
 
         const visual = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
           const stage = document.getElementById('practice-guide-pair-page');
@@ -2191,7 +2214,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           `all technique states retain the 2.65px native shaft stroke: ${JSON.stringify(visual.strokeWidths)}`);
 
         await setPreviewWebviewViewportWidth(320);
-        await settle(150);
+        await waitForPracticeGuideLayout(320, 16);
         const narrowPm = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify([...document.querySelectorAll(
           '.practice-guide-compact-pm-label[data-guide-measure="0"]')].map(item => {
             const rect = item.getBoundingClientRect();
@@ -2213,7 +2236,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           'PM annotations follow seek time and preserve the upcoming run state');
         await evaluatePreviewWebview<void>(`(() => { const seek = document.getElementById('playback-seek'); seek.value = '0'; seek.dispatchEvent(new Event('input', { bubbles: true })); seek.dispatchEvent(new Event('change', { bubbles: true })); })()`);
         await setPreviewWebviewViewportWidth(400);
-        await settle(150);
+        await waitForPracticeGuideLayout(400, 16);
 
         const captureScreenshots = process.env.GUITARDSL_E2E_CAPTURE_SCREENSHOTS === '1';
         if (captureScreenshots) {
@@ -2276,7 +2299,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           const select = document.getElementById('practice-guide-grid');
           select.value = '${grid}'; select.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
-        await settle(60);
+
       };
       const captureScreenshots = process.env.GUITARDSL_E2E_CAPTURE_SCREENSHOTS === '1';
       const geometryWidths = captureScreenshots
@@ -2285,11 +2308,12 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       try {
         for (const width of geometryWidths) {
           await setPreviewWebviewViewportWidth(width);
-          await settle(120);
+
           for (const melodyVisible of [true, false]) {
             await setMelodyVisibility(melodyVisible);
             for (const grid of ['4', '8', '16'] as const) {
             await setGrid(grid);
+            await waitForPracticeGuideLayout(width, Number(grid));
             const geometry = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
               const stage = document.getElementById('practice-guide-pair-page');
               const cards = [...stage.querySelectorAll('.practice-guide-compact-measure')];
@@ -2899,12 +2923,12 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       await waitForPreviewDocument();
       await setPreviewPracticeEnabled(true);
       await evaluatePreviewWebview<void>("(() => { const select = document.getElementById('practice-guide-grid'); select.value = '16'; select.dispatchEvent(new Event('change', { bubbles: true })); })()");
-      await settle(150);
+
 
       try {
         for (const width of [400, 600]) {
           await setPreviewWebviewViewportWidth(width);
-          await settle(140);
+          await waitForPracticeGuideLayout(width, 16);
           const geometry = JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
             const cards = [...document.querySelectorAll('#practice-guide-pair-page .practice-guide-compact-measure')];
             return cards.map(card => {

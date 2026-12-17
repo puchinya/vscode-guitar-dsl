@@ -6,6 +6,13 @@
 - **最終更新日**: 2026-12-13
 - **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。Issue #203 / [PR #207](https://github.com/puchinya/vscode-guitar-dsl/pull/207) は `main` へマージ済みで、Issue #203はclosed。[Issue #208 / PR #209](https://github.com/puchinya/vscode-guitar-dsl/pull/209) はreview #7453631370 のPreview/Guideとreview #7455885100 のInspector ACK/audio E2E指摘に対応し、capture-enabled音声E2E 6/6、current-HEAD self-review、Required Checksを通過。PRはreview中で、mergeは行わない。Issue #210 / [PR #211](https://github.com/puchinya/vscode-guitar-dsl/pull/211) はreview #7591968143 のP1/P2に加え、再レビュー #7623195118/#7637304094 の安定GET retry境界P2を修正。ローカル最終hookはPASSし、GitHub CIとself-reviewの最新状態はPR本文に記録する。Draftを維持し、mergeしない。[Issue #212 / PR #213](https://github.com/puchinya/vscode-guitar-dsl/pull/213) は非Draftでreview中。review #7663198642 の追加指摘と再レビュー #7664513492 を反映し、現HEADの自己レビューとRequired Checksを更新する。mergeしない。
 
+## Issue #223: VS Code E2E の計測と接続
+
+- #162 の計測前に実 viewport、Practice Guide の実幅、選択グリッド、4カードの SVG viewBox 幅の一致を待つ。既存の幾何アサーションと許容値は維持した。#208 の Preview 評価は接続準備中の切断に限り同一文書を再探索し、評価送信後は再実行しない。
+- 基準 `4d6015a` と main `47f4ce2` の調査時 E2E はそれぞれ 147/149 passing、各 7 pending。元の障害原因との因果関係は未確定。模擬 CDP の切断回帰は基準コードで失敗し、修正後に通過。送信後の切断で再実行しないことも検証した。
+- 修正後の対象 E2E は 4/4 PASS。全体 E2E は初回 148 passing / 7 pending / 1 failing。失敗は #212 Inspector の入力検証で、個別診断は 1/1 PASS。2回目は 149 passing / 7 pending。初回の `npm test` は FAIL のまま記録する。
+- `npm run compile`、`npm run vscode:prepublish`、`npx @vscode/vsce ls` は PASS。root unit は 1,183 PASS、別実行の Web E2E は 446 PASS / 4 skipped。必須 CI の結果は PR に記録する。製品描画、仕様、閾値に変更はない。
+
 ## Issue #216: Learning Center
 
 - **状態**: 共通 Vue の学習センター、19章の目次、ローカル検索、深いリンク、履歴、例の表示・試聴・コピー・独立文書作成を実装。Web と VS Code はホスト側で履歴と文書を管理する。
