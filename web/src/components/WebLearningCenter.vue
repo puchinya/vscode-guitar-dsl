@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import LearningCenter from '@guitardsl/ui/vue/learning/LearningCenter.vue';
-import { useCancelCurrentLearningAudio } from '@guitardsl/ui/vue/learning/learningAudioScope';
+import { useCancelCurrentLearningAudio, useLearningTransition } from '@guitardsl/ui/vue/learning/learningAudioScope';
 import { routeFromHash, recentRoutes, routeKey } from '@guitardsl/ui/vue/learning/navigation';
 import type { LearningAction } from '@guitardsl/ui/vue/learning/mount';
 import { getLearningCatalog } from '@guitardsl/learning';
@@ -20,37 +20,47 @@ let opening = 0;
 let writes = Promise.resolve();
 const key = 'learning-recent-v1';
 const cancelAudio = useCancelCurrentLearningAudio();
+const beginTransition = useLearningTransition();
 async function show(fromUrl = false, topic?: string) {
   if (open.value) return;
   const sequence = ++opening;
-  if (!await cancelAudio() || sequence !== opening) return;
-  invoker = props.getInvoker() ?? (document.activeElement instanceof HTMLElement && document.activeElement !== document.body
-    ? document.activeElement : document.getElementById('help-button'));
-  previousUrl = location.pathname + location.search + (routeFromHash(location.hash) ? '' : location.hash);
-  if (!fromUrl) history.pushState({ learning: true }, '', topic ? '#learning/topic/' + topic : '#learning/section/home');
-  let stored: unknown;
-  try { stored = await indexedDb.getValue('settings', key); } catch { stored = []; }
-  if (sequence !== opening) return;
-  recent.value = recentRoutes(stored).map(routeKey);
-  open.value = true;
-  await nextTick();
-  if (dialog.value && !dialog.value.open) dialog.value.showModal();
+  const release = beginTransition();
+  try {
+    if (!await cancelAudio() || sequence !== opening) return;
+    const target = props.getInvoker() ?? (document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement : document.getElementById('help-button'));
+    const previous = location.pathname + location.search + (routeFromHash(location.hash) ? '' : location.hash);
+    let stored: unknown;
+    try { stored = await indexedDb.getValue('settings', key); } catch { stored = []; }
+    if (sequence !== opening) return;
+    invoker = target;
+    previousUrl = previous;
+    if (!fromUrl) history.pushState({ learning: true }, '', topic ? '#learning/topic/' + topic : '#learning/section/home');
+    recent.value = recentRoutes(stored).map(routeKey);
+    open.value = true;
+    await nextTick();
+    if (sequence === opening && dialog.value && !dialog.value.open) dialog.value.showModal();
+  } finally { release(); }
 }
 async function close(updateUrl = true) {
   ++opening;
   if (!open.value) return true;
-  if (await center.value?.stopAudio() === false) return false;
-  dialog.value?.close();
-  open.value = false;
-  if (updateUrl && routeFromHash(location.hash)) {
-    center.value?.truncateBrowserHistory();
-    history.pushState({}, '', previousUrl || location.pathname + location.search);
-  }
-  void nextTick(() => window.requestAnimationFrame(() => {
-    if (invoker?.isConnected) invoker.focus();
-    else document.getElementById('help-button')?.focus();
-  }));
-  return true;
+  const release = beginTransition();
+  try {
+    if (await center.value?.stopAudio() === false) return false;
+    dialog.value?.close();
+    if (updateUrl && routeFromHash(location.hash)) {
+      center.value?.truncateBrowserHistory();
+      history.pushState({}, '', previousUrl || location.pathname + location.search);
+    }
+    open.value = false;
+    await nextTick();
+    window.requestAnimationFrame(() => {
+      if (invoker?.isConnected) invoker.focus();
+      else document.getElementById('help-button')?.focus();
+    });
+    return true;
+  } finally { release(); }
 }
 async function copySource(source: string) {
   let ok = false;

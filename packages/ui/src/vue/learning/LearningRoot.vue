@@ -1,36 +1,55 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import LearningCenter from './LearningCenter.vue';
 import TutorialPanel from './TutorialPanel.vue';
 import { provideLearningAudio } from './learningAudioScope';
 import type { LearningAction } from './mount';
 import type { TutorialSnapshot } from '../../tutorial/protocol';
 const props = defineProps<{ locale:'ja'|'en'; initialRecent?:unknown; initialRoute?:string; initialTutorial?:boolean; onAction:(a:LearningAction)=>void }>();
-const audio = provideLearningAudio(() => props.locale, a => props.onAction(a))('tutorial');
+const audioScope = provideLearningAudio(() => props.locale, a => props.onAction(a));
+const audio = audioScope('tutorial');
 const center = ref<InstanceType<typeof LearningCenter>>();
 const tutorial = ref(props.initialTutorial ?? false);
 const snapshot = ref<TutorialSnapshot>();
 const route = ref(props.initialRoute);
 async function centerAction(a: LearningAction) {
   if (a.type === 'tutorial') {
-    if (await center.value?.stopAudio() === false) return;
-    tutorial.value = true; props.onAction({type:'tutorial.request', id:a.id});
+    const release = audioScope.beginTransition();
+    try {
+      if (await center.value?.stopAudio() === false) return;
+      tutorial.value = true; props.onAction({type:'tutorial.request', id:a.id});
+      await nextTick();
+    } finally { release(); }
   } else props.onAction(a);
 }
 async function leaveTutorial() {
-  if (!await audio.cancel()) return;
-  tutorial.value = false; route.value = 'section/tutorials';
+  const release = audioScope.beginTransition();
+  try {
+    if (!await audio.cancel()) return;
+    tutorial.value = false; route.value = 'section/tutorials';
+    await nextTick();
+  } finally { release(); }
 }
 function receive(event: Event) {
   const data=(event as CustomEvent<{type:string;snapshot?:TutorialSnapshot;topic?:string}>).detail;
   if (data.type==='snapshot') snapshot.value=data.snapshot;
   if (data.type==='open') {
-    void center.value?.stopAudio().then(ok=>{ if(ok) tutorial.value=true; });
-    if (!center.value) tutorial.value=true;
+    const release = audioScope.beginTransition();
+    void (async () => {
+      try {
+        if (await center.value?.stopAudio() === false) return;
+        tutorial.value=true; await nextTick();
+      } finally { release(); }
+    })();
   }
   if (data.type==='center') void leaveTutorial();
   if (data.type==='related' && data.topic) {
-    void audio.cancel().then(ok=>{ if(ok) { route.value='topic/'+data.topic; tutorial.value=false; } });
+    const release = audioScope.beginTransition();
+    void (async () => {
+      try {
+        if (await audio.cancel()) { route.value='topic/'+data.topic; tutorial.value=false; await nextTick(); }
+      } finally { release(); }
+    })();
   }
 }
 onMounted(()=>{ window.addEventListener('guitardsl-tutorial-message',receive); props.onAction({type:'tutorial.request'}); });

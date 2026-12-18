@@ -2834,6 +2834,70 @@ test('Issue #217 stops tutorial audio before opening Learning Center and preserv
   await expect(center.getByRole('region',{name:'Stroke Practice Starter'}).getByRole('button',{name:'Stop',exact:true})).toHaveCount(2);
 });
 
+test('Issue #217 blocks tutorial playback while Learning Center recents are loading', async ({page}) => {
+  await installFakeAudio(page);
+  await page.goto('/');
+  await page.locator('#menu-help-trigger').click();
+  await page.getByRole('menuitem',{name:'Tutorial',exact:true}).click();
+  await page.evaluate(async () => {
+    const {indexedDb}=await import('/src/storage/indexedDb.ts');
+    const original=indexedDb.getValue.bind(indexedDb) as <T>(store:'settings'|'sessions',key:string)=>Promise<T|undefined>;
+    const state=window as Window & {__learningReadStarted?:boolean;__releaseLearningRead?:()=>void;__audioStarts?:number};
+    state.__audioStarts=0;
+    window.addEventListener('message',e=>{if(e.data?.channel==='guitardsl-test-audio' && e.data.kind==='oscillator-started') state.__audioStarts!++;});
+    indexedDb.getValue=async <T>(store:'settings'|'sessions',key:string) => {
+      if (store==='settings' && key==='learning-recent-v1') {
+        await new Promise<void>(resolve=>{state.__releaseLearningRead=resolve;state.__learningReadStarted=true;});
+      }
+      return original<T>(store,key);
+    };
+  });
+  const tutorial=page.locator('.tutorial-panel');
+  await page.locator('#help-button').click();
+  await expect.poll(()=>page.evaluate(()=>(window as Window & {__learningReadStarted?:boolean}).__learningReadStarted)).toBe(true);
+  await expect(tutorial).toBeVisible();
+  await tutorial.getByRole('button',{name:'Play',exact:true}).first().click();
+  await expect(tutorial.getByRole('button',{name:'Stop',exact:true})).toHaveCount(1);
+  expect(await page.evaluate(()=>(window as Window & {__audioStarts?:number}).__audioStarts)).toBe(0);
+  await page.evaluate(()=>(window as Window & {__releaseLearningRead?:()=>void}).__releaseLearningRead?.());
+  const center=page.getByRole('dialog',{name:'Learning Center'});
+  await expect(center).toBeVisible();
+  await center.getByRole('searchbox').fill('Rhythm and Strokes');
+  await center.locator('a[href="#learning/topic/language-rhythm-strokes"]').click();
+  const example=center.getByRole('region',{name:'Stroke Practice Starter'});
+  await example.getByRole('button',{name:'Play',exact:true}).click();
+  await expect(example.getByRole('button',{name:'Stop',exact:true})).toHaveCount(2);
+});
+
+test('Issue #217 blocks playback until a tutorial step change is saved', async ({page}) => {
+  await installFakeAudio(page);
+  await page.goto('/');
+  await page.locator('#menu-help-trigger').click();
+  await page.getByRole('menuitem',{name:'Tutorial',exact:true}).click();
+  await page.getByRole('combobox',{name:'Course',exact:true}).selectOption('momiji-capstone');
+  await expect(page.locator('.tutorial-panel').getByText('Step 1 / 6')).toBeVisible();
+  await page.getByRole('combobox',{name:'Step',exact:true}).selectOption('check-save-a');
+  await expect(page.locator('.tutorial-panel').getByText('Step 6 / 6')).toBeVisible();
+  await page.evaluate(async () => {
+    const {indexedDb}=await import('/src/storage/indexedDb.ts');
+    const original=indexedDb.setValue.bind(indexedDb) as <T>(store:'settings'|'sessions',key:string,value:T)=>Promise<void>;
+    const state=window as Window & {__stepWriteStarted?:boolean;__releaseStepWrite?:()=>void};
+    indexedDb.setValue=async <T>(store:'settings'|'sessions',key:string,value:T) => {
+      if (store==='settings' && key==='web-tutorial-v2') {
+        await new Promise<void>(resolve=>{state.__releaseStepWrite=resolve;state.__stepWriteStarted=true;});
+      }
+      await original(store,key,value);
+    };
+  });
+  const tutorial=page.locator('.tutorial-panel');
+  await tutorial.getByRole('button',{name:'Back',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as Window & {__stepWriteStarted?:boolean}).__stepWriteStarted)).toBe(true);
+  await tutorial.getByRole('button',{name:'Play',exact:true}).first().click();
+  await expect(tutorial.getByRole('button',{name:'Stop',exact:true})).toHaveCount(1);
+  await page.evaluate(()=>(window as Window & {__releaseStepWrite?:()=>void}).__releaseStepWrite?.());
+  await expect(tutorial.getByText('Step 5 / 6')).toBeVisible();
+});
+
 for (const close of ['escape','menu'] as const) test(`Issue #217 mobile ${close} waits for tutorial audio with desktop dock preference open`, async ({page}) => {
   await installFakeAudio(page);
   await page.goto('/');

@@ -1,14 +1,22 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { getLearningCatalog } from '@guitardsl/learning';
 import type { TutorialAction, TutorialSnapshot } from '../../tutorial/protocol';
 import { safeMarkdown } from './markdown';
 import LearningExample from './LearningExample.vue';
-import { learningAudioFor } from './learningAudioScope';
+import { learningAudioFor, useLearningTransition } from './learningAudioScope';
 const props = defineProps<{ locale:'ja'|'en'; snapshot?: TutorialSnapshot; visible?: boolean }>();
 const emit = defineEmits<{ action:[action:TutorialAction]; example:[action:{type:'copy'|'open'|'snippet'; id:string}] }>();
 const catalog = getLearningCatalog();
 const audio = learningAudioFor('tutorial');
+const beginTransition = useLearningTransition();
+let pendingTransition: { revision: number; release: () => void; sent: boolean } | undefined;
+watch(()=>props.snapshot?.revision, revision => {
+  if (pendingTransition?.sent && revision !== undefined && revision !== pendingTransition.revision) {
+    pendingTransition.release(); pendingTransition = undefined;
+  }
+});
+onBeforeUnmount(()=>{ pendingTransition?.release(); pendingTransition = undefined; });
 const t = (ja:string,en:string) => props.locale === 'ja' ? ja : en;
 const lesson = computed(()=>catalog.lessons.find(l=>l.id===props.snapshot?.lessonId));
 const step = computed(()=>lesson.value?.steps.find(s=>s.id===props.snapshot?.stepId));
@@ -20,7 +28,14 @@ const hint = ref(false), reveal = ref(false), confirmation = ref<'resetLesson'|'
 watch([()=>props.snapshot?.lessonId,()=>props.snapshot?.stepId], async () => { hint.value=false; reveal.value=false; confirmation.value=undefined; await audio.cancel(); });
 watch(()=>props.visible, async visible => { if (visible === false) await audio.cancel(); });
 async function send(action: Omit<TutorialAction,'revision'|'lessonId'|'stepId'> | Record<string,unknown>) {
-  const s=props.snapshot; if (!s || !await audio.cancel()) return;
+  const s=props.snapshot; if (!s || pendingTransition) return;
+  const release=beginTransition();
+  const transition={revision:s.revision,release,sent:false};
+  pendingTransition=transition;
+  if (!await audio.cancel() || pendingTransition !== transition || props.snapshot?.revision !== s.revision) {
+    release(); pendingTransition=undefined; return;
+  }
+  transition.sent=true;
   emit('action',{...action,revision:s.revision,lessonId:s.lessonId,stepId:s.stepId} as TutorialAction);
 }
 function exampleAction(a:{type:'copy'|'open'|'play'|'stop';id:string}) {

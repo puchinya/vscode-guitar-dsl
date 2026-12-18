@@ -7969,11 +7969,23 @@ function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> 
   if (command.type === 'pwa.update') return pwaRuntime.applyUpdate();
   if (command.type === 'preview.safe-reload') return reloadFailedPreviewSafely();
   if (reloadPreparationActive || pageCacheSuspended) return;
+  if (command.type === 'tutorial.action') {
+    const release = learningAudio.beginTransition();
+    return Promise.resolve().then(async () => {
+      if (!await learningAudio.dispose()) {
+        showMessage(state.locale === 'ja' ? '再生を停止できませんでした。' : 'Could not stop playback.', 'error');
+        await tutorialController?.dispatch({type:'requestSnapshot'});
+        return;
+      }
+      await trackWorkspaceOperation(() => dispatchWorkspaceCommand(command));
+    }).finally(release);
+  }
   const leavingTutorial = command.type === 'learning.open' || command.type === 'tutorial.open' || command.type === 'layout.reset' || state.rightDockPane === 'tutorial' && (
     command.type === 'panel.select-right' && (command.pane !== 'tutorial' || command.mode === 'toggle')
     || command.type === 'panel.toggle' && command.panel === 'inspector'
     || command.type === 'panel.set-open' && command.panel === 'inspector' && !command.open);
   if (leavingTutorial) {
+    const release = learningAudio.beginTransition();
     const sequence = ++learningTransitionSequence;
     const selection = workspaceViewSelectionSequence;
     const generation = workspaceOperationGeneration;
@@ -7982,7 +7994,7 @@ function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> 
         || !workspaceOperationIsCurrent(generation) || reloadPreparationActive) return;
       if (ok) return trackWorkspaceOperation(() => dispatchWorkspaceCommand(command));
       showMessage(state.locale === 'ja' ? '再生を停止できませんでした。' : 'Could not stop playback.', 'error');
-    });
+    }).finally(release);
   }
   return trackWorkspaceOperation(() => dispatchWorkspaceCommand(command));
 }

@@ -97,17 +97,28 @@ export function registerLearningCenter(context: vscode.ExtensionContext, lease: 
     const changeListener = vscode.workspace.onDidChangeTextDocument(refresh);
     const closeListener = vscode.workspace.onDidCloseTextDocument(refresh);
     void tutorialController.initialize();
+    const dispatchTutorial = async (action: unknown) => {
+      const release = audio.beginTransition();
+      try {
+        if (!await audio.dispose()) {
+          void vscode.window.showWarningMessage('Could not stop playback.');
+          await tutorialController.dispatch({ type:'requestSnapshot' });
+          return;
+        }
+        await tutorialController.dispatch(action);
+      } finally { release(); }
+    };
     const messages = current.webview.onDidReceiveMessage(async (message: unknown) => {
       if (!message || typeof message !== 'object') return;
       const m = message as Record<string, unknown>;
       if (m.type === 'tutorial.request') {
         if (typeof m.id === 'string') {
           const s = tutorialController.snapshot();
-          await tutorialController.dispatch({type:'selectLesson',targetLessonId:m.id,revision:s.revision,lessonId:s.lessonId,stepId:s.stepId});
+          await dispatchTutorial({type:'selectLesson',targetLessonId:m.id,revision:s.revision,lessonId:s.lessonId,stepId:s.stepId});
         }
         refresh(); return;
       }
-      if (m.type === 'tutorial.action') { await tutorialController.dispatch(m.action); return; }
+      if (m.type === 'tutorial.action') { await dispatchTutorial(m.action); return; }
       if (m.type === 'tutorial.example' && typeof m.id === 'string') {
         const snap = tutorialController.snapshot();
         const step = catalog.lessons.find(l=>l.id===snap.lessonId)?.steps.find(s=>s.id===snap.stepId);
