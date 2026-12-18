@@ -17,7 +17,7 @@ const examples = computed(()=>step.value?.exampleIds.filter(id=>id!==step.value?
   .flatMap(id=>catalog.examples.filter(e=>e.id===id)) ?? []);
 const solution = computed(()=>catalog.examples.find(e=>e.id===step.value?.exercise?.solutionExampleId));
 const hint = ref(false), reveal = ref(false), confirmation = ref<'resetLesson'|'resetAll'>();
-watch(()=>[props.snapshot?.lessonId,props.snapshot?.stepId], async () => { hint.value=false; reveal.value=false; confirmation.value=undefined; await audio.cancel(); });
+watch([()=>props.snapshot?.lessonId,()=>props.snapshot?.stepId], async () => { hint.value=false; reveal.value=false; confirmation.value=undefined; await audio.cancel(); });
 watch(()=>props.visible, async visible => { if (visible === false) await audio.cancel(); });
 async function send(action: Omit<TutorialAction,'revision'|'lessonId'|'stepId'> | Record<string,unknown>) {
   const s=props.snapshot; if (!s || !await audio.cancel()) return;
@@ -72,6 +72,7 @@ function exampleAction(a:{type:'copy'|'open'|'play'|'stop';id:string}) {
       <section v-if="lesson.topicIds.length"><h3>{{ t('関連リファレンス','Related reference') }}</h3>
         <button v-for="id in lesson.topicIds" :key="id" @click="send({type:'showRelatedTopic',topicId:id})">{{ catalog.topics.find(x=>x.id===id)?.title[locale] }}</button></section>
     </article>
+    <p v-if="audio.failed.value" role="alert">{{ t('再生できませんでした。','Playback unavailable') }}</p>
     <p v-if="snapshot.error" role="alert">{{ t('進捗の読み込みまたは保存に失敗しました。','Could not load or save progress.') }}
       <button @click="send({type:'requestSnapshot'})">{{ t('再試行','Retry') }}</button></p>
     <footer class="tutorial-actions">

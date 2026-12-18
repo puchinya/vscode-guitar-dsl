@@ -40,8 +40,49 @@ describe('Issue #217 shared exercise evaluation', () => {
     assert.strictEqual(run('title: X\n| C | 4.d |',[{kind:'measure-count',count:1}]).status,'invalid');
     assert.notStrictEqual(run('| C |',[{kind:'rhythm-lengths',measure:2,beats:[f(1)]}]).status,'pass');
   });
+  it('requires positive melody durations for notes and rests, while chord offsets may be zero', () => {
+    for (const pitches of [[], [{step:'c',alter:0,octave:4}]]) {
+      assert.strictEqual(validExerciseCheck({kind:'melody-sequence',measure:1,notes:[{pitches,beats:f(0)}]},core),false);
+    }
+    assert.strictEqual(validExerciseCheck({kind:'chord-sequence',measure:1,chords:[{name:'C',beat:f(0)}]},core),true);
+  });
 });
 describe('Issue #217 tutorial progress and bindings', () => {
+  it('publishes a pass only after persistence and only for the current document revision', async () => {
+    let release!: () => void, reject!: (error: Error) => void, entered!: () => void;
+    let started = new Promise<void>(r => { entered=r; });
+    let write = new Promise<void>((r,j) => { release=r; reject=j; });
+    let binding = {token:'token',documentRevision:1,valid:true};
+    const host: TutorialHost = {
+      read:async()=>undefined, persist:async()=>{ entered(); await write; }, start:async()=>undefined,
+      binding:()=>binding, check:()=>({status:'pass',failedChecks:[],diagnostics:[]}),
+      clear:()=>{},related:async()=>{},publish:()=>{}
+    };
+    const c=new TutorialController(catalog,host);
+    await c.initialize();
+    const check=()=>{const s=c.snapshot();return c.dispatch({type:'checkExercise',revision:s.revision,
+      lessonId:s.lessonId,stepId:s.stepId,bindingToken:'token',documentRevision:binding.documentRevision});};
+    const first=check(); await started;
+    assert.strictEqual(c.snapshot().result,undefined);
+    assert.strictEqual(c.snapshot().canFinish,false);
+    reject(Error('write failed')); await first;
+    assert.strictEqual(c.snapshot().result,undefined);
+    assert.strictEqual(c.snapshot().canFinish,false);
+    started=new Promise<void>(r=>{entered=r;});
+    write=new Promise<void>(r=>{release=r;});
+    const retry=c.dispatch({type:'requestSnapshot',...c.snapshot()}); await started;
+    binding={...binding,documentRevision:2};
+    assert.strictEqual(c.snapshot().result,undefined);
+    release(); await retry;
+    assert.strictEqual(c.snapshot().result,undefined);
+    assert.strictEqual(c.snapshot().canFinish,true, 'the committed history survives a later edit');
+    started=new Promise<void>(r=>{entered=r;});
+    write=new Promise<void>(r=>{release=r;});
+    const second=check(); await started; release(); await second;
+    assert.strictEqual(c.snapshot().result?.status,'pass');
+    binding={...binding,valid:false};
+    assert.strictEqual(c.snapshot().result,undefined, 'another document cannot display the result');
+  });
   it('migrates boundaries and independent flags without changing v1', () => {
     for (const n of [0,5,6,9]) for (const a of [false,true]) for (const b of [false,true]) {
       const legacy={version:1,stepIndex:n,chordOnlyCompleted:a,melodyCompleted:b};

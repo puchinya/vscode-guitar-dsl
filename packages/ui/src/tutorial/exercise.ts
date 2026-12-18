@@ -33,7 +33,7 @@ export function validExerciseCheck(v: unknown, core: Pick<ExerciseCore, 'SCORE_P
       && (!Object.hasOwn(c,'label') || typeof c.label === 'string' && c.label.length > 0) && fraction(c.beat));
     case 'rhythm-lengths': return keys(v, ['kind','measure','beats']) && measure() && array(v.beats, x => fraction(x, true));
     case 'melody-sequence': return keys(v, ['kind','measure','notes']) && measure() && array(v.notes, n =>
-      record(n) && keys(n, ['pitches','beats']) && fraction(n.beats) && array(n.pitches, pitch, false)
+      record(n) && keys(n, ['pitches','beats']) && fraction(n.beats, true) && array(n.pitches, pitch, false)
       && new Set(n.pitches.map(p => JSON.stringify([(p as Record<string, unknown>).step,(p as Record<string, unknown>).alter,(p as Record<string, unknown>).octave]))).size === n.pitches.length);
     case 'tab-sequence': return keys(v, ['kind','measure','voice','beats']) && measure() && integer(v.voice, 1, 4)
       && array(v.beats, b => record(b) && keys(b, ['positions','beats']) && fraction(b.beats, true)

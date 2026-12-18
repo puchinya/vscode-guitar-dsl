@@ -2760,8 +2760,8 @@ test('Issue #217 copies all five tutorial snippets with exact source grouping', 
   const groups=a.groups.map(g=>g.replace(/ l:"[^"]*"/gu,''));
   const cases: Array<[string,string]> = [
     ['add-chords-strumming', a.header+'\n\n[Verse 1]\n'+groups.join('\n\n')],
-    ['add-lyrics-first-half',groups.slice(0,2).join('\n\n')],
-    ['add-lyrics-second-half',groups.slice(2,4).join('\n\n')],
+    ['add-lyrics-first-half',a.groups.slice(0,2).join('\n\n')],
+    ['add-lyrics-second-half',a.groups.slice(2,4).join('\n\n')],
     ['add-melody-first-half',b.header+'\n\n[Verse 1]\n'+[...b.groups.slice(0,2),...b.groups.slice(4,6)].join('\n\n')],
     ['add-melody-second-half',[...b.groups.slice(2,4),...b.groups.slice(6,8)].join('\n\n')]
   ];
@@ -2772,6 +2772,93 @@ test('Issue #217 copies all five tutorial snippets with exact source grouping', 
     await page.getByRole('button', {name:'Copy',exact:true}).click();
     await expect.poll(() => page.evaluate(() => (window as Window & {__tutorialClipboardText?:string}).__tutorialClipboardText)).toBe(expected);
   }
+});
+
+test('Issue #217 publishes only saved results for the current exercise document', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#menu-help-trigger').click();
+  await page.getByRole('menuitem',{name:'Tutorial',exact:true}).click();
+  await page.getByRole('button',{name:'Start exercise'}).click();
+  const check=page.getByRole('button',{name:'Check',exact:true});
+  await expect(check).toBeEnabled();
+  const solution=await readFile(new URL('../../../docs/tutorials/fixtures/stroke-basics-solution.guitardsl',import.meta.url),'utf8');
+  const editor=page.getByRole('textbox',{name:'GuitarDSL source editor'});
+  await editor.fill(solution);
+  await page.evaluate(async () => {
+    const {indexedDb}=await import('/src/storage/indexedDb.ts');
+    const original=indexedDb.setValue.bind(indexedDb) as <T>(store:'settings'|'sessions',key:string,value:T)=>Promise<void>;
+    const target=window as Window & {__issue217WriteStarted?:boolean;__issue217Release?:()=>void};
+    let attempt=0;
+    indexedDb.setValue=async <T>(store:'settings'|'sessions',key:string,value:T) => {
+      if (store==='settings' && key==='web-tutorial-v2') {
+        attempt++;
+        if (attempt===1) throw Error('test write failure');
+        if (attempt===2) await new Promise<void>(resolve=>{target.__issue217Release=resolve;target.__issue217WriteStarted=true;});
+      }
+      await original(store,key,value);
+    };
+  });
+  await check.click();
+  await expect(page.getByText('Could not load or save progress.')).toBeVisible();
+  await expect(page.getByText('Passed',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Finish',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'Retry',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as Window & {__issue217WriteStarted?:boolean}).__issue217WriteStarted)).toBe(true);
+  await editor.fill('| C | 4.d 4.d 4.d 4.d |');
+  await expect(page.getByText('Passed',{exact:true})).toHaveCount(0);
+  await page.evaluate(()=>(window as Window & {__issue217Release?:()=>void}).__issue217Release?.());
+  await expect(page.getByRole('button',{name:'Finish',exact:true})).toBeEnabled();
+  await expect(page.getByText('Passed',{exact:true})).toHaveCount(0);
+});
+
+test('Issue #217 stops tutorial audio before opening Learning Center and preserves the screen on failure', async ({page}) => {
+  await installFakeAudio(page);
+  await page.goto('/');
+  await page.locator('#menu-help-trigger').click();
+  await page.getByRole('menuitem',{name:'Tutorial',exact:true}).click();
+  const tutorial=page.locator('.tutorial-panel');
+  await tutorial.getByRole('button',{name:'Play',exact:true}).first().click();
+  await expect(tutorial.getByRole('button',{name:'Stop',exact:true})).toHaveCount(2);
+  await page.evaluate(()=>{(window as Window & {__guitarDslFailAudioSuspend?:boolean}).__guitarDslFailAudioSuspend=true;});
+  await page.locator('#help-button').click();
+  await expect(page.getByText('Could not stop playback.',{exact:true})).toBeVisible({timeout:8000});
+  await expect(tutorial).toBeVisible();
+  await expect(page.getByRole('dialog',{name:'Learning Center'})).toHaveCount(0);
+  await page.evaluate(()=>{(window as Window & {__guitarDslFailAudioSuspend?:boolean}).__guitarDslFailAudioSuspend=false;});
+  await page.locator('#help-button').click();
+  const center=page.getByRole('dialog',{name:'Learning Center'});
+  await expect(center).toBeVisible();
+  await center.getByRole('searchbox').fill('Rhythm and Strokes');
+  await center.locator('a[href="#learning/topic/language-rhythm-strokes"]').click();
+  await center.getByRole('region',{name:'Stroke Practice Starter'}).getByRole('button',{name:'Play',exact:true}).click();
+  await expect(center.getByRole('region',{name:'Stroke Practice Starter'}).getByRole('button',{name:'Stop',exact:true})).toHaveCount(2);
+});
+
+for (const close of ['escape','menu'] as const) test(`Issue #217 mobile ${close} waits for tutorial audio with desktop dock preference open`, async ({page}) => {
+  await installFakeAudio(page);
+  await page.goto('/');
+  await page.locator('#menu-help-trigger').click();
+  await page.getByRole('menuitem',{name:'Tutorial',exact:true}).click();
+  await expect(page.locator('.tutorial-panel')).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#toggle-tutorial').click();
+  const tutorial=page.locator('.tutorial-panel');
+  await expect(tutorial).toBeVisible();
+  await tutorial.getByRole('button',{name:'Play',exact:true}).first().click();
+  await expect(tutorial.getByRole('button',{name:'Stop',exact:true})).toHaveCount(2);
+  await page.evaluate(()=>{(window as Window & {__guitarDslHoldAudioSuspend?:boolean}).__guitarDslHoldAudioSuspend=true;});
+  if (close==='escape') await page.keyboard.press('Escape');
+  else {
+    await page.locator('#menu-view-trigger').click();
+    await page.getByRole('menuitemradio',{name:'Toggle Inspector'}).click();
+  }
+  await expect.poll(()=>page.evaluate(()=>(window as Window & {__guitarDslAudioSuspendPending?:boolean}).__guitarDslAudioSuspendPending)).toBe(true);
+  await expect(tutorial).toBeVisible();
+  await page.evaluate(()=>(window as Window & {__guitarDslReleaseAudioSuspend?:()=>void}).__guitarDslReleaseAudioSuspend?.());
+  await expect(tutorial).toBeHidden();
+  await page.locator('#toggle-tutorial').click();
+  await expect(tutorial).toBeVisible();
+  await expect(tutorial.getByRole('button',{name:'Play',exact:true}).first()).toBeVisible();
 });
 
 test('serves all legal routes as static bilingual pages with a no-script English fallback', async ({ page }) => {

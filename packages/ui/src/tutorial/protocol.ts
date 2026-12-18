@@ -28,7 +28,7 @@ export interface TutorialHost {
 export class TutorialController {
   private progress: TutorialProgress;
   private revision = 0;
-  private result?: ExerciseResult;
+  private result?: { value: ExerciseResult; lessonId: string; stepId: string; token: string; documentRevision: number };
   private error?: string;
   private ready = false;
   private disposed = false;
@@ -55,9 +55,11 @@ export class TutorialController {
     const lesson = this.catalog.lessons.find(l => l.id === this.progress.lastLessonId)!;
     const stepId = lessonProgress(this.progress,lesson).stepId;
     const b = this.host.binding(lesson.id,stepId);
+    const result = this.result;
     return { revision: this.revision, lessonId: lesson.id, stepId, progress: structuredClone(this.progress),
       canFinish: this.ready && canFinish(this.progress,lesson), ...(b?.valid ? {bindingToken:b.token,documentRevision:b.documentRevision} : {}),
-      ...(this.result ? {result:this.result} : {}), ...(this.error ? {error:this.error} : {}) };
+      ...(result && result.lessonId === lesson.id && result.stepId === stepId && b?.valid
+        && result.token === b.token && result.documentRevision === b.documentRevision ? {result:result.value} : {}), ...(this.error ? {error:this.error} : {}) };
   }
   private emit() { if (!this.disposed) { this.revision++; this.host.publish(this.snapshot()); } }
   dispatch(raw: unknown): Promise<void> {
@@ -102,12 +104,16 @@ export class TutorialController {
       this.emit(); return;
     }
     let change: ProgressChange | undefined;
+    let checked: ExerciseResult | undefined;
     if (a.type === 'checkExercise') {
       if (!step.exercise || !s.bindingToken || a.bindingToken !== s.bindingToken || a.documentRevision !== s.documentRevision) { this.emit(); return; }
       const result = this.host.check(s.lessonId,s.stepId,a.bindingToken,a.documentRevision);
       if (!result) { this.emit(); return; }
-      this.result = result;
-      if (result.status !== 'pass') { this.emit(); return; }
+      checked = result;
+      if (result.status !== 'pass') {
+        this.result = { value:result, lessonId:s.lessonId, stepId:s.stepId, token:a.bindingToken, documentRevision:a.documentRevision };
+        this.emit(); return;
+      }
       change = {type:'pass',stepId:s.stepId};
     } else if (a.type === 'selectLesson') change = {type:a.type,lessonId:a.targetLessonId};
     else if (a.type === 'selectStep') change = {type:a.type,stepId:a.targetStepId};
@@ -122,8 +128,9 @@ export class TutorialController {
     if (change.type === 'resetAll') this.host.clear();
     if (change.type === 'resetLesson') this.host.clear(s.lessonId);
     if (change.type !== 'pass') this.result = undefined;
-    // Recheck binding after persistence before exposing a result.
-    if (change.type === 'pass' && !this.host.check(s.lessonId,s.stepId,a.type === 'checkExercise' ? a.bindingToken : '',a.type === 'checkExercise' ? a.documentRevision : -1)) this.result = undefined;
+    if (change.type === 'pass' && checked && a.type === 'checkExercise') {
+      this.result = { value:checked, lessonId:s.lessonId, stepId:s.stepId, token:a.bindingToken, documentRevision:a.documentRevision };
+    }
     this.emit();
   }
 }

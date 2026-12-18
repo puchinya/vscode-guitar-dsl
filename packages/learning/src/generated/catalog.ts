@@ -2040,7 +2040,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
             "ja": "コード譜の前半8小節に小節単位の l: 歌詞を追加します。例には前半を示しています。歌詞はそれぞれのリズムセルに記します。",
             "en": "Add the first eight bar-level l: lyrics to the chord chart. The example shows the first half; each lyric belongs in its own rhythm cell."
           },
-          "snippet": "| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |"
+          "snippet": "| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"秋の\" |\n| C G7     | % l:\"夕日に\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"照る山\" |\n| C G7     | % l:\"紅葉\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"濃いも\" |\n| C G7     | % l:\"薄いも\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"数ある\" |\n| C G7     | % l:\"中に\" |"
         },
         {
           "id": "add-lyrics-second-half",
@@ -2053,7 +2053,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
             "ja": "9〜16小節を加えて1番を完成させます。リズムが%の小節でもコードセルは明示します。",
             "en": "Finish the first verse with bars 9–16. Keep each chord cell explicit, including bars whose rhythm uses %."
           },
-          "snippet": "| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C Em     | % |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u |\n| G7       | % |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| Am Fmaj7 | % |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C        | % |"
+          "snippet": "| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u l:\"松を\" |\n| C Em     | % l:\"いろどる\" |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u l:\"楓や\" |\n| G7       | % l:\"蔦は\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"山の\" |\n| Am Fmaj7 | % l:\"ふもとの\" |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u l:\"裾\" |\n| C        | % l:\"模様\" |"
         },
         {
           "id": "check-save-a",

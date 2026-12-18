@@ -12826,6 +12826,7 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
       };
       const click = async (label:string) => evaluateLearningWebview<void>(
         `(() => {const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===${JSON.stringify(label)}); if(!b) throw Error('Button missing'); b.click();})()`);
+      const persistence = require('../../extension').tutorialPersistenceProbe as { beforeWrite?: () => Promise<void> };
       try {
         await vscode.commands.executeCommand('guitardsl.openTutorial');
         assert.ok(await waitFor("!!document.querySelector('.tutorial-panel')"));
@@ -12850,16 +12851,40 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
         edit.replace(doc.uri,new vscode.Range(doc.positionAt(0),doc.positionAt(doc.getText().length)),solution);
         assert.ok(await vscode.workspace.applyEdit(edit));
         assert.ok(await waitFor("!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Check')?.disabled"));
+        let started=false, rejectWrite!: (error: Error)=>void, releaseWrite!: ()=>void;
+        persistence.beforeWrite=()=>new Promise<void>((resolve,reject)=>{started=true; rejectWrite=reject; releaseWrite=resolve;});
         await click('Check');
-        assert.ok(await waitFor("document.querySelector('.tutorial-panel [role=status]')?.textContent.includes('Passed')"));
+        for (let i=0;i<100 && !started;i++) await settle(50);
+        assert.ok(started);
+        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]')"));
         await showAndFocus(original);
         assert.ok(await waitFor("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Check')?.disabled === true"));
+        rejectWrite(Error('test write failure'));
+        assert.ok(await waitFor("!!document.querySelector('.tutorial-panel [role=alert]')"));
+        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]')"));
         await showAndFocus(doc);
         assert.ok(await waitFor("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Check')?.disabled === false"));
+        started=false;
+        await click('Retry');
+        for (let i=0;i<100 && !started;i++) await settle(50);
+        assert.ok(started);
+        const change=new vscode.WorkspaceEdit();
+        change.insert(doc.uri, new vscode.Position(0,0), '\n');
+        assert.ok(await vscode.workspace.applyEdit(change));
+        await showAndFocus(original);
+        releaseWrite();
+        persistence.beforeWrite=undefined;
+        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]') && !Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Finish')?.disabled"));
+        await showAndFocus(doc);
+        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]')"));
+        const restore=new vscode.WorkspaceEdit();
+        restore.delete(doc.uri,new vscode.Range(new vscode.Position(0,0),new vscode.Position(1,0)));
+        assert.ok(await vscode.workspace.applyEdit(restore));
         await click('Reset lesson'); await click('Confirm');
         assert.strictEqual(doc.getText(),solution);
         assert.strictEqual(original.version,originalVersion);
       } finally {
+        persistence.beforeWrite=undefined;
         const panel=vscode.window.tabGroups.all.flatMap(g=>g.tabs).find(t=>t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('guitardsl.learningCenter'));
         if(panel) await vscode.window.tabGroups.close(panel,true);
       }

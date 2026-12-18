@@ -81,6 +81,7 @@ export interface WorkspaceViewSnapshot {
   viewMode: WorkspaceViewMode;
   explorerOpen: boolean;
   inspectorOpen: boolean;
+  rightDockVisible: boolean;
   problemsOpen: boolean;
   bottomToolWindow: 'problems' | 'developerLog';
   showDeveloperLog: boolean;
@@ -171,7 +172,7 @@ export type WorkspaceCommand =
   | { type: 'menu.open'; menu: 'file' | 'edit' | 'view' | 'help' | 'drive' | 'drive-root' | 'settings' | 'explorer' | 'inspector' }
   | { type: 'menu.close' }
   | { type: 'menu.activate'; itemId: string }
-  | { type: 'learning.open' }
+  | { type: 'learning.open'; topicId?: string }
   | { type: 'learning.open-example'; id: string }
   | { type: 'learning.audio'; action: import('@guitardsl/ui/learningAudioHost').LearningAudioAction }
   | { type: 'help.open' }

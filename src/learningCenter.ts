@@ -12,6 +12,8 @@ import type { ProgressionAudioLeaseCoordinator } from './progressionAudioLease';
 export const OPEN_LEARNING_COMMAND = 'guitardsl.openLearningCenter';
 export const OPEN_TUTORIAL_COMMAND = 'guitardsl.openTutorial';
 const RECENT_KEY = 'guitardsl.learning.recent.v1';
+/** Extension-host test seam for exercising delayed or rejected progress writes. */
+export const tutorialPersistenceProbe: { beforeWrite?: () => Promise<void> } = {};
 
 /** The host owns panel lifetime, persistence and all document/clipboard mutations. */
 export interface LearningAudioBridge { post(message: LearningAudioMessage): Promise<boolean> }
@@ -70,7 +72,10 @@ export function registerLearningCenter(context: vscode.ExtensionContext, lease: 
     const post = (data: unknown) => { if (live) void current.webview.postMessage({type:'tutorialMessage',data}); };
     const tutorialController = new TutorialController(catalog, {
       read: async () => context.globalState.get('guitardsl.tutorial.progress.v2'),
-      persist: async p => { await context.globalState.update('guitardsl.tutorial.progress.v2',p); },
+      persist: async p => {
+        await tutorialPersistenceProbe.beforeWrite?.();
+        await context.globalState.update('guitardsl.tutorial.progress.v2',p);
+      },
       async start(l,s,id) {
         const example = catalog.examples.find(x=>x.id===id);
         if (!example || !live) return;

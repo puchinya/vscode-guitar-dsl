@@ -30,7 +30,7 @@ function dispatchInspectorAction(action: SurfaceAction): void {
       </div>
     </div>
     <div v-show="snapshot.rightDockPane === 'tutorial'" class="tutorial-view" role="tabpanel" aria-labelledby="right-dock-tutorial"><TutorialPanel :snapshot="snapshot.tutorial" :locale="locale === 'ja' ? 'ja' : 'en'"
-      :visible="snapshot.rightDockPane === 'tutorial' && snapshot.inspectorOpen"
+      :visible="snapshot.rightDockPane === 'tutorial' && snapshot.rightDockVisible"
       @action="emit('command', { type: 'tutorial.action', action: $event })"
       @example="emit('command', { type: 'tutorial.example', action: $event.type, id: $event.id })" /></div>
   </aside>

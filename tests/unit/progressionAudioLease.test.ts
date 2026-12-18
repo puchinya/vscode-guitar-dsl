@@ -186,6 +186,22 @@ describe('ProgressionAudioLeaseCoordinator', () => {
     assert.ok(port.events.includes('unlock:lease-stop-timeout'));
   });
 
+  it('reissues a timed-out stop while keeping the lease locked until acknowledgement', async () => {
+    const port = new FakeLeasePort(false);
+    const coordinator = new ProgressionAudioLeaseCoordinator(port, 5, () => 'retry-lease');
+    const started = coordinator.start(request, playback, () => true, 'unavailable');
+    await flush();
+    coordinator.acknowledge({command:'progressionAudioStarted',leaseId:'retry-lease',requestId:request.requestId});
+    assert.strictEqual(await started,true);
+    assert.strictEqual(await coordinator.stop(),false);
+    assert.strictEqual(coordinator.activeLeaseId,'retry-lease');
+    const retry=coordinator.stop();
+    await flush();
+    assert.strictEqual(port.events.filter(e=>e.startsWith('stop:')).length,2);
+    coordinator.acknowledge({command:'progressionAudioStopped',leaseId:'retry-lease',requestId:request.requestId});
+    assert.strictEqual(await retry,true);
+  });
+
   it('does not wait for or unlock a nonexistent Preview panel', async () => {
     const port = new FakeLeasePort(false);
     const coordinator = new ProgressionAudioLeaseCoordinator(port, 100, () => 'lease-3');

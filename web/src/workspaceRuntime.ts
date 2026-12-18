@@ -1466,6 +1466,7 @@ function workspaceSnapshot(): Readonly<WorkspaceViewSnapshot> {
     })),
     activeKey: state.activeKey, activeStorage: state.activeStorage, locale: state.locale, theme: state.theme,
     viewMode: state.viewMode, explorerOpen: state.explorerOpen, inspectorOpen: state.inspectorOpen || mobileDockOpen,
+    rightDockVisible: (workspace.clientWidth <= 680 ? mobileDockOpen : state.inspectorOpen) && !inspectorAutoHidden,
     problemsOpen: state.problemsOpen, bottomToolWindow: state.bottomToolWindow, showDeveloperLog: state.showDeveloperLog,
     explorerAutoHidden, inspectorAutoHidden,
     localExpanded, driveExpanded, explorerWidth: state.explorerWidth, inspectorWidth: state.inspectorWidth,
@@ -6750,7 +6751,7 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
       handlePreviewMessage({ command: 'savePdf', pageSize: tab.pageSize, orientation: tab.orientation, ...identity }, postToFrame);
       return;
     }
-    if (action.command === 'preview.openHelp') { window.dispatchEvent(new Event('guitardsl-learning-open')); return; }
+    if (action.command === 'preview.openHelp') { void applyWorkspaceCommand({type:'learning.open'}); return; }
     if (action.command === 'preview.editChord' && typeof payload.key === 'string') {
       handlePreviewMessage({ command: 'editChord', key: payload.key, ...identity }, postToFrame);
       return;
@@ -7609,18 +7610,12 @@ function openEditMenu(): void {
 }
 
 function resetWorkspaceLayout(): void {
-  if (!window.confirm(strings().resetLayoutConfirm)) return;
-  state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true; state.bottomToolWindow = 'problems';
-  state.explorerWidth = 220; state.inspectorWidth = 300; state.problemsOpen = true; state.problemsHeight = 200;
-  void setWorkspaceViewMode('split', false);
-  applyWorkspaceLayout(); saveLayoutNow();
+  void applyWorkspaceCommand({type:'layout.reset'});
 }
 
 const toggleExplorer = () => { state.explorerOpen = !state.explorerOpen; applyWorkspaceLayout(); saveLayoutSoon(); };
 const toggleInspector = () => {
-  if (workspace.clientWidth <= 680) mobileDockOpen = !mobileDockOpen;
-  else { state.inspectorOpen = !state.inspectorOpen; saveLayoutNow(); }
-  applyWorkspaceLayout();
+  void applyWorkspaceCommand({type:'panel.toggle',panel:'inspector'});
 };
 const toggleProblems = () => {
   if (state.problemsOpen && state.bottomToolWindow === 'problems') state.problemsOpen = false;
@@ -7656,7 +7651,7 @@ function openViewMenu(): void {
     { label: t.scoreView, checked: state.viewMode === 'score', run: () => setWorkspaceViewMode('score') },
     { separator: true, label: '', run: () => {} },
     { label: t.toggleExplorer, checked: state.explorerOpen, run: () => toggleExplorer() },
-    { label: t.toggleInspector, checked: state.inspectorOpen || mobileDockOpen, run: () => toggleInspector() },
+    { label: t.toggleInspector, checked: (workspace.clientWidth <= 680 ? mobileDockOpen : state.inspectorOpen) && !inspectorAutoHidden, run: () => toggleInspector() },
     { label: t.problems, checked: state.problemsOpen, run: () => toggleProblems() },
     { separator: true, label: '', run: () => {} },
     { label: `${t.resetLayout}…`, run: resetWorkspaceLayout }
@@ -7671,7 +7666,7 @@ function openHelpMenu(): void {
     { label: t.menuWelcome, run: showWelcome },
     { label: t.menuTutorial, run: openTutorial },
     { label: t.menuProductIntro, href: __PRODUCT_INTRO_URL__ },
-    { label: state.locale === 'ja' ? '学習センター' : 'Learning Center', run: () => { window.dispatchEvent(new Event('guitardsl-learning-open')); } },
+    { label: state.locale === 'ja' ? '学習センター' : 'Learning Center', run: () => { void applyWorkspaceCommand({type:'learning.open'}); } },
     { label: t.help, run: openHelp },
     { label: t.menuSource, href: 'https://github.com/puchinya/vscode-guitar-dsl' },
     { label: '', separator: true },
@@ -7766,7 +7761,7 @@ function createTutorialController(): TutorialController {
     binding: (l,s) => tutorialBindings.get(l,s),
     check: (l,s,t,r) => tutorialBindings.check(l,s,t,r),
     clear: l => tutorialBindings.clear(l),
-    async related(id) { window.dispatchEvent(new CustomEvent('guitardsl-learning-open', { detail: id })); },
+    async related(id) { await applyWorkspaceCommand({type:'learning.open',topicId:id}); },
     publish: () => publishWorkspaceSnapshot()
   });
 }
@@ -7856,10 +7851,9 @@ function openInspectorMenu(): void {
   const t = strings();
   showWorkspaceMenu(menu, rect.left, rect.bottom + 3, [
     { label: t.closeInspector, run: () => {
-      if (workspace.clientWidth <= 680) mobileDockOpen = false;
-      else { state.inspectorOpen = false; saveLayoutNow(); }
-      applyWorkspaceLayout();
-      app.querySelector<HTMLButtonElement>('#toggle-inspector')!.focus();
+      void Promise.resolve(applyWorkspaceCommand({type:'panel.set-open',panel:'inspector',open:false})).then(() => {
+        app.querySelector<HTMLButtonElement>('#toggle-inspector')!.focus();
+      });
     } },
     { label: t.resetInspectorWidth, run: () => {
       state.inspectorWidth = 300;
@@ -7875,9 +7869,9 @@ document.addEventListener('keydown', event => {
     || workspace.clientWidth > 680 || !mobileDockOpen) return;
   if (document.querySelector<HTMLDialogElement>('dialog[open]')) return;
   event.preventDefault();
-  mobileDockOpen = false;
-  applyWorkspaceLayout();
-  app.querySelector<HTMLButtonElement>(state.rightDockPane === 'tutorial' ? '#toggle-tutorial' : '#toggle-inspector')?.focus();
+  void Promise.resolve(applyWorkspaceCommand({type:'panel.set-open',panel:'inspector',open:false})).then(() => {
+    app.querySelector<HTMLButtonElement>(state.rightDockPane === 'tutorial' ? '#toggle-tutorial' : '#toggle-inspector')?.focus();
+  });
 }, runtimeListenerOptions);
 app.addEventListener('keydown', event => {
   if (event.key === 'F2' && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -7966,6 +7960,7 @@ async function init(): Promise<void> {
   logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', durationMs: Math.min(3_600_000, Date.now() - startedAt), correlationId });
 }
 
+let learningTransitionSequence = 0;
 function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> {
   if (runtimeDisposed) return;
   if (command.type === 'learning.audio' && command.action.type === 'audio.ack'
@@ -7974,12 +7969,17 @@ function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> 
   if (command.type === 'pwa.update') return pwaRuntime.applyUpdate();
   if (command.type === 'preview.safe-reload') return reloadFailedPreviewSafely();
   if (reloadPreparationActive || pageCacheSuspended) return;
-  const leavingTutorial = state.rightDockPane === 'tutorial' && (
+  const leavingTutorial = command.type === 'learning.open' || command.type === 'tutorial.open' || command.type === 'layout.reset' || state.rightDockPane === 'tutorial' && (
     command.type === 'panel.select-right' && (command.pane !== 'tutorial' || command.mode === 'toggle')
     || command.type === 'panel.toggle' && command.panel === 'inspector'
     || command.type === 'panel.set-open' && command.panel === 'inspector' && !command.open);
-  if (leavingTutorial && isLearningAudioRequest(progressionAudioLease.activeRequestId)) {
+  if (leavingTutorial) {
+    const sequence = ++learningTransitionSequence;
+    const selection = workspaceViewSelectionSequence;
+    const generation = workspaceOperationGeneration;
     return learningAudio.dispose().then(ok => {
+      if (sequence !== learningTransitionSequence || selection !== workspaceViewSelectionSequence
+        || !workspaceOperationIsCurrent(generation) || reloadPreparationActive) return;
       if (ok) return trackWorkspaceOperation(() => dispatchWorkspaceCommand(command));
       showMessage(state.locale === 'ja' ? '再生を停止できませんでした。' : 'Could not stop playback.', 'error');
     });
@@ -8145,7 +8145,7 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       } catch (error) { showMessage(shortError(error), 'error'); }
       return;
     }
-    case 'learning.open': window.dispatchEvent(new Event('guitardsl-learning-open')); return;
+    case 'learning.open': window.dispatchEvent(new CustomEvent('guitardsl-learning-open',{detail:command.topicId})); return;
     case 'learning.open-example': return openLearningExample(command.id);
     case 'learning.audio': return learningAudio.handle(command.action);
     case 'help.open': return openHelp();

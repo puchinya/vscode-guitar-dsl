@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import LearningCenter from '@guitardsl/ui/vue/learning/LearningCenter.vue';
+import { useCancelCurrentLearningAudio } from '@guitardsl/ui/vue/learning/learningAudioScope';
 import { routeFromHash, recentRoutes, routeKey } from '@guitardsl/ui/vue/learning/navigation';
 import type { LearningAction } from '@guitardsl/ui/vue/learning/mount';
 import { getLearningCatalog } from '@guitardsl/learning';
@@ -18,13 +19,15 @@ let previousUrl = '';
 let opening = 0;
 let writes = Promise.resolve();
 const key = 'learning-recent-v1';
-async function show(fromUrl = false) {
+const cancelAudio = useCancelCurrentLearningAudio();
+async function show(fromUrl = false, topic?: string) {
   if (open.value) return;
   const sequence = ++opening;
+  if (!await cancelAudio() || sequence !== opening) return;
   invoker = props.getInvoker() ?? (document.activeElement instanceof HTMLElement && document.activeElement !== document.body
     ? document.activeElement : document.getElementById('help-button'));
   previousUrl = location.pathname + location.search + (routeFromHash(location.hash) ? '' : location.hash);
-  if (!fromUrl) history.pushState({ learning: true }, '', '#learning/section/home');
+  if (!fromUrl) history.pushState({ learning: true }, '', topic ? '#learning/topic/' + topic : '#learning/section/home');
   let stored: unknown;
   try { stored = await indexedDb.getValue('settings', key); } catch { stored = []; }
   if (sequence !== opening) return;
@@ -80,10 +83,7 @@ function action(a: LearningAction) {
 }
 const onOpen = (event: Event) => {
   const topic = (event as CustomEvent<string>).detail;
-  if (topic && getLearningCatalog().topics.some(t => t.id === topic)) {
-    history.pushState({ learning: true }, '', '#learning/topic/' + topic);
-    void show(true);
-  } else void show();
+  void show(false, topic && getLearningCatalog().topics.some(t => t.id === topic) ? topic : undefined);
 };
 const onLocation = () => {
   if (routeFromHash(location.hash)) { if (!open.value) void show(true); }
