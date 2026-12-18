@@ -2,6 +2,8 @@
 <!-- help-sources: extension:3 -->
 <!-- learn-id: features-overview -->
 
+**GuitarDSL: Open Tutorial** opens the shared tutorial in Learning Center. Starting an exercise creates a new untitled document. Check evaluates the selected bound document. Progress is saved locally and reset never deletes scores.
+
 ### GuitarDSL Sidebar
 <!-- help-sources: extension:3 extension:4C -->
 <!-- learn-id: features-sidebar -->

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 import { storeToRefs } from 'pinia';
 import HeaderBar from './components/HeaderBar.vue';
+import { provideLearningAudio } from '@guitardsl/ui/vue/learning/learningAudioScope';
 import WebLearningCenter from './components/WebLearningCenter.vue';
 import WorkspaceShell from './components/WorkspaceShell.vue';
 import Snackbar from './components/Snackbar.vue';
@@ -17,6 +18,7 @@ import type { MainMenuId } from './components/MainMenuBar.vue';
 
 const props = defineProps<{ controller: WebWorkspaceController & WorkspaceHostBindings; developerLogs: DeveloperLogService }>();
 const { locale, t } = useI18n({ useScope: 'global' });
+provideLearningAudio(() => locale.value === 'ja' ? 'ja' : 'en', action => { void props.controller.dispatch({ type: 'learning.audio', action }); });
 const headerBar = ref<InstanceType<typeof HeaderBar>>();
 const aboutDialog = ref<HTMLDialogElement>();
 const workspaceStore = useWorkspaceStore();

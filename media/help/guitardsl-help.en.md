@@ -47,6 +47,8 @@ Help opens next to your editor and never changes your score. It is bundled with 
 
 ## Features
 
+**GuitarDSL: Open Tutorial** opens the shared tutorial in Learning Center. Starting an exercise creates a new untitled document. Check evaluates the selected bound document. Progress is saved locally and reset never deletes scores.
+
 ### GuitarDSL Sidebar
 
 Click the **GuitarDSL** icon in the Activity Bar to open the **Start Here** view. It works before you open any GuitarDSL file. The top target row follows only the active GuitarDSL editor; it does not switch to another open file.
@@ -571,6 +573,7 @@ Run these from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`). This list i
 | GuitarDSL: Transcribe Local Audio (Experimental) | `guitardsl.transcribeAudio` |
 | GuitarDSL: Change Accompaniment Pattern (Strumming / Arpeggio) | `guitardsl.applyStrummingPattern` |
 | GuitarDSL: Open Help | `guitardsl.openHelp` |
+| GuitarDSL: Open Tutorial | `guitardsl.openTutorial` |
 | GuitarDSL: Open Learning Center | `guitardsl.openLearningCenter` |
 | GuitarDSL: New from Template | `guitardsl.newDocumentFromTemplate` |
 | GuitarDSL: Open Sample | `guitardsl.openSample` |

@@ -1,3 +1,4 @@
+import { evaluateChecks, validExerciseCheck } from '../packages/ui/src/tutorial/exercise.ts';
 // Deterministic validation and generation for the shared learning catalog.
 // Content checks use the existing GuitarDSL core APIs supplied by the caller.
 import { readFileSync, existsSync, realpathSync } from 'node:fs';
@@ -52,28 +53,20 @@ function validateRefs(refs, where, errors) {
   });
 }
 
-function validateCheck(check, where, errors) {
-  if (!isRecord(check)) { errors.push(`${where}: must be an object`); return; }
-  if (check.kind === 'measure-count') {
-    exactKeys(check, ['kind', 'count'], [], where, errors);
-    if (!Number.isInteger(check.count) || check.count <= 0) errors.push(`${where}.count: must be a positive integer`);
-  } else if (check.kind === 'rhythm-directions') {
-    exactKeys(check, ['kind', 'measure', 'directions'], [], where, errors);
-    if (!Number.isInteger(check.measure) || check.measure < 0) errors.push(`${where}.measure: must be a zero-based non-negative integer`);
-    if (list(check.directions, `${where}.directions`, errors, 1) && check.directions.some(direction => !DIRECTIONS.has(direction))) errors.push(`${where}.directions: entries must be down, up, or rest`);
-  } else errors.push(`${where}.kind: unsupported check kind`);
+function validateCheck(check, where, errors, core) {
+  if (!core || !validExerciseCheck(check, core)) errors.push(`${where}: invalid ${check?.kind ?? 'unknown'} check or directions`);
 }
 
-function validateExercise(exercise, where, errors) {
+function validateExercise(exercise, where, errors, core) {
   exactKeys(exercise, ['starterExampleId', 'solutionExampleId', 'hint', 'explanation', 'checks'], [], where, errors);
   id(exercise?.starterExampleId, `${where}.starterExampleId`, errors);
   id(exercise?.solutionExampleId, `${where}.solutionExampleId`, errors);
   localized(exercise?.hint, `${where}.hint`, errors);
   localized(exercise?.explanation, `${where}.explanation`, errors);
-  if (list(exercise?.checks, `${where}.checks`, errors, 1)) exercise.checks.forEach((check, i) => validateCheck(check, `${where}.checks[${i}]`, errors));
+  if (list(exercise?.checks, `${where}.checks`, errors, 1)) exercise.checks.forEach((check, i) => validateCheck(check, `${where}.checks[${i}]`, errors, core));
 }
 
-export function validateLearningSource(source) {
+export function validateLearningSource(source, core) {
   const errors = [];
   exactKeys(source, ['schemaVersion', 'courses', 'lessons', 'examples', 'samples', 'topicExamples', 'topicLessons'], [], 'catalog', errors);
   if (source?.schemaVersion !== 1) errors.push('catalog.schemaVersion: must equal 1');
@@ -106,12 +99,13 @@ export function validateLearningSource(source) {
       const stepIds = new Set();
       lesson.steps.forEach((step, j) => {
         const stepAt = `${at}.steps[${j}]`;
-        exactKeys(step, ['id', 'title', 'exampleIds'], ['exercise'], stepAt, errors);
+        exactKeys(step, ['id', 'title', 'exampleIds'], ['exercise','snippetPath'], stepAt, errors);
         id(step?.id, `${stepAt}.id`, errors);
         if (stepIds.has(step?.id)) errors.push(`${stepAt}.id: duplicate step ID within lesson`); stepIds.add(step?.id);
         localized(step?.title, `${stepAt}.title`, errors);
-        if (list(step?.exampleIds, `${stepAt}.exampleIds`, errors, 1)) { step.exampleIds.forEach((v, k) => id(v, `${stepAt}.exampleIds[${k}]`, errors)); uniqueList(step.exampleIds, `${stepAt}.exampleIds`, errors); }
-        if (own(step ?? {}, 'exercise')) validateExercise(step.exercise, `${stepAt}.exercise`, errors);
+        if (list(step?.exampleIds, `${stepAt}.exampleIds`, errors)) { step.exampleIds.forEach((v, k) => id(v, `${stepAt}.exampleIds[${k}]`, errors)); uniqueList(step.exampleIds, `${stepAt}.exampleIds`, errors); }
+        if (own(step ?? {}, 'snippetPath') && (typeof step.snippetPath !== 'string' || !/^docs\/tutorials\/fixtures\/[a-z0-9-]+\.txt$/u.test(step.snippetPath))) errors.push(`${stepAt}.snippetPath: must be a fixture .txt path`);
+        if (own(step ?? {}, 'exercise')) validateExercise(step.exercise, `${stepAt}.exercise`, errors, core);
       });
     }
   });
@@ -328,7 +322,7 @@ export function verifyExampleFiles(source, files, core, errors) {
     let score;
     try { score = core.parseGuitarDsl(body); }
     catch (error) { errors.push(`example ${example.id}: core parser threw ${error instanceof Error ? error.message : String(error)}`); continue; }
-    scores.set(example.id, score);
+    scores.set(example.id, { source: body, score });
     const expected = diagnosticSignature(example.expectedDiagnostics ?? []);
     const actual = diagnosticSignature(score.diagnostics ?? []);
     if (JSON.stringify(actual) !== JSON.stringify(expected)) errors.push(`example ${example.id}: diagnostics differ; expected [${expected.join(', ')}], actual [${actual.join(', ')}]`);
@@ -352,49 +346,20 @@ export function verifyExampleFiles(source, files, core, errors) {
   return scores;
 }
 
-/** Map contract-level rhythm directions to the existing parser-owned RhythmItem array.
- * Direction checks inspect only isRest/down/up; sound and technique flags do not affect the result.
- */
-function coreRhythmDirections(measure) {
-  if (!Array.isArray(measure?.rhythms)) return null;
-  return measure.rhythms.map(item => {
-    const flags = [item?.isRest, item?.down, item?.up];
-    if (!flags.every(flag => typeof flag === 'boolean') || flags.filter(Boolean).length !== 1) return null;
-    if (item.isRest) return 'rest';
-    if (item.down) return 'down';
-    if (item.up) return 'up';
-    return null;
-  });
-}
-
-function exerciseCheckPasses(score, check) {
-  if (check.kind === 'measure-count') return score.measures.length === check.count;
-  if (check.kind === 'rhythm-directions') {
-    const measure = score.measures[check.measure];
-    const directions = coreRhythmDirections(measure);
-    return directions !== null
-      && directions.length === check.directions.length
-      && directions.every((direction, index) => direction === check.directions[index]);
-  }
-  return false;
-}
-
-export function verifyExercises(source, scores, errors) {
+export function verifyExercises(source, examples, core, errors) {
   for (const lesson of source.lessons ?? []) for (const step of lesson.steps ?? []) {
     if (!step.exercise) continue;
     const { starterExampleId, solutionExampleId, checks } = step.exercise;
-    const starter = scores.get(starterExampleId);
-    const solution = scores.get(solutionExampleId);
+    const starter = examples.get(starterExampleId);
+    const solution = examples.get(solutionExampleId);
     if (!starter || !solution) {
       errors.push(`lesson ${lesson.id} step ${step.id}: exercise starter or solution has no parsed example`);
       continue;
     }
-    if (starter.diagnostics.length) errors.push(`lesson ${lesson.id} step ${step.id}: starter example has parser diagnostics`);
-    if (solution.diagnostics.length) errors.push(`lesson ${lesson.id} step ${step.id}: solution example has parser diagnostics`);
-    const starterPasses = checks.map(check => exerciseCheckPasses(starter, check));
-    const solutionPasses = checks.map(check => exerciseCheckPasses(solution, check));
-    if (solutionPasses.some(passes => !passes)) errors.push(`lesson ${lesson.id} step ${step.id}: solution does not satisfy every exercise check`);
-    if (starterPasses.every(Boolean)) errors.push(`lesson ${lesson.id} step ${step.id}: starter must fail at least one exercise check`);
+    if (starter.score.diagnostics.length) errors.push(`lesson ${lesson.id} step ${step.id}: starter example has parser diagnostics`);
+    if (solution.score.diagnostics.length) errors.push(`lesson ${lesson.id} step ${step.id}: solution example has parser diagnostics`);
+    if (evaluateChecks(solution.source, solution.score, checks, core).status !== 'pass') errors.push(`lesson ${lesson.id} step ${step.id}: solution does not satisfy every exercise check`);
+    if (evaluateChecks(starter.source, starter.score, checks, core).status !== 'fail') errors.push(`lesson ${lesson.id} step ${step.id}: starter must fail at least one exercise check`);
   }
 }
 
@@ -474,7 +439,7 @@ export function buildLearningCatalog(repoRoot, core) {
   const errors = [];
   const source = loadJson(join(repoRoot, 'docs/learning/catalog.json'), errors, 'docs/learning/catalog.json');
   if (!source) return { catalog: null, errors };
-  errors.push(...validateLearningSource(source));
+  errors.push(...validateLearningSource(source, core));
   if (errors.length) return { catalog: null, errors };
   const { helpManifest, pageFiles, packageJson, nls, specTexts } = sourceInputs(repoRoot, source, errors);
   if (!helpManifest || !packageJson || !nls?.ja || !nls?.en) return { catalog: null, errors };
@@ -488,7 +453,12 @@ export function buildLearningCatalog(repoRoot, core) {
 
   const stepBodies = new Map();
   for (const lesson of source.lessons ?? []) for (const step of lesson.steps ?? []) {
-    stepBodies.set(`${lesson.id}:${step.id}`, readLocalizedStep(repoRoot, lesson.id, step.id, errors, `lesson ${lesson.id} step ${step.id}`));
+    const body = readLocalizedStep(repoRoot, lesson.id, step.id, errors, `lesson ${lesson.id} step ${step.id}`);
+    if (step.snippetPath) {
+      const path = normalizedRepoPath(repoRoot, step.snippetPath, `step ${step.id} snippet`, errors);
+      if (path) body.snippet = readFileSync(path, 'utf8').replace(/\r\n?/gu, '\n');
+    }
+    stepBodies.set(`${lesson.id}:${step.id}`, body);
   }
 
   const exampleFiles = new Map();
@@ -497,7 +467,7 @@ export function buildLearningCatalog(repoRoot, core) {
     if (path) exampleFiles.set(example.id, path);
   }
   const scores = core ? verifyExampleFiles(source, exampleFiles, core, errors) : new Map();
-  if (core) verifyExercises(source, scores, errors);
+  if (core) verifyExercises(source, scores, core, errors);
 
   const allTopics = [...topics, ...commandAndSettings];
   const runtimeCatalog = {
@@ -506,7 +476,10 @@ export function buildLearningCatalog(repoRoot, core) {
     courses: source.courses,
     lessons: (source.lessons ?? []).map(lesson => ({
       ...lesson,
-      steps: lesson.steps.map(step => ({ ...step, body: stepBodies.get(`${lesson.id}:${step.id}`) ?? { ja: '', en: '' } }))
+      steps: lesson.steps.map(({ snippetPath, ...step }) => {
+        const { snippet, ...body } = stepBodies.get(`${lesson.id}:${step.id}`) ?? { ja: '', en: '' };
+        return { ...step, body, ...(snippet !== undefined ? { snippet } : {}) };
+      })
     })),
     examples: (source.examples ?? []).map(example => ({
       id: example.id, title: example.title, description: example.description,

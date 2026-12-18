@@ -112,7 +112,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         },
         {
           "source": "extension",
@@ -186,7 +186,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         },
         {
           "source": "extension",
@@ -210,8 +210,8 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "en": "Features"
       },
       "body": {
-        "ja": "",
-        "en": ""
+        "ja": "**GuitarDSL: チュートリアルを開く** は Learning Center のチュートリアルを開きます。演習開始時に新しい無題文書を作成します。判定は選択中の結合済み文書を使います。進捗はローカル保存され、リセットで楽譜は削除されません。",
+        "en": "**GuitarDSL: Open Tutorial** opens the shared tutorial in Learning Center. Starting an exercise creates a new untitled document. Check evaluates the selected bound document. Progress is saved locally and reset never deletes scores."
       },
       "keywords": {
         "ja": [
@@ -227,7 +227,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         }
       ]
     },
@@ -260,7 +260,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         },
         {
           "source": "extension",
@@ -299,7 +299,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         },
         {
           "source": "extension",
@@ -402,7 +402,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "web",
           "section": "3",
-          "reviewedSourceSha256": "39080fd95673b0fb23e7f62cc671066ace71f169a31916f8392ba93939e81a5f"
+          "reviewedSourceSha256": "d7ffcaf3ee7941e2075afc579f79e671bd4875570772228a973ed00e5049cfd8"
         },
         {
           "source": "web",
@@ -526,7 +526,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         },
         {
           "source": "extension",
@@ -569,7 +569,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         },
         {
           "source": "extension",
@@ -607,7 +607,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         },
         {
           "source": "extension",
@@ -645,7 +645,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         },
         {
           "source": "extension",
@@ -683,7 +683,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         }
       ]
     },
@@ -818,7 +818,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         },
         {
           "source": "extension",
@@ -856,7 +856,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         }
       ]
     },
@@ -891,7 +891,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         }
       ]
     },
@@ -1704,7 +1704,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         }
       ]
     },
@@ -1775,7 +1775,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "3",
-          "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+          "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
         }
       ]
     },
@@ -1822,8 +1822,8 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "en": "Command Reference"
       },
       "body": {
-        "ja": "コマンドパレット（`Ctrl+Shift+P` / `Cmd+Shift+P`）から実行できます。この一覧は `package.json` から自動生成されています。\n\n| コマンド | ID |\n|---|---|\n| GuitarDSL: プレビューを横に開く | `guitardsl.showPreview` |\n| GuitarDSL: Inspectorを開く | `guitardsl.openInspector` |\n| GuitarDSL: プレビュー編集モード切替 | `guitardsl.togglePreviewEditMode` |\n| GuitarDSL: let 変数を管理 | `guitardsl.showVariables` |\n| GuitarDSL: PDF出力 / 印刷 | `guitardsl.exportPdf` |\n| GuitarDSL: Guitar Pro 7/8をインポート | `guitardsl.importGuitarPro` |\n| GuitarDSL: Guitar Pro 7へエクスポート | `guitardsl.exportGuitarPro` |\n| GuitarDSL: コードダイアグラムを編集 | `guitardsl.editChordDiagram` |\n| GuitarDSL: 楽譜設定を編集 | `guitardsl.editScoreSettings` |\n| GuitarDSL: カポ / 弾きやすさを編集 | `guitardsl.editCapo` |\n| GuitarDSL: ローカル音源から採譜（実験的） | `guitardsl.transcribeAudio` |\n| GuitarDSL: 伴奏パターンを変更（ストローク／アルペジオ） | `guitardsl.applyStrummingPattern` |\n| GuitarDSL: ヘルプを開く | `guitardsl.openHelp` |\n| GuitarDSL: 学習センターを開く | `guitardsl.openLearningCenter` |\n| GuitarDSL: テンプレートから新規作成 | `guitardsl.newDocumentFromTemplate` |\n| GuitarDSL: サンプルを開く | `guitardsl.openSample` |\n| GuitarDSL: プレビュー再生を再生 / 一時停止 | `guitardsl.playback.togglePlayPause` |\n| GuitarDSL: プレビュー再生を停止 | `guitardsl.playback.stop` |\n| GuitarDSL: 練習モードを切り替え | `guitardsl.practice.toggle` |\n| GuitarDSL: 練習ループの開始位置 (A) を設定 | `guitardsl.practice.setLoopStart` |\n| GuitarDSL: 練習ループの終了位置 (B) を設定 | `guitardsl.practice.setLoopEnd` |\n| GuitarDSL: 練習ループを解除 | `guitardsl.practice.clearLoop` |\n| GuitarDSL: 練習速度を下げる | `guitardsl.practice.slower` |\n| GuitarDSL: 練習速度を上げる | `guitardsl.practice.faster` |\n| GuitarDSL: コード進行を提案 | `guitardsl.suggestChordProgression` |\n| GuitarDSL: コード進行候補を選択 | `guitardsl.progression.chooseCandidate` |\n| GuitarDSL: コード進行を試聴 | `guitardsl.progression.play` |\n| GuitarDSL: 試聴を停止 | `guitardsl.progression.stop` |\n| GuitarDSL: 元の進行を表示 (A) | `guitardsl.progression.showOriginal` |\n| GuitarDSL: 候補を表示 (B) | `guitardsl.progression.showCandidate` |\n| GuitarDSL: コード進行候補を適用 | `guitardsl.progression.apply` |\n| GuitarDSL: コード進行アシスタントを閉じる | `guitardsl.progression.close` |",
-        "en": "Run these from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`). This list is generated from `package.json`.\n\n| Command | ID |\n|---|---|\n| GuitarDSL: Open Preview to the Side | `guitardsl.showPreview` |\n| GuitarDSL: Open Inspector | `guitardsl.openInspector` |\n| GuitarDSL: Toggle Preview Editing | `guitardsl.togglePreviewEditMode` |\n| GuitarDSL: Manage let Variables | `guitardsl.showVariables` |\n| GuitarDSL: Export PDF / Print | `guitardsl.exportPdf` |\n| GuitarDSL: Import Guitar Pro 7/8 | `guitardsl.importGuitarPro` |\n| GuitarDSL: Export Guitar Pro 7 | `guitardsl.exportGuitarPro` |\n| GuitarDSL: Edit Chord Diagram | `guitardsl.editChordDiagram` |\n| GuitarDSL: Edit Score Settings | `guitardsl.editScoreSettings` |\n| GuitarDSL: Edit Capo / Playability | `guitardsl.editCapo` |\n| GuitarDSL: Transcribe Local Audio (Experimental) | `guitardsl.transcribeAudio` |\n| GuitarDSL: Change Accompaniment Pattern (Strumming / Arpeggio) | `guitardsl.applyStrummingPattern` |\n| GuitarDSL: Open Help | `guitardsl.openHelp` |\n| GuitarDSL: Open Learning Center | `guitardsl.openLearningCenter` |\n| GuitarDSL: New from Template | `guitardsl.newDocumentFromTemplate` |\n| GuitarDSL: Open Sample | `guitardsl.openSample` |\n| GuitarDSL: Play / Pause Preview Playback | `guitardsl.playback.togglePlayPause` |\n| GuitarDSL: Stop Preview Playback | `guitardsl.playback.stop` |\n| GuitarDSL: Toggle Practice Mode | `guitardsl.practice.toggle` |\n| GuitarDSL: Set Practice Loop Start (A) | `guitardsl.practice.setLoopStart` |\n| GuitarDSL: Set Practice Loop End (B) | `guitardsl.practice.setLoopEnd` |\n| GuitarDSL: Clear Practice Loop | `guitardsl.practice.clearLoop` |\n| GuitarDSL: Practice Slower | `guitardsl.practice.slower` |\n| GuitarDSL: Practice Faster | `guitardsl.practice.faster` |\n| GuitarDSL: Suggest Chord Progression | `guitardsl.suggestChordProgression` |\n| GuitarDSL: Choose Progression Candidate | `guitardsl.progression.chooseCandidate` |\n| GuitarDSL: Play Progression Candidate | `guitardsl.progression.play` |\n| GuitarDSL: Stop Progression Audition | `guitardsl.progression.stop` |\n| GuitarDSL: Show Original (A) | `guitardsl.progression.showOriginal` |\n| GuitarDSL: Show Candidate (B) | `guitardsl.progression.showCandidate` |\n| GuitarDSL: Apply Progression Candidate | `guitardsl.progression.apply` |\n| GuitarDSL: Close Progression Assistant | `guitardsl.progression.close` |"
+        "ja": "コマンドパレット（`Ctrl+Shift+P` / `Cmd+Shift+P`）から実行できます。この一覧は `package.json` から自動生成されています。\n\n| コマンド | ID |\n|---|---|\n| GuitarDSL: プレビューを横に開く | `guitardsl.showPreview` |\n| GuitarDSL: Inspectorを開く | `guitardsl.openInspector` |\n| GuitarDSL: プレビュー編集モード切替 | `guitardsl.togglePreviewEditMode` |\n| GuitarDSL: let 変数を管理 | `guitardsl.showVariables` |\n| GuitarDSL: PDF出力 / 印刷 | `guitardsl.exportPdf` |\n| GuitarDSL: Guitar Pro 7/8をインポート | `guitardsl.importGuitarPro` |\n| GuitarDSL: Guitar Pro 7へエクスポート | `guitardsl.exportGuitarPro` |\n| GuitarDSL: コードダイアグラムを編集 | `guitardsl.editChordDiagram` |\n| GuitarDSL: 楽譜設定を編集 | `guitardsl.editScoreSettings` |\n| GuitarDSL: カポ / 弾きやすさを編集 | `guitardsl.editCapo` |\n| GuitarDSL: ローカル音源から採譜（実験的） | `guitardsl.transcribeAudio` |\n| GuitarDSL: 伴奏パターンを変更（ストローク／アルペジオ） | `guitardsl.applyStrummingPattern` |\n| GuitarDSL: ヘルプを開く | `guitardsl.openHelp` |\n| GuitarDSL: チュートリアルを開く | `guitardsl.openTutorial` |\n| GuitarDSL: 学習センターを開く | `guitardsl.openLearningCenter` |\n| GuitarDSL: テンプレートから新規作成 | `guitardsl.newDocumentFromTemplate` |\n| GuitarDSL: サンプルを開く | `guitardsl.openSample` |\n| GuitarDSL: プレビュー再生を再生 / 一時停止 | `guitardsl.playback.togglePlayPause` |\n| GuitarDSL: プレビュー再生を停止 | `guitardsl.playback.stop` |\n| GuitarDSL: 練習モードを切り替え | `guitardsl.practice.toggle` |\n| GuitarDSL: 練習ループの開始位置 (A) を設定 | `guitardsl.practice.setLoopStart` |\n| GuitarDSL: 練習ループの終了位置 (B) を設定 | `guitardsl.practice.setLoopEnd` |\n| GuitarDSL: 練習ループを解除 | `guitardsl.practice.clearLoop` |\n| GuitarDSL: 練習速度を下げる | `guitardsl.practice.slower` |\n| GuitarDSL: 練習速度を上げる | `guitardsl.practice.faster` |\n| GuitarDSL: コード進行を提案 | `guitardsl.suggestChordProgression` |\n| GuitarDSL: コード進行候補を選択 | `guitardsl.progression.chooseCandidate` |\n| GuitarDSL: コード進行を試聴 | `guitardsl.progression.play` |\n| GuitarDSL: 試聴を停止 | `guitardsl.progression.stop` |\n| GuitarDSL: 元の進行を表示 (A) | `guitardsl.progression.showOriginal` |\n| GuitarDSL: 候補を表示 (B) | `guitardsl.progression.showCandidate` |\n| GuitarDSL: コード進行候補を適用 | `guitardsl.progression.apply` |\n| GuitarDSL: コード進行アシスタントを閉じる | `guitardsl.progression.close` |",
+        "en": "Run these from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`). This list is generated from `package.json`.\n\n| Command | ID |\n|---|---|\n| GuitarDSL: Open Preview to the Side | `guitardsl.showPreview` |\n| GuitarDSL: Open Inspector | `guitardsl.openInspector` |\n| GuitarDSL: Toggle Preview Editing | `guitardsl.togglePreviewEditMode` |\n| GuitarDSL: Manage let Variables | `guitardsl.showVariables` |\n| GuitarDSL: Export PDF / Print | `guitardsl.exportPdf` |\n| GuitarDSL: Import Guitar Pro 7/8 | `guitardsl.importGuitarPro` |\n| GuitarDSL: Export Guitar Pro 7 | `guitardsl.exportGuitarPro` |\n| GuitarDSL: Edit Chord Diagram | `guitardsl.editChordDiagram` |\n| GuitarDSL: Edit Score Settings | `guitardsl.editScoreSettings` |\n| GuitarDSL: Edit Capo / Playability | `guitardsl.editCapo` |\n| GuitarDSL: Transcribe Local Audio (Experimental) | `guitardsl.transcribeAudio` |\n| GuitarDSL: Change Accompaniment Pattern (Strumming / Arpeggio) | `guitardsl.applyStrummingPattern` |\n| GuitarDSL: Open Help | `guitardsl.openHelp` |\n| GuitarDSL: Open Tutorial | `guitardsl.openTutorial` |\n| GuitarDSL: Open Learning Center | `guitardsl.openLearningCenter` |\n| GuitarDSL: New from Template | `guitardsl.newDocumentFromTemplate` |\n| GuitarDSL: Open Sample | `guitardsl.openSample` |\n| GuitarDSL: Play / Pause Preview Playback | `guitardsl.playback.togglePlayPause` |\n| GuitarDSL: Stop Preview Playback | `guitardsl.playback.stop` |\n| GuitarDSL: Toggle Practice Mode | `guitardsl.practice.toggle` |\n| GuitarDSL: Set Practice Loop Start (A) | `guitardsl.practice.setLoopStart` |\n| GuitarDSL: Set Practice Loop End (B) | `guitardsl.practice.setLoopEnd` |\n| GuitarDSL: Clear Practice Loop | `guitardsl.practice.clearLoop` |\n| GuitarDSL: Practice Slower | `guitardsl.practice.slower` |\n| GuitarDSL: Practice Faster | `guitardsl.practice.faster` |\n| GuitarDSL: Suggest Chord Progression | `guitardsl.suggestChordProgression` |\n| GuitarDSL: Choose Progression Candidate | `guitardsl.progression.chooseCandidate` |\n| GuitarDSL: Play Progression Candidate | `guitardsl.progression.play` |\n| GuitarDSL: Stop Progression Audition | `guitardsl.progression.stop` |\n| GuitarDSL: Show Original (A) | `guitardsl.progression.showOriginal` |\n| GuitarDSL: Show Candidate (B) | `guitardsl.progression.showCandidate` |\n| GuitarDSL: Apply Progression Candidate | `guitardsl.progression.apply` |\n| GuitarDSL: Close Progression Assistant | `guitardsl.progression.close` |"
       },
       "keywords": {
         "ja": [],
@@ -1865,6 +1865,22 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
       "level": "beginner",
       "lessonIds": [
         "stroke-basics"
+      ]
+    },
+    {
+      "id": "momiji-capstone",
+      "title": {
+        "ja": "紅葉 A/B チュートリアル",
+        "en": "Momiji A/B Tutorial"
+      },
+      "description": {
+        "ja": "コード譜とメロディ付き楽譜を作成します。",
+        "en": "Create a chord chart and a melody score."
+      },
+      "level": "beginner",
+      "lessonIds": [
+        "momiji-a",
+        "momiji-b"
       ]
     }
   ],
@@ -1942,6 +1958,199 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           "body": {
             "ja": "小節線の間が1小節です。各トークンの `.d` はダウンストローク、`.u` はアップストロークを表します。4分音符の `4` と方向を組み合わせて、譜面に順番を記します。\n\n次の練習では、2拍目だけをアップストロークに変えてください。小節には4つの4分音符が入ります。",
             "en": "The space between barlines is one measure. The `.d` suffix means a down stroke, and `.u` means an up stroke. Combine a quarter-note value such as `4` with a direction suffix to write the stroke order.\n\nFor the exercise, change only the second beat to an up stroke. Keep four quarter notes in the measure."
+          }
+        }
+      ]
+    },
+    {
+      "id": "momiji-a",
+      "title": {
+        "ja": "紅葉 A版",
+        "en": "Momiji Version A"
+      },
+      "description": {
+        "ja": "既存の Untitled.guitardsl を使うか、自分で新しい楽譜を作成します。チュートリアルを始めてもファイルは作成・編集されません。",
+        "en": "Use an existing Untitled.guitardsl score, or create one yourself. Starting this tutorial does not create or edit a file."
+      },
+      "objectives": {
+        "ja": [
+          "メロディなしのコード譜をPreviewとProblemsで確認し、必要ならPDFを書き出してローカル保存します。ここでA版が完成します。B版は後から再開できます。"
+        ],
+        "en": [
+          "Confirm the melody-free chord chart in Preview and Problems, export a PDF if you like, and save the local file. Version A is complete here; you can return to version B later."
+        ]
+      },
+      "minutes": 20,
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "topicIds": [
+        "language-rhythm-strokes"
+      ],
+      "steps": [
+        {
+          "id": "prepare-score",
+          "title": {
+            "ja": "楽譜を用意する",
+            "en": "Prepare a score"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "既存の Untitled.guitardsl を使うか、自分で新しい楽譜を作成します。チュートリアルを始めてもファイルは作成・編集されません。",
+            "en": "Use an existing Untitled.guitardsl score, or create one yourself. Starting this tutorial does not create or edit a file."
+          }
+        },
+        {
+          "id": "set-song-details",
+          "title": {
+            "ja": "楽曲情報を設定する",
+            "en": "Set the song details"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "原曲はヘ長調です。このレッスンではハ長調に移調します。コード譜の例にある曲名、作者、調、テンポ、拍子、1段あたりの小節数を入力します。",
+            "en": "The original is in F major. This lesson moves it to C major. Enter the title, artist, key, tempo, time signature, and four measures per row shown in the chord example."
+          }
+        },
+        {
+          "id": "add-chords-strumming",
+          "title": {
+            "ja": "コードとストロークを付ける",
+            "en": "Add chords and strumming"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "16小節それぞれでコードセルとリズムセルを分けます。コードが2つなら各コードは2拍ずつです。%は直前の小節のリズムだけを繰り返し、コードセルは省略しません。",
+            "en": "Each of the 16 bars has a chord cell followed by a rhythm cell. Two chord names divide a bar into two equal beats each. The percent sign repeats only the previous bar’s rhythm; chord cells remain explicit."
+          },
+          "snippet": "title: 紅葉（もみじ）\nartist: 作詞 高野辰之 / 作曲 岡野貞一\nkey: C\nbpm: 88\ntime: 4/4\nmeasures_per_row: 4\n\n[Verse 1]\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n\n| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C Em     | % |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u |\n| G7       | % |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| Am Fmaj7 | % |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C        | % |"
+        },
+        {
+          "id": "add-lyrics-first-half",
+          "title": {
+            "ja": "1〜8小節に歌詞を付ける",
+            "en": "Add lyrics to bars 1–8"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "コード譜の前半8小節に小節単位の l: 歌詞を追加します。例には前半を示しています。歌詞はそれぞれのリズムセルに記します。",
+            "en": "Add the first eight bar-level l: lyrics to the chord chart. The example shows the first half; each lyric belongs in its own rhythm cell."
+          },
+          "snippet": "| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |"
+        },
+        {
+          "id": "add-lyrics-second-half",
+          "title": {
+            "ja": "9〜16小節に歌詞を付ける",
+            "en": "Add lyrics to bars 9–16"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "9〜16小節を加えて1番を完成させます。リズムが%の小節でもコードセルは明示します。",
+            "en": "Finish the first verse with bars 9–16. Keep each chord cell explicit, including bars whose rhythm uses %."
+          },
+          "snippet": "| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C Em     | % |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u |\n| G7       | % |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| Am Fmaj7 | % |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C        | % |"
+        },
+        {
+          "id": "check-save-a",
+          "title": {
+            "ja": "A版を確認して保存する",
+            "en": "Check and save version A"
+          },
+          "exampleIds": [
+            "momiji-complete-a"
+          ],
+          "body": {
+            "ja": "メロディなしのコード譜をPreviewとProblemsで確認し、必要ならPDFを書き出してローカル保存します。ここでA版が完成します。B版は後から再開できます。",
+            "en": "Confirm the melody-free chord chart in Preview and Problems, export a PDF if you like, and save the local file. Version A is complete here; you can return to version B later."
+          }
+        }
+      ]
+    },
+    {
+      "id": "momiji-b",
+      "title": {
+        "ja": "紅葉 B版",
+        "en": "Momiji Version B"
+      },
+      "description": {
+        "ja": "ExplorerでA版を複製してB版を作るか、新しいファイルを作成してソースをコピーします。A版は名前変更せずに残し、B版だけを編集します。チュートリアルが自動で複製・編集することはありません。",
+        "en": "Use Explorer to duplicate version A into B, or create a new file and copy the source into it. Keep version A under its existing name and edit only version B. This tutorial never duplicates or edits a file for you."
+      },
+      "objectives": {
+        "ja": [
+          "メロディ譜表、伴奏リズム譜表、歌詞、Problemsの診断なし、PDF、再読み込みを確認します。A版とB版を別ファイルで残します。"
+        ],
+        "en": [
+          "Verify the melody staff, accompaniment rhythm staff, lyrics, zero Problems diagnostics, PDF, and reload. Keep both A and B as separate files."
+        ]
+      },
+      "minutes": 20,
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "topicIds": [
+        "language-rhythm-strokes"
+      ],
+      "steps": [
+        {
+          "id": "duplicate-b",
+          "title": {
+            "ja": "B版を別ファイルにする",
+            "en": "Make a separate version B"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "ExplorerでA版を複製してB版を作るか、新しいファイルを作成してソースをコピーします。A版は名前変更せずに残し、B版だけを編集します。チュートリアルが自動で複製・編集することはありません。",
+            "en": "Use Explorer to duplicate version A into B, or create a new file and copy the source into it. Keep version A under its existing name and edit only version B. This tutorial never duplicates or edits a file for you."
+          }
+        },
+        {
+          "id": "add-melody-first-half",
+          "title": {
+            "ja": "前半8小節のメロディを付ける",
+            "en": "Add the first eight melody bars"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "B版では小節単位の l: 歌詞を削除し、1〜8小節にメロディと音符単位の lyr: を追加します。例はA版と同じ前半のコードとリズムセルを含みます。音価と休符を保ちます。",
+            "en": "Remove the l: bar lyrics in version B, then add the melody and note-by-note lyr: lines for bars 1–8. The example includes the same first eight chord and rhythm cells as version A. Preserve each note duration and rest."
+          },
+          "snippet": "title: 紅葉（もみじ）\nartist: 作詞 高野辰之 / 作曲 岡野貞一\nkey: C\nbpm: 88\ntime: 4/4\nmeasures_per_row: 4\n\n[Verse 1]\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n\nmel: | e4/4 d4/8 c4/8 d4/4 e4/4 | c4/2 g3/4 r/4 | c4/4 b3/8 c4/8 d4/4 g4/4 | e4/4 d4/8 c4/8 d4/4 r/4 |\nlyr: | あ き の ゆ う | ひ に | て る や ま も | み _ じ _ |\n\nmel: | e4/4 d4/8 c4/8 d4/4 e4/4 | c4/2 g3/4 r/4 | c4/4 b3/8 c4/8 d4/4 g4/4 | e4/4 d4/4 c4/4 r/4 |\nlyr: | こ い も う す | い も | か ず あ る _ | な か に |"
+        },
+        {
+          "id": "add-melody-second-half",
+          "title": {
+            "ja": "後半8小節のメロディを付ける",
+            "en": "Add the last eight melody bars"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "メロディと lyr: を加えて9〜16小節を完成させます。8つの%を含め、A版と同じコードとリズムの小節を保ちます。",
+            "en": "Complete bars 9–16 with the matching melody and lyr: lines. Keep the same chords and rhythm cells as version A, including the same eight % bars."
+          },
+          "snippet": "| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C Em     | % |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u |\n| G7       | % |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| Am Fmaj7 | % |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C        | % |\n\nmel: | g4/4 e4/8 f4/8 g4/4 a4/4 | g4/2 e4/4 r/4 | g4/4 a4/8 g4/8 e4/4 d4/8 c4/8 | d4/4 e4/4 d4/4 r/4 |\nlyr: | ま つ を い ろ | ど る | か え で や つ た | は _ _ |\n\nmel: | g4/4 a4/8 g4/8 e4/4 d4/4 | c4/2 g3/4 r/4 | c4/4 b3/8 c4/8 e4/4 d4/4 | c4/2. r/4 |\nlyr: | や ま の ふ も | と の | す そ も よ う | _ |"
+        },
+        {
+          "id": "check-save-b",
+          "title": {
+            "ja": "B版を確認して保存する",
+            "en": "Check and save version B"
+          },
+          "exampleIds": [
+            "momiji-complete-b"
+          ],
+          "body": {
+            "ja": "メロディ譜表、伴奏リズム譜表、歌詞、Problemsの診断なし、PDF、再読み込みを確認します。A版とB版を別ファイルで残します。",
+            "en": "Verify the melody staff, accompaniment rhythm staff, lyrics, zero Problems diagnostics, PDF, and reload. Keep both A and B as separate files."
           }
         }
       ]
@@ -2132,6 +2341,50 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
       ],
       "render": false,
       "playback": false
+    },
+    {
+      "id": "momiji-complete-a",
+      "title": {
+        "ja": "紅葉 A版",
+        "en": "Momiji Version A"
+      },
+      "description": {
+        "ja": "既存の Untitled.guitardsl を使うか、自分で新しい楽譜を作成します。チュートリアルを始めてもファイルは作成・編集されません。",
+        "en": "Use an existing Untitled.guitardsl score, or create one yourself. Starting this tutorial does not create or edit a file."
+      },
+      "source": "title: 紅葉（もみじ）\nartist: 作詞 高野辰之 / 作曲 岡野貞一\nkey: C\nbpm: 88\ntime: 4/4\nmeasures_per_row: 4\n\n[Verse 1]\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"秋の\" |\n| C G7     | % l:\"夕日に\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"照る山\" |\n| C G7     | % l:\"紅葉\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"濃いも\" |\n| C G7     | % l:\"薄いも\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"数ある\" |\n| C G7     | % l:\"中に\" |\n\n| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u l:\"松を\" |\n| C Em     | % l:\"いろどる\" |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u l:\"楓や\" |\n| G7       | % l:\"蔦は\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"山の\" |\n| Am Fmaj7 | % l:\"ふもとの\" |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u l:\"裾\" |\n| C        | % l:\"模様\" |\n",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
+    },
+    {
+      "id": "momiji-complete-b",
+      "title": {
+        "ja": "紅葉 B版",
+        "en": "Momiji Version B"
+      },
+      "description": {
+        "ja": "ExplorerでA版を複製してB版を作るか、新しいファイルを作成してソースをコピーします。A版は名前変更せずに残し、B版だけを編集します。チュートリアルが自動で複製・編集することはありません。",
+        "en": "Use Explorer to duplicate version A into B, or create a new file and copy the source into it. Keep version A under its existing name and edit only version B. This tutorial never duplicates or edits a file for you."
+      },
+      "source": "title: 紅葉（もみじ）\nartist: 作詞 高野辰之 / 作曲 岡野貞一\nkey: C\nbpm: 88\ntime: 4/4\nmeasures_per_row: 4\n\n[Verse 1]\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C G7     | % |\n\n| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C Em     | % |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u |\n| G7       | % |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |\n| Am Fmaj7 | % |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u |\n| C        | % |\n\nmel: | e4/4 d4/8 c4/8 d4/4 e4/4 | c4/2 g3/4 r/4 | c4/4 b3/8 c4/8 d4/4 g4/4 | e4/4 d4/8 c4/8 d4/4 r/4 |\nlyr: | あ き の ゆ う | ひ に | て る や ま も | み _ じ _ |\n\nmel: | e4/4 d4/8 c4/8 d4/4 e4/4 | c4/2 g3/4 r/4 | c4/4 b3/8 c4/8 d4/4 g4/4 | e4/4 d4/4 c4/4 r/4 |\nlyr: | こ い も う す | い も | か ず あ る _ | な か に |\n\nmel: | g4/4 e4/8 f4/8 g4/4 a4/4 | g4/2 e4/4 r/4 | g4/4 a4/8 g4/8 e4/4 d4/8 c4/8 | d4/4 e4/4 d4/4 r/4 |\nlyr: | ま つ を い ろ | ど る | か え で や つ た | は _ _ |\n\nmel: | g4/4 a4/8 g4/8 e4/4 d4/4 | c4/2 g3/4 r/4 | c4/4 b3/8 c4/8 e4/4 d4/4 | c4/2. r/4 |\nlyr: | や ま の ふ も | と の | す そ も よ う | _ |\n",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
     }
   ],
   "samples": [

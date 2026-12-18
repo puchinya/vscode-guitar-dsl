@@ -1,0 +1,1 @@
+Remove the l: bar lyrics in version B, then add the melody and note-by-note lyr: lines for bars 1–8. The example includes the same first eight chord and rhythm cells as version A. Preserve each note duration and rest.

@@ -96,9 +96,7 @@ export interface WorkspaceViewSnapshot {
   welcomeActive: boolean;
   welcomeSuppressed: boolean;
   rightDockPane: 'inspector' | 'tutorial';
-  tutorialStepIndex: number;
-  tutorialChordOnlyCompleted: boolean;
-  tutorialMelodyCompleted: boolean;
+  tutorial?: import('@guitardsl/ui/tutorial/protocol').TutorialSnapshot;
   aboutOpen: boolean;
   localFiles: readonly WorkspaceFileSnapshot[];
   driveFiles: readonly WorkspaceFileSnapshot[];
@@ -146,8 +144,9 @@ export type WorkspaceCommand =
   | { type: 'welcome.open' }
   | { type: 'welcome.close' }
   | { type: 'welcome.set-suppressed'; suppressed: boolean }
-  | { type: 'tutorial.open' }
-  | { type: 'tutorial.navigate'; action: 'next' | 'previous' | 'restart' | 'finish' }
+  | { type: 'tutorial.open'; lessonId?: string }
+  | { type: 'tutorial.action'; action: import('@guitardsl/ui/tutorial/protocol').TutorialAction }
+  | { type: 'tutorial.example'; action: 'copy'|'open'|'snippet'; id: string }
   | { type: 'about.open' }
   | { type: 'about.close' }
   | { type: 'layout.reset' }

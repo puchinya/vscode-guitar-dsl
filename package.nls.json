@@ -11,6 +11,7 @@
   "command.editCapo.title": "GuitarDSL: Edit Capo / Playability",
   "command.transcribeAudio.title": "GuitarDSL: Transcribe Local Audio (Experimental)",
   "command.applyStrummingPattern.title": "GuitarDSL: Change Accompaniment Pattern (Strumming / Arpeggio)",
+  "command.openTutorial.title": "GuitarDSL: Open Tutorial",
   "command.openLearningCenter.title": "GuitarDSL: Open Learning Center",
   "command.openHelp.title": "GuitarDSL: Open Help",
   "command.newDocumentFromTemplate.title": "GuitarDSL: New from Template",

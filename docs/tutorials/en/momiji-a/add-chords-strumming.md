@@ -1,0 +1,1 @@
+Each of the 16 bars has a chord cell followed by a rhythm cell. Two chord names divide a bar into two equal beats each. The percent sign repeats only the previous bar’s rhythm; chord cells remain explicit.

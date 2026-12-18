@@ -1,4 +1,7 @@
 import { getLearningCatalog } from '@guitardsl/learning';
+import * as tutorialCore from '@guitardsl/core/index';
+import { TutorialController, type TutorialAction } from '@guitardsl/ui/tutorial/protocol';
+import { ExerciseBindings, type BoundDocument } from '@guitardsl/ui/tutorial/bindings';
 import { parseGuitarDsl, type ParsedScore } from '@guitardsl/core/compiler';
 import { buildScoreAnalysis } from '@guitardsl/core/scoreAnalysis';
 import { buildScoreProperties, planScorePropertyEdit, SCORE_PROPERTY_DEFINITIONS, type ScorePropertyEditRequest } from '@guitardsl/core/scoreProperties';
@@ -101,9 +104,6 @@ interface AppState {
   activeView: ActiveView;
   welcomeSuppressed: boolean;
   rightDockPane: 'inspector' | 'tutorial';
-  tutorialStepIndex: number;
-  tutorialChordOnlyCompleted: boolean;
-  tutorialMelodyCompleted: boolean;
   aboutOpen: boolean;
   previewGeneration: number;
   splitRatio: number;
@@ -375,7 +375,7 @@ const state: AppState = {
   locale: navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en', theme: 'system', pageSize: 'A4',
     orientation: 'portrait', expandPageBreakRepeats: true, storageReady: false,
     welcomeOpen: false, activeView: 'document', welcomeSuppressed: false,
-    rightDockPane: 'inspector', tutorialStepIndex: 0, tutorialChordOnlyCompleted: false, tutorialMelodyCompleted: false, aboutOpen: false,
+    rightDockPane: 'inspector', aboutOpen: false,
     previewGeneration: 0,
     progressionBars: 4, progressionOperation: 'append', progressionAuditionMode: 'bars', progressionSide: 'B', progressionSpeed: 100,
     previewPreferences: DEFAULT_PREVIEW_PREFERENCES,
@@ -1471,8 +1471,7 @@ function workspaceSnapshot(): Readonly<WorkspaceViewSnapshot> {
     localExpanded, driveExpanded, explorerWidth: state.explorerWidth, inspectorWidth: state.inspectorWidth,
     problemsHeight: state.problemsHeight, splitRatio: state.splitRatio,
     welcomeOpen: state.welcomeOpen, welcomeActive: state.welcomeOpen && state.activeView === 'welcome', welcomeSuppressed: state.welcomeSuppressed,
-    rightDockPane: state.rightDockPane, tutorialStepIndex: state.tutorialStepIndex,
-    tutorialChordOnlyCompleted: state.tutorialChordOnlyCompleted, tutorialMelodyCompleted: state.tutorialMelodyCompleted,
+    rightDockPane: state.rightDockPane, tutorial: tutorialController?.snapshot(),
     aboutOpen: state.aboutOpen,
     localFiles, driveFiles, driveEntries, diagnostics, menu: workspaceMenuSnapshot,
     online: navigator.onLine, driveStatus,
@@ -7736,38 +7735,49 @@ async function setWelcomeSuppressed(suppressed: boolean): Promise<void> {
   }
 }
 
-interface TutorialProgressPreference {
-  version: 1;
-  stepIndex: number;
-  chordOnlyCompleted: boolean;
-  melodyCompleted: boolean;
+let tutorialController: TutorialController | undefined;
+const tutorialCatalog = getLearningCatalog();
+function boundTab(tab: OpenTab): BoundDocument {
+  return { object: tab, identity: tabKey(tab), generation: workspaceOperationGeneration, revision: tab.revision, source: tab.source };
 }
-
-async function navigateTutorial(action: 'next' | 'previous' | 'restart' | 'finish'): Promise<void> {
-  const progress: TutorialProgressPreference = {
-    version: 1, stepIndex: state.tutorialStepIndex,
-    chordOnlyCompleted: state.tutorialChordOnlyCompleted,
-    melodyCompleted: state.tutorialMelodyCompleted
-  };
-  if (action === 'restart') {
-    progress.stepIndex = 0;
-    progress.chordOnlyCompleted = false;
-    progress.melodyCompleted = false;
-  } else if (action === 'previous') progress.stepIndex = Math.max(0, progress.stepIndex - 1);
-  else if (action === 'next') progress.stepIndex = Math.min(9, progress.stepIndex + 1);
-  else {
-    if (progress.stepIndex === 5) progress.chordOnlyCompleted = true;
-    if (progress.stepIndex === 9) progress.melodyCompleted = true;
-  }
-  try {
-    await indexedDb.setValue('settings', 'web-tutorial-v1', progress);
-    state.tutorialStepIndex = progress.stepIndex;
-    state.tutorialChordOnlyCompleted = progress.chordOnlyCompleted;
-    state.tutorialMelodyCompleted = progress.melodyCompleted;
-    publishWorkspaceSnapshot();
-  } catch {
-    showMessage(strings().tutorialStorageError, 'error');
-  }
+const tutorialBindings = new ExerciseBindings(tutorialCatalog, tutorialCore,
+  () => { const tab = activeTab(); return tab && state.activeView === 'document' ? boundTab(tab) : undefined; },
+  doc => state.tabs.some(tab => tab === doc.object && tabKey(tab) === doc.identity)
+    && doc.generation === workspaceOperationGeneration);
+function createTutorialController(): TutorialController {
+  return new TutorialController(tutorialCatalog, {
+    read: () => indexedDb.getValue('settings', 'web-tutorial-v2'),
+    readLegacy: () => indexedDb.getValue('settings', 'web-tutorial-v1'),
+    persist: p => indexedDb.setValue('settings', 'web-tutorial-v2', p),
+    async start(lessonId, stepId, exampleId) {
+      const example = tutorialCatalog.examples.find(e => e.id === exampleId);
+      if (!example) return;
+      const generation = workspaceOperationGeneration, selection = workspaceViewSelectionSequence;
+      const current = () => workspaceOperationIsCurrent(generation);
+      const row = await indexedDb.createLocal('Exercise ' + exampleId + '.guitardsl', example.source);
+      if (!current() || selection !== workspaceViewSelectionSequence) {
+        if (current()) showMessage(state.locale === 'ja' ? '作成した演習文書を保持しました。' : 'The created exercise document was kept.', 'warning');
+        return;
+      }
+      const tab = await openDocument(row, row.source, undefined, true, current);
+      if (!tab || !current() || activeTab() !== tab) return;
+      return tutorialBindings.bind(lessonId, stepId, boundTab(tab));
+    },
+    binding: (l,s) => tutorialBindings.get(l,s),
+    check: (l,s,t,r) => tutorialBindings.check(l,s,t,r),
+    clear: l => tutorialBindings.clear(l),
+    async related(id) { window.dispatchEvent(new CustomEvent('guitardsl-learning-open', { detail: id })); },
+    publish: () => publishWorkspaceSnapshot()
+  });
+}
+async function tutorialExample(action: 'copy'|'open'|'snippet', id: string): Promise<void> {
+  if (action === 'open') { await openLearningExample(id); return; }
+  const s = tutorialController?.snapshot();
+  const step = tutorialCatalog.lessons.find(l => l.id === s?.lessonId)?.steps.find(x => x.id === id);
+  const source = action === 'snippet' ? step?.snippet : tutorialCatalog.examples.find(e => e.id === id)?.source;
+  if (source === undefined) return;
+  try { await navigator.clipboard.writeText(source); }
+  catch { showMessage(state.locale === 'ja' ? 'コピーできませんでした。' : 'Copy failed.', 'error'); }
 }
 
 function openDriveHeaderMenu(): void {
@@ -7928,14 +7938,8 @@ async function loadAuxiliaryPreferences(): Promise<void> {
   if (welcome && typeof welcome === 'object' && typeof (welcome as { suppressOnStartup?: unknown }).suppressOnStartup === 'boolean') {
     state.welcomeSuppressed = (welcome as { suppressOnStartup: boolean }).suppressOnStartup;
   }
-  const tutorial = await indexedDb.getValue<unknown>('settings', 'web-tutorial-v1').catch(() => undefined);
-  if (!tutorial || typeof tutorial !== 'object') return;
-  const saved = tutorial as Partial<TutorialProgressPreference>;
-  if (saved.version !== 1 || !Number.isInteger(saved.stepIndex) || saved.stepIndex! < 0 || saved.stepIndex! > 9
-    || typeof saved.chordOnlyCompleted !== 'boolean' || typeof saved.melodyCompleted !== 'boolean') return;
-  state.tutorialStepIndex = saved.stepIndex!;
-  state.tutorialChordOnlyCompleted = saved.chordOnlyCompleted;
-  state.tutorialMelodyCompleted = saved.melodyCompleted;
+  tutorialController = createTutorialController();
+  await tutorialController.initialize();
 }
 
 async function init(): Promise<void> {
@@ -7970,6 +7974,16 @@ function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> 
   if (command.type === 'pwa.update') return pwaRuntime.applyUpdate();
   if (command.type === 'preview.safe-reload') return reloadFailedPreviewSafely();
   if (reloadPreparationActive || pageCacheSuspended) return;
+  const leavingTutorial = state.rightDockPane === 'tutorial' && (
+    command.type === 'panel.select-right' && (command.pane !== 'tutorial' || command.mode === 'toggle')
+    || command.type === 'panel.toggle' && command.panel === 'inspector'
+    || command.type === 'panel.set-open' && command.panel === 'inspector' && !command.open);
+  if (leavingTutorial && isLearningAudioRequest(progressionAudioLease.activeRequestId)) {
+    return learningAudio.dispose().then(ok => {
+      if (ok) return trackWorkspaceOperation(() => dispatchWorkspaceCommand(command));
+      showMessage(state.locale === 'ja' ? '再生を停止できませんでした。' : 'Could not stop playback.', 'error');
+    });
+  }
   return trackWorkspaceOperation(() => dispatchWorkspaceCommand(command));
 }
 
@@ -8067,8 +8081,16 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       }
       return;
     case 'welcome.set-suppressed': return setWelcomeSuppressed(command.suppressed);
-    case 'tutorial.open': return openTutorial();
-    case 'tutorial.navigate': return navigateTutorial(command.action);
+    case 'tutorial.open': {
+      openTutorial();
+      if (command.lessonId && tutorialController) {
+        const s = tutorialController.snapshot();
+        return tutorialController.dispatch({type:'selectLesson',targetLessonId:command.lessonId,revision:s.revision,lessonId:s.lessonId,stepId:s.stepId});
+      }
+      return;
+    }
+    case 'tutorial.action': return tutorialController?.dispatch(command.action);
+    case 'tutorial.example': return tutorialExample(command.action, command.id);
     case 'about.open': state.aboutOpen = true; publishWorkspaceSnapshot(); return;
     case 'about.close': state.aboutOpen = false; publishWorkspaceSnapshot(); return;
     case 'layout.reset': {
@@ -8431,6 +8453,7 @@ window.addEventListener('offline', () => {
 function disposeWorkspaceRuntime(): void {
   if (runtimeDisposed) return;
   runtimeDisposed = true;
+  tutorialController?.dispose();
   workspaceModeTransitionSequence += 1;
   cancelPreviewRevealFrame();
   pendingPreviewRender = undefined;

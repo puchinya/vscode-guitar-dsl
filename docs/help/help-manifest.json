@@ -876,7 +876,7 @@
       "source": "extension",
       "section": "3",
       "helpPage": "features",
-      "reviewedSourceSha256": "435cc1482ee82c3373ff863f67a7b3f36ecdb9a952e17e8f7370e3d5fc34fa44"
+      "reviewedSourceSha256": "2f41694c514b74aa820ceac7da6ba831a7ca123c37430972edaa202dbee95650"
     },
     {
       "source": "extension",
@@ -948,7 +948,7 @@
       "source": "web",
       "section": "3",
       "helpPage": "features",
-      "reviewedSourceSha256": "39080fd95673b0fb23e7f62cc671066ace71f169a31916f8392ba93939e81a5f"
+      "reviewedSourceSha256": "d7ffcaf3ee7941e2075afc579f79e671bd4875570772228a973ed00e5049cfd8"
     },
     {
       "source": "web",

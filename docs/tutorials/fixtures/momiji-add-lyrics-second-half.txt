@@ -1,0 +1,9 @@
+| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u |
+| C Em     | % |
+| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u |
+| G7       | % |
+
+| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |
+| Am Fmaj7 | % |
+| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u |
+| C        | % |

@@ -4,11 +4,11 @@ import { useI18n } from 'vue-i18n';
 import Inspector from '@guitardsl/ui/vue/Inspector.vue';
 import type { WorkspaceCommand, WorkspaceHostBindings, WorkspaceViewSnapshot } from '../types/workspace';
 import type { SurfaceAction } from '@guitardsl/ui/vue/model/protocol';
-import TutorialPanel from './TutorialPanel.vue';
+import TutorialPanel from '@guitardsl/ui/vue/learning/TutorialPanel.vue';
 
 const props = defineProps<{ snapshot: Readonly<WorkspaceViewSnapshot>; controller: WorkspaceHostBindings }>();
 const emit = defineEmits<{ command: [command: WorkspaceCommand] }>();
-const { t } = useI18n({ useScope: 'global' });
+const { t, locale } = useI18n({ useScope: 'global' });
 const inspectorSnapshot = computed(() => props.snapshot.inspector);
 function dispatchInspectorAction(action: SurfaceAction): void {
   const current = inspectorSnapshot.value;
@@ -29,6 +29,9 @@ function dispatchInspectorAction(action: SurfaceAction): void {
       <Inspector v-if="inspectorSnapshot" :snapshot="inspectorSnapshot" :show-heading="false" @action="dispatchInspectorAction" />
       </div>
     </div>
-    <div v-show="snapshot.rightDockPane === 'tutorial'" class="tutorial-view" role="tabpanel" aria-labelledby="right-dock-tutorial"><TutorialPanel :snapshot="snapshot" @command="emit('command', $event)" /></div>
+    <div v-show="snapshot.rightDockPane === 'tutorial'" class="tutorial-view" role="tabpanel" aria-labelledby="right-dock-tutorial"><TutorialPanel :snapshot="snapshot.tutorial" :locale="locale === 'ja' ? 'ja' : 'en'"
+      :visible="snapshot.rightDockPane === 'tutorial' && snapshot.inspectorOpen"
+      @action="emit('command', { type: 'tutorial.action', action: $event })"
+      @example="emit('command', { type: 'tutorial.example', action: $event.type, id: $event.id })" /></div>
   </aside>
 </template>

@@ -35,8 +35,8 @@ async function show(fromUrl = false) {
 }
 async function close(updateUrl = true) {
   ++opening;
-  if (!open.value) return;
-  if (await center.value?.stopAudio() === false) return;
+  if (!open.value) return true;
+  if (await center.value?.stopAudio() === false) return false;
   dialog.value?.close();
   open.value = false;
   if (updateUrl && routeFromHash(location.hash)) {
@@ -47,6 +47,7 @@ async function close(updateUrl = true) {
     if (invoker?.isConnected) invoker.focus();
     else document.getElementById('help-button')?.focus();
   }));
+  return true;
 }
 async function copySource(source: string) {
   let ok = false;
@@ -72,12 +73,18 @@ function action(a: LearningAction) {
     const example = getLearningCatalog().examples.find(x => x.id === a.id);
     if (example) void copySource(example.source);
   } else if (a.type === 'open' && a.id) {
-    void close().then(() => emit('command', { type: 'learning.open-example', id: a.id! }));
-  } else if (a.type === 'tutorial') { void close().then(() => emit('command', { type: 'tutorial.open' })); }
-  else if (a.type === 'help') { void close().then(() => emit('command', { type: 'help.open' })); }
+    void close().then(ok => { if (ok) emit('command', { type: 'learning.open-example', id: a.id! }); });
+  } else if (a.type === 'tutorial') { void close().then(ok => { if (ok) emit('command', { type: 'tutorial.open', lessonId: a.id }); }); }
+  else if (a.type === 'help') { void close().then(ok => { if (ok) emit('command', { type: 'help.open' }); }); }
   else if (a.type === 'close') void close();
 }
-const onOpen = () => { void show(); };
+const onOpen = (event: Event) => {
+  const topic = (event as CustomEvent<string>).detail;
+  if (topic && getLearningCatalog().topics.some(t => t.id === topic)) {
+    history.pushState({ learning: true }, '', '#learning/topic/' + topic);
+    void show(true);
+  } else void show();
+};
 const onLocation = () => {
   if (routeFromHash(location.hash)) { if (!open.value) void show(true); }
   else void close(false);

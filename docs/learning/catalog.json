@@ -15,6 +15,22 @@
       "lessonIds": [
         "stroke-basics"
       ]
+    },
+    {
+      "id": "momiji-capstone",
+      "title": {
+        "ja": "紅葉 A/B チュートリアル",
+        "en": "Momiji A/B Tutorial"
+      },
+      "description": {
+        "ja": "コード譜とメロディ付き楽譜を作成します。",
+        "en": "Create a chord chart and a melody score."
+      },
+      "level": "beginner",
+      "lessonIds": [
+        "momiji-a",
+        "momiji-b"
+      ]
     }
   ],
   "lessons": [
@@ -88,6 +104,159 @@
               }
             ]
           }
+        }
+      ]
+    },
+    {
+      "id": "momiji-a",
+      "title": {
+        "ja": "紅葉 A版",
+        "en": "Momiji Version A"
+      },
+      "description": {
+        "ja": "既存の Untitled.guitardsl を使うか、自分で新しい楽譜を作成します。チュートリアルを始めてもファイルは作成・編集されません。",
+        "en": "Use an existing Untitled.guitardsl score, or create one yourself. Starting this tutorial does not create or edit a file."
+      },
+      "objectives": {
+        "ja": [
+          "メロディなしのコード譜をPreviewとProblemsで確認し、必要ならPDFを書き出してローカル保存します。ここでA版が完成します。B版は後から再開できます。"
+        ],
+        "en": [
+          "Confirm the melody-free chord chart in Preview and Problems, export a PDF if you like, and save the local file. Version A is complete here; you can return to version B later."
+        ]
+      },
+      "minutes": 20,
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "topicIds": [
+        "language-rhythm-strokes"
+      ],
+      "steps": [
+        {
+          "id": "prepare-score",
+          "title": {
+            "ja": "楽譜を用意する",
+            "en": "Prepare a score"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "set-song-details",
+          "title": {
+            "ja": "楽曲情報を設定する",
+            "en": "Set the song details"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "add-chords-strumming",
+          "title": {
+            "ja": "コードとストロークを付ける",
+            "en": "Add chords and strumming"
+          },
+          "exampleIds": [],
+          "snippetPath": "docs/tutorials/fixtures/momiji-add-chords-strumming.txt"
+        },
+        {
+          "id": "add-lyrics-first-half",
+          "title": {
+            "ja": "1〜8小節に歌詞を付ける",
+            "en": "Add lyrics to bars 1–8"
+          },
+          "exampleIds": [],
+          "snippetPath": "docs/tutorials/fixtures/momiji-add-lyrics-first-half.txt"
+        },
+        {
+          "id": "add-lyrics-second-half",
+          "title": {
+            "ja": "9〜16小節に歌詞を付ける",
+            "en": "Add lyrics to bars 9–16"
+          },
+          "exampleIds": [],
+          "snippetPath": "docs/tutorials/fixtures/momiji-add-lyrics-second-half.txt"
+        },
+        {
+          "id": "check-save-a",
+          "title": {
+            "ja": "A版を確認して保存する",
+            "en": "Check and save version A"
+          },
+          "exampleIds": [
+            "momiji-complete-a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "momiji-b",
+      "title": {
+        "ja": "紅葉 B版",
+        "en": "Momiji Version B"
+      },
+      "description": {
+        "ja": "ExplorerでA版を複製してB版を作るか、新しいファイルを作成してソースをコピーします。A版は名前変更せずに残し、B版だけを編集します。チュートリアルが自動で複製・編集することはありません。",
+        "en": "Use Explorer to duplicate version A into B, or create a new file and copy the source into it. Keep version A under its existing name and edit only version B. This tutorial never duplicates or edits a file for you."
+      },
+      "objectives": {
+        "ja": [
+          "メロディ譜表、伴奏リズム譜表、歌詞、Problemsの診断なし、PDF、再読み込みを確認します。A版とB版を別ファイルで残します。"
+        ],
+        "en": [
+          "Verify the melody staff, accompaniment rhythm staff, lyrics, zero Problems diagnostics, PDF, and reload. Keep both A and B as separate files."
+        ]
+      },
+      "minutes": 20,
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "topicIds": [
+        "language-rhythm-strokes"
+      ],
+      "steps": [
+        {
+          "id": "duplicate-b",
+          "title": {
+            "ja": "B版を別ファイルにする",
+            "en": "Make a separate version B"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "add-melody-first-half",
+          "title": {
+            "ja": "前半8小節のメロディを付ける",
+            "en": "Add the first eight melody bars"
+          },
+          "exampleIds": [],
+          "snippetPath": "docs/tutorials/fixtures/momiji-add-melody-first-half.txt"
+        },
+        {
+          "id": "add-melody-second-half",
+          "title": {
+            "ja": "後半8小節のメロディを付ける",
+            "en": "Add the last eight melody bars"
+          },
+          "exampleIds": [],
+          "snippetPath": "docs/tutorials/fixtures/momiji-add-melody-second-half.txt"
+        },
+        {
+          "id": "check-save-b",
+          "title": {
+            "ja": "B版を確認して保存する",
+            "en": "Check and save version B"
+          },
+          "exampleIds": [
+            "momiji-complete-b"
+          ]
         }
       ]
     }
@@ -266,79 +435,238 @@
         }
       ],
       "expectedDiagnostics": [
-        { "code": "invalidTechnique", "severity": "error" },
-        { "code": "beatCountMismatch", "severity": "warning" }
+        {
+          "code": "invalidTechnique",
+          "severity": "error"
+        },
+        {
+          "code": "beatCountMismatch",
+          "severity": "warning"
+        }
       ],
       "render": false,
       "playback": false
+    },
+    {
+      "id": "momiji-complete-a",
+      "title": {
+        "ja": "紅葉 A版",
+        "en": "Momiji Version A"
+      },
+      "description": {
+        "ja": "既存の Untitled.guitardsl を使うか、自分で新しい楽譜を作成します。チュートリアルを始めてもファイルは作成・編集されません。",
+        "en": "Use an existing Untitled.guitardsl score, or create one yourself. Starting this tutorial does not create or edit a file."
+      },
+      "sourcePath": "docs/tutorials/momiji-4-4-no-melody.guitardsl",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
+    },
+    {
+      "id": "momiji-complete-b",
+      "title": {
+        "ja": "紅葉 B版",
+        "en": "Momiji Version B"
+      },
+      "description": {
+        "ja": "ExplorerでA版を複製してB版を作るか、新しいファイルを作成してソースをコピーします。A版は名前変更せずに残し、B版だけを編集します。チュートリアルが自動で複製・編集することはありません。",
+        "en": "Use Explorer to duplicate version A into B, or create a new file and copy the source into it. Keep version A under its existing name and edit only version B. This tutorial never duplicates or edits a file for you."
+      },
+      "sourcePath": "docs/tutorials/momiji-4-4-with-melody.guitardsl",
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "expectedDiagnostics": [],
+      "render": true,
+      "playback": true
     }
   ],
   "samples": [
     {
       "id": "wind-compass",
-      "title": { "ja": "風のコンパス", "en": "Wind Compass" },
-      "description": { "ja": "コード進行とリズムを使ったアコースティック譜です。", "en": "An acoustic score with chord changes and rhythm patterns." },
+      "title": {
+        "ja": "風のコンパス",
+        "en": "Wind Compass"
+      },
+      "description": {
+        "ja": "コード進行とリズムを使ったアコースティック譜です。",
+        "en": "An acoustic score with chord changes and rhythm patterns."
+      },
       "category": "accompaniment",
       "level": "beginner",
       "exampleId": "wind-compass-score",
-      "topicIds": ["language-rhythm-strokes", "language-chords"],
-      "specRefs": [{ "source": "syntax", "section": "8", "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d" }],
-      "rights": { "license": "MIT", "attribution": "puchinya" }
+      "topicIds": [
+        "language-rhythm-strokes",
+        "language-chords"
+      ],
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "rights": {
+        "license": "MIT",
+        "attribution": "puchinya"
+      }
     },
     {
       "id": "sunset-compass",
-      "title": { "ja": "ゆうやけコンパス", "en": "Sunset Compass" },
-      "description": { "ja": "コード伴奏にメロディを重ねた譜面です。", "en": "A score with a melody over chord accompaniment." },
+      "title": {
+        "ja": "ゆうやけコンパス",
+        "en": "Sunset Compass"
+      },
+      "description": {
+        "ja": "コード伴奏にメロディを重ねた譜面です。",
+        "en": "A score with a melody over chord accompaniment."
+      },
       "category": "ballad",
       "level": "beginner",
       "exampleId": "sunset-compass-melody",
-      "topicIds": ["language-melody-lyrics", "language-rhythm-strokes"],
-      "specRefs": [{ "source": "syntax", "section": "12", "reviewedSourceSha256": "3eb6c161ebd97ff5baced40f5d02f375490fb6bf952792491b56d15322f31f77" }],
-      "rights": { "license": "MIT", "attribution": "puchinya" }
+      "topicIds": [
+        "language-melody-lyrics",
+        "language-rhythm-strokes"
+      ],
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "12",
+          "reviewedSourceSha256": "3eb6c161ebd97ff5baced40f5d02f375490fb6bf952792491b56d15322f31f77"
+        }
+      ],
+      "rights": {
+        "license": "MIT",
+        "attribution": "puchinya"
+      }
     },
     {
       "id": "clear-sky",
-      "title": { "ja": "はれたそら", "en": "Clear Sky" },
-      "description": { "ja": "メロディとコードを合わせて読むリードシートです。", "en": "A lead sheet for reading melody and chords together." },
+      "title": {
+        "ja": "はれたそら",
+        "en": "Clear Sky"
+      },
+      "description": {
+        "ja": "メロディとコードを合わせて読むリードシートです。",
+        "en": "A lead sheet for reading melody and chords together."
+      },
       "category": "lead-sheet",
       "level": "beginner",
       "exampleId": "clear-sky-lead-sheet",
-      "topicIds": ["language-arrangement", "language-chords"],
-      "specRefs": [{ "source": "syntax", "section": "12", "reviewedSourceSha256": "3eb6c161ebd97ff5baced40f5d02f375490fb6bf952792491b56d15322f31f77" }],
-      "rights": { "license": "MIT", "attribution": "puchinya" }
+      "topicIds": [
+        "language-arrangement",
+        "language-chords"
+      ],
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "12",
+          "reviewedSourceSha256": "3eb6c161ebd97ff5baced40f5d02f375490fb6bf952792491b56d15322f31f77"
+        }
+      ],
+      "rights": {
+        "license": "MIT",
+        "attribution": "puchinya"
+      }
     },
     {
       "id": "guitar-voicings",
-      "title": { "ja": "コードフォーム例", "en": "Guitar Voicing Examples" },
-      "description": { "ja": "譜面でコードフォームの違いを確認します。", "en": "Compare different chord voicings through a score." },
+      "title": {
+        "ja": "コードフォーム例",
+        "en": "Guitar Voicing Examples"
+      },
+      "description": {
+        "ja": "譜面でコードフォームの違いを確認します。",
+        "en": "Compare different chord voicings through a score."
+      },
       "category": "chords",
       "level": "intermediate",
       "exampleId": "guitar-voicing-examples",
-      "topicIds": ["language-chord-definitions", "language-chords"],
-      "specRefs": [{ "source": "syntax", "section": "7", "reviewedSourceSha256": "daa765b6b3c0ea18dbb9dd4117df390111e99f6c07174845145348bd5f91609d" }],
-      "rights": { "license": "MIT", "attribution": "puchinya" }
+      "topicIds": [
+        "language-chord-definitions",
+        "language-chords"
+      ],
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "7",
+          "reviewedSourceSha256": "daa765b6b3c0ea18dbb9dd4117df390111e99f6c07174845145348bd5f91609d"
+        }
+      ],
+      "rights": {
+        "license": "MIT",
+        "attribution": "puchinya"
+      }
     },
     {
       "id": "notation-catalog",
-      "title": { "ja": "音符・リズム記号一覧", "en": "Note and Rhythm Notation Catalog" },
-      "description": { "ja": "音価やリズム記号を譜面の例で一覧できます。", "en": "Browse note values and rhythm signs in a score example." },
+      "title": {
+        "ja": "音符・リズム記号一覧",
+        "en": "Note and Rhythm Notation Catalog"
+      },
+      "description": {
+        "ja": "音価やリズム記号を譜面の例で一覧できます。",
+        "en": "Browse note values and rhythm signs in a score example."
+      },
       "category": "notation-catalog",
       "level": "beginner",
       "exampleId": "notation-catalog-example",
-      "topicIds": ["language-rhythm-strokes", "language-note-groups"],
-      "specRefs": [{ "source": "syntax", "section": "8", "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d" }],
-      "rights": { "license": "MIT", "attribution": "puchinya" }
+      "topicIds": [
+        "language-rhythm-strokes",
+        "language-note-groups"
+      ],
+      "specRefs": [
+        {
+          "source": "syntax",
+          "section": "8",
+          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+        }
+      ],
+      "rights": {
+        "license": "MIT",
+        "attribution": "puchinya"
+      }
     }
   ],
   "topicExamples": {
-    "language-rhythm-strokes": ["stroke-basics-starter", "stroke-basics-solution", "wind-compass-score", "notation-catalog-example"],
-    "language-melody-lyrics": ["sunset-compass-melody"],
-    "language-arrangement": ["clear-sky-lead-sheet"],
-    "language-chords": ["wind-compass-score", "clear-sky-lead-sheet", "guitar-voicing-examples"],
-    "language-chord-definitions": ["guitar-voicing-examples"],
-    "language-note-groups": ["notation-catalog-example"]
+    "language-rhythm-strokes": [
+      "stroke-basics-starter",
+      "stroke-basics-solution",
+      "wind-compass-score",
+      "notation-catalog-example"
+    ],
+    "language-melody-lyrics": [
+      "sunset-compass-melody"
+    ],
+    "language-arrangement": [
+      "clear-sky-lead-sheet"
+    ],
+    "language-chords": [
+      "wind-compass-score",
+      "clear-sky-lead-sheet",
+      "guitar-voicing-examples"
+    ],
+    "language-chord-definitions": [
+      "guitar-voicing-examples"
+    ],
+    "language-note-groups": [
+      "notation-catalog-example"
+    ]
   },
   "topicLessons": {
-    "language-rhythm-strokes": ["stroke-basics"]
+    "language-rhythm-strokes": [
+      "stroke-basics"
+    ]
   }
 }

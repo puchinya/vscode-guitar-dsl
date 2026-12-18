@@ -86,3 +86,8 @@ export function searchLearning(query: string, locale: string): readonly SearchRe
   ranked.sort((a, b) => a.rank - b.rank || a.kindRank - b.kindRank || a.order - b.order);
   return Object.freeze(ranked.map(item => Object.freeze(item.result)));
 }
+
+/** Solutions are disclosed only from their exercise. */
+export function isLearningSolution(id: string): boolean {
+  return catalog.lessons.some(l => l.steps.some(s => s.exercise?.solutionExampleId === id));
+}

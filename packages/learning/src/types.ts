@@ -16,7 +16,15 @@ export interface Course {
   lessonIds: string[];
 }
 
+export type Fraction = { n: number; d: number };
+export type ScorePropertyKey = 'title' | 'artist' | 'memo' | 'key' | 'bpm' | 'time' | 'feel' | 'pickup' | 'capo' | 'tuning' | 'measures_per_row' | 'show_rhythm' | 'style_font_size' | 'style_title_size' | 'style_chord_size' | 'style_lyric_size' | 'style_section_size';
 export type ExerciseCheck =
+  | { kind: 'score-property'; key: ScorePropertyKey; value: string }
+  | { kind: 'chord-sequence'; measure: number; chords: Array<{ name: string; label?: string; beat: Fraction }> }
+  | { kind: 'rhythm-lengths'; measure: number; beats: Fraction[] }
+  | { kind: 'melody-sequence'; measure: number; notes: Array<{ pitches: Array<{ step: 'c'|'d'|'e'|'f'|'g'|'a'|'b'; alter: -1|0|1; octave: number }>; beats: Fraction }> }
+  | { kind: 'tab-sequence'; measure: number; voice: number; beats: Array<{ positions: Array<{ string: number; fret: number | null }>; beats: Fraction }> }
+  | { kind: 'play-order'; occurrences: Array<{ measure: number; lyricVerse?: number }> }
   | { kind: 'measure-count'; count: number }
   | { kind: 'rhythm-directions'; measure: number; directions: Array<'down' | 'up' | 'rest'> };
 
@@ -32,6 +40,7 @@ export interface Step {
   id: string;
   title: Localized<string>;
   exampleIds: string[];
+  snippet?: string;
   body: Localized<string>;
   exercise?: Exercise;
 }

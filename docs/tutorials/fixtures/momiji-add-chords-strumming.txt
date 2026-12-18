@@ -1,0 +1,27 @@
+title: 紅葉（もみじ）
+artist: 作詞 高野辰之 / 作曲 岡野貞一
+key: C
+bpm: 88
+time: 4/4
+measures_per_row: 4
+
+[Verse 1]
+| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |
+| C G7     | % |
+| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |
+| C G7     | % |
+
+| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |
+| C G7     | % |
+| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |
+| C G7     | % |
+
+| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u |
+| C Em     | % |
+| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u |
+| G7       | % |
+
+| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u |
+| Am Fmaj7 | % |
+| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u |
+| C        | % |

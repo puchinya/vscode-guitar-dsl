@@ -1,4 +1,4 @@
-import { getLearningCatalog } from '@guitardsl/learning';
+import { getLearningCatalog, isLearningSolution } from '@guitardsl/learning';
 
 export type LearningKind = 'section' | 'chapter' | 'topic' | 'lesson' | 'sample' | 'example';
 export type LearningRoute = { kind: LearningKind; id: string };
@@ -26,7 +26,7 @@ export function parseLearningRoute(value: string): LearningRoute | undefined {
     : kind === 'chapter' ? /^(?:[1-9]|1[0-9])$/u.test(id)
     : kind === 'topic' ? c.topics.some(x => x.id === id)
     : kind === 'lesson' ? c.lessons.some(x => x.id === id)
-    : kind === 'sample' ? c.samples.some(x => x.id === id) : c.examples.some(x => x.id === id);
+    : kind === 'sample' ? c.samples.some(x => x.id === id) : !isLearningSolution(id) && c.examples.some(x => x.id === id);
   return valid ? { kind, id } : undefined;
 }
 export function routeFromHash(hash: string): LearningRoute | undefined {
