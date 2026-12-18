@@ -6,6 +6,22 @@
 - **最終更新日**: 2026-12-13
 - **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。Issue #203 / [PR #207](https://github.com/puchinya/vscode-guitar-dsl/pull/207) は `main` へマージ済みで、Issue #203はclosed。[Issue #208 / PR #209](https://github.com/puchinya/vscode-guitar-dsl/pull/209) はreview #7453631370 のPreview/Guideとreview #7455885100 のInspector ACK/audio E2E指摘に対応し、capture-enabled音声E2E 6/6、current-HEAD self-review、Required Checksを通過。PRはreview中で、mergeは行わない。Issue #210 / [PR #211](https://github.com/puchinya/vscode-guitar-dsl/pull/211) はreview #7591968143 のP1/P2に加え、再レビュー #7623195118/#7637304094 の安定GET retry境界P2を修正。ローカル最終hookはPASSし、GitHub CIとself-reviewの最新状態はPR本文に記録する。Draftを維持し、mergeしない。[Issue #212 / PR #213](https://github.com/puchinya/vscode-guitar-dsl/pull/213) は非Draftでreview中。review #7663198642 の追加指摘と再レビュー #7664513492 を反映し、現HEADの自己レビューとRequired Checksを更新する。mergeしない。
 
+## Issue #223: VS Code E2E の計測と接続
+
+- #162 は実 viewport、Practice Guide の実幅、選択グリッド、4カードの SVG 幅、対応する小節と表示内容の一致を待つ。既存の幾何アサーションと許容値は維持した。#208 は音声時計の進行後に実際の playhead 移動を待って計測する。
+- #208 の Preview 評価は実行コンテキスト内で文書 URI を検証する。送信前の切断のみ同一文書を再探索し、送信後は再実行しない。待機中に保留要求がない状態での切断も記録する。
+- 模擬 CDP で文書切替、再探索後の切替、要求間の切断を修正前に再現し、修正後は全7件 PASS。遅延レイアウトの制御試験では旧180ms待機で128px / grid 8 / 内容未表示を計測し失敗、新方式は250msで89px / grid 16 / 16記号を確認して成功した。実障害との因果関係は未確定。
+- 対象 E2E は 5/5 PASS。全体 E2E 安定性試験は独立5回すべて149 passing / 7 pending、再試行なし。macOS arm64、Node 26.7.0、VS Code 1.151.0。試験時は修正を作業ツリーに保持していたため、記録された Git HEAD は修正前のコミットを指す。
+- `npm test` は unit 1,187 PASS 後、#212 の「invalid values stay in the field with an inline error」で失敗し、E2E は148 passing / 7 pending / 1 failing。Web 検証は未到達。修正前 HEAD でも同じ #212 失敗を観測した。ベース `47f4ce2` の同環境全体 E2E は初回 #208 playhead 失敗、追加比較は149 passing / 7 pending。#212 個別とベースの遅延診断は PASS。#212 の実障害が独立した既存不具合か、タイミングに影響を受けた回帰かは未確定。最終ゲートは FAIL のまま記録する。
+- `npm run compile`、`npm run vscode:prepublish`、`npx @vscode/vsce ls` は PASS。必須 CI の結果は PR に記録する。製品仕様と閾値は変更していない。
+
+- #212 の Inspector E2E は、入力要素の存在だけで操作していた。文書 URI・版・選択タブ・表示・有効状態・値の一致を待ってから入力するよう変更し、古い投影を拒否する単体回帰を追加。実際の失敗原因は確定していない。
+- 同期修正後の `npm test` は PASS（unit 1,188、VS Code 149 passing / 7 pending、Web 446 passed / 4 skipped）。`npm run compile`、`npm run vscode:prepublish`、`npx @vscode/vsce ls` も PASS。独立した VS Code 全体 E2E は再試行なしで5/5 PASS、各149 passing / 7 pending。試験時の HEAD は修正前の `0cf1918` で、修正は作業ツリーに保持していた。必須 CI は PR に記録する。
+
+- 再レビュー対応では、socket.send 前に切断が確定した場合だけ未送信エラーとして同一 URI を再探索する。send 呼び出し後の切断・例外は送信不明として再実行しない。成功した isolated-world 応答直後の切断は旧版で失敗、新版で1回だけ実行。send 例外・送信後切断・文書不一致も回帰検証した。
+- #208 の時計差し替えが隔離 world に入り Preview 本体に届かないことを確認。時計操作だけをページの default world で実行し、終了時に元の AudioContext を復元する。旧系列は #208 の playhead 待機とホストフォーカスで2/5失敗。修正後の独立5回はすべて149 passing / 7 pending。再試行なし。
+- 最終 `npm test` は PASS（unit 1,191、VS Code 149 passing / 7 pending、Web 446 passed / 4 skipped）。compile、prepublish、vsce ls も PASS。試験時の記録 HEAD は `3f20727` で修正は作業ツリーに保持。必須 CI は PR に記録する。
+
 ## Issue #216: Learning Center
 
 - **状態**: 共通 Vue の学習センター、19章の目次、ローカル検索、深いリンク、履歴、例の表示・試聴・コピー・独立文書作成を実装。Web と VS Code はホスト側で履歴と文書を管理する。
