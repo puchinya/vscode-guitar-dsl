@@ -18,6 +18,10 @@
 - #212 の Inspector E2E は、入力要素の存在だけで操作していた。文書 URI・版・選択タブ・表示・有効状態・値の一致を待ってから入力するよう変更し、古い投影を拒否する単体回帰を追加。実際の失敗原因は確定していない。
 - 同期修正後の `npm test` は PASS（unit 1,188、VS Code 149 passing / 7 pending、Web 446 passed / 4 skipped）。`npm run compile`、`npm run vscode:prepublish`、`npx @vscode/vsce ls` も PASS。独立した VS Code 全体 E2E は再試行なしで5/5 PASS、各149 passing / 7 pending。試験時の HEAD は修正前の `0cf1918` で、修正は作業ツリーに保持していた。必須 CI は PR に記録する。
 
+- 再レビュー対応では、socket.send 前に切断が確定した場合だけ未送信エラーとして同一 URI を再探索する。send 呼び出し後の切断・例外は送信不明として再実行しない。成功した isolated-world 応答直後の切断は旧版で失敗、新版で1回だけ実行。send 例外・送信後切断・文書不一致も回帰検証した。
+- #208 の時計差し替えが隔離 world に入り Preview 本体に届かないことを確認。時計操作だけをページの default world で実行し、終了時に元の AudioContext を復元する。旧系列は #208 の playhead 待機とホストフォーカスで2/5失敗。修正後の独立5回はすべて149 passing / 7 pending。再試行なし。
+- 最終 `npm test` は PASS（unit 1,191、VS Code 149 passing / 7 pending、Web 446 passed / 4 skipped）。compile、prepublish、vsce ls も PASS。試験時の記録 HEAD は `3f20727` で修正は作業ツリーに保持。必須 CI は PR に記録する。
+
 ## Issue #216: Learning Center
 
 - **状態**: 共通 Vue の学習センター、19章の目次、ローカル検索、深いリンク、履歴、例の表示・試聴・コピー・独立文書作成を実装。Web と VS Code はホスト側で履歴と文書を管理する。

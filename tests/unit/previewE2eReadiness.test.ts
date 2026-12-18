@@ -3,7 +3,7 @@ import { EventEmitter } from 'events';
 import http from 'http';
 import { runInNewContext } from 'vm';
 import { practiceGuideLayoutReady, waitForPracticeGuideLayout, type PracticeGuideLayoutObservation } from '../e2e/previewLayoutReadiness';
-import { evaluatePreviewWebview } from '../e2e/screenshotCapture';
+import { evaluatePreviewMainWorldWebview, evaluatePreviewWebview } from '../e2e/screenshotCapture';
 
 describe('Issue #223 Preview E2E readiness', () => {
   it('rejects stale viewport, grid, card and SVG measurements', () => {
@@ -42,7 +42,7 @@ describe('Issue #223 Preview E2E readiness', () => {
     measure(await read());
   });
 
-  type Scenario = 'before' | 'after' | 'mismatch' | 'rediscovered-mismatch' | 'empty-close';
+  type Scenario = 'before' | 'after' | 'mismatch' | 'rediscovered-mismatch' | 'empty-close' | 'world-close' | 'send-throws' | 'main-world';
   async function simulate(scenario: Scenario): Promise<{
     result?: unknown; error?: Error; evaluations: number; submissions: number; connections: number; methods: string[]
   }> {
@@ -63,9 +63,21 @@ describe('Issue #223 Preview E2E readiness', () => {
       }
       send(raw: string): void {
         if (this.readyState !== 1) return;
-        const command = JSON.parse(raw) as { id: number; method: string; params: { expression?: string } };
+        const command = JSON.parse(raw) as { id: number; method: string; params: { expression?: string; contextId?: number } };
         methods.push(command.method);
+        if (scenario === 'send-throws' && command.method === 'Runtime.evaluate' && command.params.expression?.includes('increment()')) {
+          submissions++;
+          this.close();
+          throw new Error('send failed after invocation');
+        }
         queueMicrotask(() => {
+          if (command.method === 'Runtime.enable') {
+            for (const [id, isDefault] of [[2, true], [3, false]] as const) {
+              this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
+                method: 'Runtime.executionContextCreated', params: { context: { id, auxData: { frameId: 'frame', isDefault } } }
+              }) }));
+            }
+          }
           const userEvaluation = command.method === 'Runtime.evaluate' && !!command.params.expression?.includes('increment()');
           if (userEvaluation) submissions++;
           if (this.connection === 2 && (((scenario === 'before' || scenario === 'rediscovered-mismatch')
@@ -84,6 +96,11 @@ describe('Issue #223 Preview E2E readiness', () => {
           if (command.method === 'Page.getFrameTree') result = { frameTree: { frame: { id: 'frame', name: 'active-frame' } } };
           if (command.method === 'Page.createIsolatedWorld') result = { executionContextId: 1 };
           if (command.method === 'Runtime.evaluate') {
+            if (scenario === 'main-world' && userEvaluation && command.params.contextId !== 2) {
+              this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ id: command.id,
+                error: { message: 'Expected the default frame context' } }) }));
+              return;
+            }
             if (!userEvaluation) result = { result: { value: JSON.stringify({ ready: true, uri: documentA }) } };
             else {
               const uri = scenario === 'mismatch' || scenario === 'rediscovered-mismatch' ? 'file:///B.gd' : documentA;
@@ -99,6 +116,10 @@ describe('Issue #223 Preview E2E readiness', () => {
             }
           }
           this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ id: command.id, result }) }));
+          if (scenario === 'world-close' && this.connection === 2 && command.method === 'Page.createIsolatedWorld') {
+            // The response resolves the command, but the socket closes before its continuation.
+            this.close();
+          }
         });
       }
       close(): void {
@@ -122,7 +143,7 @@ describe('Issue #223 Preview E2E readiness', () => {
     globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
     process.env.GUITARDSL_E2E_CDP_PORT = '1234';
     try {
-      const result = await evaluatePreviewWebview<number>('increment()', documentA);
+      const result = await (scenario === 'main-world' ? evaluatePreviewMainWorldWebview : evaluatePreviewWebview)<number>('increment()', documentA);
       return { result, evaluations, submissions, connections, methods };
     } catch (error) {
       return { error: error as Error, evaluations, submissions, connections, methods };
@@ -149,6 +170,16 @@ describe('Issue #223 Preview E2E readiness', () => {
     assert.strictEqual(state.connections, 2);
   });
 
+  it('uses the default context for page-global test instrumentation', async () => {
+    const state = await simulate('main-world');
+    assert.ifError(state.error);
+    assert.strictEqual(state.result, 42);
+    assert.strictEqual(state.submissions, 1);
+    assert.strictEqual(state.evaluations, 1);
+    assert.ok(!state.methods.includes('Page.createIsolatedWorld') || state.methods.indexOf('Page.createIsolatedWorld') < state.methods.lastIndexOf('Runtime.enable'),
+      'the operation uses the default context after discovery');
+  });
+
   for (const scenario of ['mismatch', 'rediscovered-mismatch'] as const) {
     it('rejects a changed execution document: ' + scenario, async () => {
       const state = await simulate(scenario);
@@ -158,6 +189,23 @@ describe('Issue #223 Preview E2E readiness', () => {
       assert.strictEqual(state.connections, scenario === 'mismatch' ? 2 : 4);
     });
   }
+
+  it('recovers a confirmed unsent evaluation after the isolated world response', async () => {
+    const state = await simulate('world-close');
+    assert.ifError(state.error);
+    assert.strictEqual(state.result, 42);
+    assert.strictEqual(state.submissions, 1);
+    assert.strictEqual(state.evaluations, 1);
+    assert.strictEqual(state.connections, 4);
+  });
+
+  it('never retries when WebSocket.send was invoked but threw', async () => {
+    const state = await simulate('send-throws');
+    assert.ok(state.error);
+    assert.strictEqual(state.submissions, 1);
+    assert.strictEqual(state.evaluations, 0);
+    assert.strictEqual(state.connections, 2);
+  });
 
   it('recovers a close between commands with no pending requests', async () => {
     const state = await simulate('empty-close');
