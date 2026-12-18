@@ -15,6 +15,9 @@
 - `npm test` は unit 1,187 PASS 後、#212 の「invalid values stay in the field with an inline error」で失敗し、E2E は148 passing / 7 pending / 1 failing。Web 検証は未到達。修正前 HEAD でも同じ #212 失敗を観測した。ベース `47f4ce2` の同環境全体 E2E は初回 #208 playhead 失敗、追加比較は149 passing / 7 pending。#212 個別とベースの遅延診断は PASS。#212 の実障害が独立した既存不具合か、タイミングに影響を受けた回帰かは未確定。最終ゲートは FAIL のまま記録する。
 - `npm run compile`、`npm run vscode:prepublish`、`npx @vscode/vsce ls` は PASS。必須 CI の結果は PR に記録する。製品仕様と閾値は変更していない。
 
+- #212 の Inspector E2E は、入力要素の存在だけで操作していた。文書 URI・版・選択タブ・表示・有効状態・値の一致を待ってから入力するよう変更し、古い投影を拒否する単体回帰を追加。実際の失敗原因は確定していない。
+- 同期修正後の `npm test` は PASS（unit 1,188、VS Code 149 passing / 7 pending、Web 446 passed / 4 skipped）。`npm run compile`、`npm run vscode:prepublish`、`npx @vscode/vsce ls` も PASS。独立した VS Code 全体 E2E は再試行なしで5/5 PASS、各149 passing / 7 pending。試験時の HEAD は修正前の `0cf1918` で、修正は作業ツリーに保持していた。必須 CI は PR に記録する。
+
 ## Issue #216: Learning Center
 
 - **状態**: 共通 Vue の学習センター、19章の目次、ローカル検索、深いリンク、履歴、例の表示・試聴・コピー・独立文書作成を実装。Web と VS Code はホスト側で履歴と文書を管理する。

@@ -4,6 +4,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { inspectorPropertyReady, type InspectorPropertyObservation } from './inspectorReadiness';
 import { waitForPracticeGuideLayout as waitForObservedPracticeGuideLayout, type PracticeGuideLayoutObservation } from './previewLayoutReadiness';
 import { activateInspectorControlWithKeyboard, captureInspectorWebviewScreenshot, capturePreviewWebviewScreenshot, captureWorkbenchScreenshot, clickPreviewElement, dispatchPreviewKeyboardKey, dispatchWorkbenchKey, evaluateChordWebview, evaluateInspectorWebview, evaluateLearningWebview, evaluatePreviewWebview, expandWorkbenchSidebarSection, inspectWorkbenchLayout, inspectWorkbenchSidebarItems, resetPreviewWebviewViewport, resetWorkbenchViewport, resizeActiveEditorGroupToWidth, resizeAuxiliarySidebarToWidth, resizePrimarySidebarToWidth, scrollInspectorToControls, setPreviewWebviewViewportWidth, setWorkbenchViewportSize, setWorkbenchViewportWidth, waitForPreviewDocument, waitForPreviewIdentity, withPreviewReducedMotion } from './screenshotCapture';
 import { ensureWorkbenchTestHostWindowFocused, focusEditorGroup, getWorkbenchFocusTrace, isDocumentActiveInColumn, recordFocusTrace, showAndFocusDocument } from './workbenchFocus';
@@ -11,6 +12,28 @@ import { captureWorkbenchSnapshot, matchesWorkbenchSnapshot, restoreDefaultPrevi
   restoreWorkbenchSnapshot, withWorkbenchSnapshotRestored } from './workbenchState';
 
 const settle = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Wait for the host-acknowledged document tab and current document projection. */
+async function waitForInspectorProperty(doc: vscode.TextDocument, key: string, value: string): Promise<void> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const observation = JSON.parse(await evaluateInspectorWebview<string>(`JSON.stringify((() => {
+      const state = document.getElementById('inspector-state');
+      const input = document.getElementById(${JSON.stringify('property-' + key)});
+      return {
+        uri: state?.dataset.documentUri, version: Number(state?.dataset.documentVersion),
+        selected: document.getElementById('inspector-tab-document')?.getAttribute('aria-selected'),
+        visible: document.getElementById('document-state')?.hidden === false,
+        enabled: input instanceof HTMLInputElement && !input.disabled,
+        value: input instanceof HTMLInputElement ? input.value : null
+      };
+    })())`)) as InspectorPropertyObservation;
+    last = observation;
+    if (inspectorPropertyReady(observation, doc.uri.toString(), doc.version, value)) return;
+    await settle(20);
+  }
+  assert.fail(`Inspector ${key} did not project ${doc.uri.toString()} version ${doc.version}: ${JSON.stringify(last)}`);
+}
 
 async function saveChordPresetWithHeldSnapshot(editBaseFret: boolean): Promise<void> {
   const source = 'chord C = x57775 base:3\n| C |\n';
@@ -521,13 +544,8 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
       await waitForPreviewDocument();
       await vscode.commands.executeCommand('guitardsl.openInspector');
-      let titleFieldReady = false;
-      for (let attempt = 0; attempt < 100 && !titleFieldReady; attempt++) {
-        titleFieldReady = await evaluateInspectorWebview<boolean>("document.querySelector('#property-title') instanceof HTMLInputElement");
-        if (!titleFieldReady) await settle(20);
-      }
-      assert.strictEqual(titleFieldReady, true, `Inspector property projection is ready: ${await evaluateInspectorWebview<string>("JSON.stringify({context:document.getElementById('inspector-state')?.dataset.contextKind, selected:document.querySelector('#inspector-context-tabs [aria-selected=true]')?.getAttribute('data-inspector-tab'), html:document.getElementById('inspector-content')?.innerHTML.slice(0,200)})")}`);
       await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+      await waitForInspectorProperty(doc, 'title', 'Before');
       await evaluateInspectorWebview<void>(`(() => {
         const input = document.getElementById('property-title');
         if (!(input instanceof HTMLInputElement)) throw new Error('Title property input is unavailable');
@@ -580,6 +598,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.strictEqual(doc.getText(), changed, 'Redo reapplies the same property commit');
 
       await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+      await waitForInspectorProperty(doc, 'bpm', '120');
       await evaluateInspectorWebview<void>(`(() => {
         const input = document.getElementById('property-bpm');
         if (!(input instanceof HTMLInputElement)) throw new Error('BPM property input is unavailable');
