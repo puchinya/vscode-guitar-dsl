@@ -6,7 +6,12 @@ import ScoreSettings from './ScoreSettings.vue';
 import ProgressionPanel from './ProgressionPanel.vue';
 import PropertiesPanel from './PropertiesPanel.vue';
 import AnalysisPanel from './AnalysisPanel.vue';
-import { AuditionStopCoordinator, GuitarPhysAuditionPlayer, type GuitarPhysEventInput } from './runtime/guitarPhysAudio';
+import {
+  AuditionStopCoordinator,
+  GuitarPhysAuditionPlayer,
+  ensureReusableAuditionContext,
+  type GuitarPhysEventInput
+} from './runtime/guitarPhysAudio';
 import { loadGuitarPhysWasmModule } from './runtime/guitarPhysWasm';
 
 const props = withDefaults(defineProps<{ snapshot: InspectorSnapshot; showHeading?: boolean; playbackOwner?: 'vscode' | 'web' }>(), { showHeading: true, playbackOwner: 'web' });
@@ -73,14 +78,19 @@ function prepareAudioFromGesture(): Promise<boolean> {
   const AudioContextConstructor = audioContextConstructor();
   if (!AudioContextConstructor) return Promise.resolve(false);
   try {
-    if (!audioContext) {
-      audioContext = new AudioContextConstructor();
-      masterGain = audioContext.createGain();
-      masterGain.gain.value = 0.85;
-      masterGain.connect(audioContext.destination);
-    }
+    const ensured = ensureReusableAuditionContext(
+      audioContext,
+      masterGain,
+      AudioContextConstructor,
+      auditionPlayer,
+      auditionStopCoordinator
+    );
+    if (!ensured.ok || !ensured.context || !ensured.masterGain) return Promise.resolve(false);
+    audioContext = ensured.context;
+    masterGain = ensured.masterGain;
+    const targetContext = audioContext;
     return Promise.all([
-      audioContext.resume().then(() => audioContext?.state === 'running'),
+      targetContext.resume().then(() => targetContext.state === 'running'),
       loadGuitarPhysWasmModule()
     ]).then(([running]) => running, () => false);
   } catch {
@@ -127,7 +137,6 @@ function failAudioStart(leaseId: string, requestId: string): void {
   const matchesPending = pendingRequestId === requestId && (!pendingLeaseId || pendingLeaseId === leaseId);
   const matchesActive = activeLeaseId === leaseId && activeRequestId === requestId;
   if (matchesPending || matchesActive) {
-    auditionPlayer.forceSilenceChunks(audioContext, AuditionStopCoordinator.runKey(leaseId, requestId));
     activeLeaseId = '';
     activeRequestId = '';
     pendingLeaseId = '';
@@ -135,7 +144,15 @@ function failAudioStart(leaseId: string, requestId: string): void {
     pendingResume = Promise.resolve(false);
     setAudioState('idle', audioLabels.value.audioUnavailable ?? '');
   }
-  sendAudioAcknowledgement('progressionAudioFailed', leaseId, requestId);
+  if (!leaseId || !requestId) return;
+  void auditionStopCoordinator.handleStartFailure({
+    leaseId,
+    requestId,
+    context: audioContext,
+    onSilenced: (ackedLeaseId, ackedRequestId) => {
+      sendAudioAcknowledgement('progressionAudioFailed', ackedLeaseId, ackedRequestId);
+    }
+  });
 }
 
 async function startAudioMessage(message: Record<string, unknown>): Promise<void> {
@@ -178,7 +195,9 @@ async function startAudioMessage(message: Record<string, unknown>): Promise<void
     pendingRequestId = '';
     const multiplier = Number(message.speed) / 100;
     const wasmModule = await loadGuitarPhysWasmModule();
-    if (activeLeaseId !== leaseId || activeRequestId !== requestId || !audioContext || !masterGain || audioContext.state !== 'running') {
+    if (activeLeaseId !== leaseId || activeRequestId !== requestId || !audioContext || !masterGain
+      || audioContext.state !== 'running' || auditionStopCoordinator.hasUnconfirmedRuns()
+      || !auditionPlayer.isContextReusable(audioContext)) {
       if (activeLeaseId === leaseId && activeRequestId === requestId) failAudioStart(leaseId, requestId);
       return;
     }
@@ -189,6 +208,7 @@ async function startAudioMessage(message: Record<string, unknown>): Promise<void
       return (candidate.kind === 'pitched' || candidate.kind === 'rhythmAttack')
         && Array.isArray(candidate.midiNotes) && candidate.midiNotes.length > 0;
     });
+    auditionStopCoordinator.registerActiveRun(leaseId, requestId, audioContext);
     auditionPlayer.start(
       audioContext,
       masterGain,
@@ -221,7 +241,7 @@ function handleAudioMessage(event: Event): void {
     if ((leaseId === activeLeaseId && requestId === activeRequestId)
       || (leaseId === pendingLeaseId && requestId === pendingRequestId)) {
       void stopLocalAudio();
-    } else if (leaseId && requestId && auditionStopCoordinator.hasPending(leaseId, requestId)) {
+    } else if (leaseId && requestId && auditionStopCoordinator.isTrackedRun(leaseId, requestId)) {
       void auditionStopCoordinator.stop({
         leaseId,
         requestId,

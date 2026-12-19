@@ -15,7 +15,8 @@ import { PreviewPlaybackController } from '../../packages/ui/src/vue/runtime/pre
 import {
   AuditionStopCoordinator,
   GuitarPhysAuditionPlayer,
-  GuitarPhysDuoRenderer
+  GuitarPhysDuoRenderer,
+  ensureReusableAuditionContext
 } from '../../packages/ui/src/vue/runtime/guitarPhysAudio';
 import {
   GuitarArticulation,
@@ -164,11 +165,16 @@ class SteppedFakeAudioContext {
   }
   failSuspend = false;
   failClose = false;
+  resumeCalls = 0;
   suspendCalls = 0;
   closeCalls = 0;
   closeDelayMs = 0;
 
-  resume(): Promise<void> { this.state = 'running'; return Promise.resolve(); }
+  resume(): Promise<void> {
+    this.resumeCalls++;
+    this.state = 'running';
+    return Promise.resolve();
+  }
   suspend(): Promise<void> {
     this.suspendCalls++;
     if (this.failSuspend) return Promise.reject(new Error('Simulated suspend failure'));
@@ -935,7 +941,7 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
     player.dispose(ctx as unknown as AudioContext);
   });
 
-  it('refuses to send ACK when disconnect and AudioContext suspend/close fail, and awaits close() when fallback succeeds', async function () {
+  it('retains failed stop state across retries until silence is confirmed, never resumes tainted contexts, and guards mid-start failures', async function () {
     this.timeout(10000);
     const audition = buildProgressionAuditionPlaybackData('bpm: 120\n| C | 4.d 4.d |\n', {
       startMeasure: 0, bars: 1, mode: 'bars', locale: 'en'
@@ -943,7 +949,9 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
     assert.strictEqual(audition.ok, true);
     if (!audition.ok) return;
 
-    // Case A: Both node disconnect AND context close/suspend fail -> fail closed (NO ACK, lease stays locked).
+    const FakeCtor = SteppedFakeAudioContext as unknown as new () => AudioContext;
+
+    // Case A: Retryable stop failure (1st fails -> 2nd fails -> 3rd disconnects & succeeds -> Run 2 starts cleanly).
     {
       const ctx = new SteppedFakeAudioContext();
       ctx.failSuspend = true;
@@ -952,15 +960,38 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
       const player = new GuitarPhysAuditionPlayer();
       const stopCoordinator = new AuditionStopCoordinator(player);
       const events: string[] = [];
+      let ackCount = 0;
+      let leaseSeq = 0;
+      let leaseCoordinator!: ProgressionAudioLeaseCoordinator;
+
+      const hostStop = (leaseId: string, requestId: string): Promise<boolean> => stopCoordinator.stop({
+        leaseId,
+        requestId,
+        context: ctx as unknown as AudioContext,
+        fadeSeconds: 0.02,
+        onSilenced: (ackedLeaseId, ackedRequestId) => {
+          ackCount++;
+          leaseCoordinator.acknowledge({
+            command: 'progressionAudioStopped',
+            leaseId: ackedLeaseId,
+            requestId: ackedRequestId
+          });
+        }
+      });
+
       const port: ProgressionAudioLeasePort = {
         hasPreview: () => true,
         async lockPreview(leaseId) { events.push(`lock:${leaseId}`); return true; },
         unlockPreview(leaseId) { events.push(`unlock:${leaseId}`); },
         async startInspector(message: ProgressionAudioStartMessage) { events.push(`start:${message.leaseId}`); return true; },
-        async stopInspector(leaseId, requestId) { events.push(`stop:${leaseId}:${requestId}`); return true; },
+        async stopInspector(leaseId, requestId) {
+          events.push(`stop:${leaseId}:${requestId}`);
+          void hostStop(leaseId, requestId);
+          return true;
+        },
         reportStartError() {}
       };
-      const leaseCoordinator = new ProgressionAudioLeaseCoordinator(port, 500, () => 'lease-fail-1');
+      leaseCoordinator = new ProgressionAudioLeaseCoordinator(port, 80, () => `lease-fail-${++leaseSeq}`);
       const started = leaseCoordinator.start({
         requestId: 'req-fail-1',
         generation: 1,
@@ -978,34 +1009,114 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
       assert.strictEqual(await started, true);
 
       const runKey = AuditionStopCoordinator.runKey('lease-fail-1', 'req-fail-1');
+      stopCoordinator.registerActiveRun('lease-fail-1', 'req-fail-1', ctx as unknown as AudioContext);
       player.start(ctx as unknown as AudioContext, masterGain, wasmModule, audition.data.events, 1.0, 1, () => {}, undefined, runKey);
-      for (const src of ctx.sources) src.failDisconnect = true;
+      const run1Sources = [...ctx.sources];
+      assert.ok(run1Sources.length > 0);
+      for (const src of run1Sources) src.failDisconnect = true;
 
-      let ackCount = 0;
-      const stopPromise = stopCoordinator.stop({
-        leaseId: 'lease-fail-1',
-        requestId: 'req-fail-1',
-        context: ctx as unknown as AudioContext,
-        fadeSeconds: 0.02,
-        onSilenced: (ackedLeaseId, ackedRequestId) => {
-          ackCount++;
-          leaseCoordinator.acknowledge({ command: 'progressionAudioStopped', leaseId: ackedLeaseId, requestId: ackedRequestId });
-        }
-      });
-      await new Promise<void>(resolve => setTimeout(resolve, 5));
-      const immediateOk = await stopCoordinator.stopAllImmediate(ctx as unknown as AudioContext, { closeContext: true });
-      assert.strictEqual(immediateOk, false);
-      assert.strictEqual(await stopPromise, false);
-      assert.strictEqual(ackCount, 0, 'must never ACK when neither node disconnect nor context close/suspend succeeded');
-      assert.strictEqual(leaseCoordinator.activeLeaseId, 'lease-fail-1', 'lease must remain fail-closed');
-      assert.ok(!events.includes('unlock:lease-fail-1'), 'Preview must remain locked when silence cannot be confirmed');
+      // Attempt #1 via real ProgressionAudioLeaseCoordinator.stop() (fails after 35ms fade -> times out at 80ms):
+      assert.strictEqual(await leaseCoordinator.stop(), false);
+      assert.strictEqual(ackCount, 0, 'Attempt #1 failure must emit 0 ACKs');
+      assert.strictEqual(leaseCoordinator.activeLeaseId, 'lease-fail-1', 'lease stays locked after Attempt #1');
+      assert.ok(!events.includes('unlock:lease-fail-1'));
+      assert.strictEqual(stopCoordinator.isTrackedRun('lease-fail-1', 'req-fail-1'), true,
+        'failed run must stay tracked for retry');
 
+      // While Run 1 is unconfirmed, neither context reuse nor player.start() may proceed:
+      assert.strictEqual(
+        ensureReusableAuditionContext(ctx as unknown as AudioContext, masterGain, FakeCtor, player, stopCoordinator).ok,
+        false,
+        'ensureReusableAuditionContext must fail closed while Run 1 silence is unconfirmed'
+      );
+      assert.throws(() => {
+        player.start(ctx as unknown as AudioContext, masterGain, wasmModule, audition.data.events, 0.5, 1, () => {}, undefined, 'lease-bad:req-bad');
+      }, /unconfirmed|reusable|tainted|closed/i, 'player.start must refuse while prior run is unconfirmed');
+
+      // Attempt #2 for the SAME (lease-fail-1, req-fail-1) while failure persists: must NOT hit unknown-run ACK!
+      assert.strictEqual(await leaseCoordinator.stop(), false);
+      assert.strictEqual(ackCount, 0, 'Attempt #2 retry while still failing must emit 0 ACKs');
+      assert.strictEqual(leaseCoordinator.activeLeaseId, 'lease-fail-1', 'lease stays locked after Attempt #2');
+      assert.ok(!events.includes('unlock:lease-fail-1'));
+
+      // Now disconnect recovers -> Attempt #3 for the SAME (lease-fail-1, req-fail-1) succeeds and unlocks!
+      for (const src of run1Sources) src.failDisconnect = false;
+      assert.strictEqual(await leaseCoordinator.stop(), true);
+      assert.strictEqual(ackCount, 1, 'Attempt #3 recovery must emit exactly 1 ACK');
+      assert.strictEqual(leaseCoordinator.activeLeaseId, undefined, 'lease releases once silence is confirmed');
+      assert.ok(events.includes('unlock:lease-fail-1'));
+      assert.ok(run1Sources.every(src => !src.connected && !src.gainNode!.connected));
+
+      // Run 2 starts cleanly on the now-clean context with ZERO Run 1 nodes connected.
+      const ensured = ensureReusableAuditionContext(ctx as unknown as AudioContext, masterGain, FakeCtor, player, stopCoordinator);
+      assert.strictEqual(ensured.ok, true);
+      assert.strictEqual(ensured.context, ctx as unknown as AudioContext);
+      const run2StartIdx = ctx.sources.length;
+      stopCoordinator.registerActiveRun('lease-fail-2', 'req-fail-2', ctx as unknown as AudioContext);
+      player.start(ctx as unknown as AudioContext, masterGain, wasmModule, audition.data.events, 0.5, 1, () => {}, undefined, 'lease-fail-2:req-fail-2');
+      assert.ok(ctx.sources.slice(run2StartIdx).every(src => src.connected));
+      assert.ok(run1Sources.every(src => !src.connected && !src.gainNode!.connected));
+
+      await stopCoordinator.stopAllImmediate(ctx as unknown as AudioContext);
       stopCoordinator.dispose();
-      for (const src of ctx.sources) src.failDisconnect = false;
       player.dispose(ctx as unknown as AudioContext);
     }
 
-    // Case B: Node disconnect fails during unmount, but context.close() succeeds asynchronously -> ACK waits for close().
+    // Case B: Node disconnect & close fail, suspend succeeds -> ctx1 is TAINTED and MUST NEVER be resumed for Run 2.
+    {
+      const ctx1 = new SteppedFakeAudioContext();
+      ctx1.failClose = true;
+      ctx1.failSuspend = false;
+      const gain1 = ctx1.createGain();
+      const player = new GuitarPhysAuditionPlayer();
+      const stopCoordinator = new AuditionStopCoordinator(player);
+
+      const run1Key = AuditionStopCoordinator.runKey('lease-taint-1', 'req-taint-1');
+      stopCoordinator.registerActiveRun('lease-taint-1', 'req-taint-1', ctx1 as unknown as AudioContext);
+      player.start(ctx1 as unknown as AudioContext, gain1, wasmModule, audition.data.events, 1.0, 1, () => {}, undefined, run1Key);
+      const run1Sources = [...ctx1.sources];
+      for (const src of run1Sources) src.failDisconnect = true;
+
+      let ackCount = 0;
+      const stopped = await stopCoordinator.stop({
+        leaseId: 'lease-taint-1',
+        requestId: 'req-taint-1',
+        context: ctx1 as unknown as AudioContext,
+        immediate: true,
+        onSilenced: () => { ackCount++; }
+      });
+      assert.strictEqual(stopped, true);
+      assert.strictEqual(ackCount, 1);
+      assert.strictEqual(ctx1.state, 'suspended', 'fallback suspended ctx1 after close failed');
+      assert.strictEqual(player.isContextReusable(ctx1 as unknown as AudioContext), false,
+        'suspended context with un-disconnected chunks must be marked tainted/non-reusable');
+      assert.throws(() => {
+        player.start(ctx1 as unknown as AudioContext, gain1, wasmModule, audition.data.events, 0.5, 1, () => {}, undefined, 'lease-taint-bad:req');
+      }, /closed or tainted/i, 'player.start must reject tainted AudioContext');
+
+      // Next gesture MUST replace ctx1 with a brand-new AudioContext and NEVER call ctx1.resume().
+      const ensured = ensureReusableAuditionContext(ctx1 as unknown as AudioContext, gain1, FakeCtor, player, stopCoordinator);
+      assert.strictEqual(ensured.ok, true);
+      assert.strictEqual(ensured.replaced, true);
+      assert.notStrictEqual(ensured.context, ctx1 as unknown as AudioContext);
+      const ctx2 = ensured.context as unknown as SteppedFakeAudioContext;
+      await ctx2.resume();
+      assert.strictEqual(ctx1.resumeCalls, 0, 'tainted ctx1 must NEVER be resumed');
+      assert.strictEqual(ctx1.state, 'suspended', 'tainted ctx1 stays suspended');
+
+      // Run 2 plays cleanly on ctx2 with zero Run 1 nodes on ctx2.
+      stopCoordinator.registerActiveRun('lease-taint-2', 'req-taint-2', ctx2 as unknown as AudioContext);
+      player.start(ctx2 as unknown as AudioContext, ensured.masterGain!, wasmModule, audition.data.events, 0.5, 1, () => {}, undefined, 'lease-taint-2:req-taint-2');
+      assert.ok(ctx2.sources.length > 0 && ctx2.sources.every(src => src.connected));
+      assert.strictEqual(ctx1.resumeCalls, 0);
+
+      await stopCoordinator.stopAllImmediate(ctx2 as unknown as AudioContext);
+      stopCoordinator.dispose();
+      for (const src of run1Sources) src.failDisconnect = false;
+      player.dispose(ctx2 as unknown as AudioContext);
+    }
+
+    // Case C: Node disconnect fails, async context.close() succeeds -> ACK waits for close(), next gesture replaces closed context.
     {
       const ctx = new SteppedFakeAudioContext();
       ctx.closeDelayMs = 20;
@@ -1013,6 +1124,7 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
       const player = new GuitarPhysAuditionPlayer();
       const stopCoordinator = new AuditionStopCoordinator(player);
       const runKey = AuditionStopCoordinator.runKey('lease-close-1', 'req-close-1');
+      stopCoordinator.registerActiveRun('lease-close-1', 'req-close-1', ctx as unknown as AudioContext);
       player.start(ctx as unknown as AudioContext, masterGain, wasmModule, audition.data.events, 1.0, 1, () => {}, undefined, runKey);
       for (const src of ctx.sources) src.failDisconnect = true;
 
@@ -1030,15 +1142,79 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
       });
       await new Promise<void>(resolve => setTimeout(resolve, 5));
       const immediatePromise = stopCoordinator.stopAllImmediate(ctx as unknown as AudioContext, { closeContext: true });
-      // Before async close() finishes (20ms), ACK must NOT have fired yet.
       assert.strictEqual(ackCount, 0, 'ACK must wait for async context.close() fallback when disconnect failed');
       assert.strictEqual(await immediatePromise, true);
       assert.strictEqual(await stopPromise, true);
       assert.strictEqual(ackCount, 1);
       assert.strictEqual(stateAtAck, 'closed', 'ACK must fire only after AudioContext reaches closed state');
 
+      // Closed context must be replaced by a new AudioContext on the next gesture (both Web and VS Code).
+      const ensured = ensureReusableAuditionContext(ctx as unknown as AudioContext, masterGain, FakeCtor, player, stopCoordinator);
+      assert.strictEqual(ensured.ok, true);
+      assert.strictEqual(ensured.replaced, true);
+      assert.notStrictEqual(ensured.context, ctx as unknown as AudioContext);
+      assert.strictEqual(ctx.resumeCalls, 0);
+
       stopCoordinator.dispose();
-      for (const src of ctx.sources) src.failDisconnect = false;
+      player.dispose(ctx as unknown as AudioContext);
+    }
+
+    // Case D: Mid-start failure after an audible chunk was already created routes through handleStartFailure()
+    // and refuses progressionAudioFailed ACK until the created chunk is actually silenced.
+    {
+      const ctx = new SteppedFakeAudioContext();
+      ctx.failSuspend = true;
+      ctx.failClose = true;
+      let createdSources = 0;
+      const originalCreateBufferSource = ctx.createBufferSource.bind(ctx);
+      ctx.createBufferSource = () => {
+        createdSources++;
+        if (createdSources >= 2) throw new Error('Simulated mid-start failure on 2nd chunk');
+        const src = originalCreateBufferSource();
+        (src as unknown as SteppedFakeBufferSource).failDisconnect = true;
+        return src;
+      };
+      const masterGain = ctx.createGain();
+      const player = new GuitarPhysAuditionPlayer();
+      const stopCoordinator = new AuditionStopCoordinator(player);
+
+      const runKey = AuditionStopCoordinator.runKey('lease-midstart-1', 'req-midstart-1');
+      stopCoordinator.registerActiveRun('lease-midstart-1', 'req-midstart-1', ctx as unknown as AudioContext);
+      let startThrew = false;
+      try {
+        player.start(ctx as unknown as AudioContext, masterGain, wasmModule, audition.data.events, 1.0, 1, () => {}, undefined, runKey);
+      } catch {
+        startThrew = true;
+      }
+      assert.strictEqual(startThrew, true, '2nd chunk creation threw mid-start');
+      assert.strictEqual(ctx.sources.length, 1, '1st audible chunk was already created before throwing');
+
+      let failedAckCount = 0;
+      let stoppedAckCount = 0;
+      const startFailureSilenced = await stopCoordinator.handleStartFailure({
+        leaseId: 'lease-midstart-1',
+        requestId: 'req-midstart-1',
+        context: ctx as unknown as AudioContext,
+        onSilenced: () => { failedAckCount++; }
+      });
+      assert.strictEqual(startFailureSilenced, false);
+      assert.strictEqual(failedAckCount, 0, 'mid-start failure must NOT emit progressionAudioFailed while 1st chunk is un-silenced');
+      assert.strictEqual(stopCoordinator.isTrackedRun('lease-midstart-1', 'req-midstart-1'), true);
+
+      // Retry Stop after disconnect recovers -> disconnects 1st chunk and emits Stop ACK once.
+      ctx.sources[0]!.failDisconnect = false;
+      const retryOk = await stopCoordinator.stop({
+        leaseId: 'lease-midstart-1',
+        requestId: 'req-midstart-1',
+        context: ctx as unknown as AudioContext,
+        onSilenced: () => { stoppedAckCount++; }
+      });
+      assert.strictEqual(retryOk, true);
+      assert.strictEqual(failedAckCount, 0);
+      assert.strictEqual(stoppedAckCount, 1);
+      assert.strictEqual(ctx.sources[0]!.connected, false);
+
+      stopCoordinator.dispose();
       player.dispose(ctx as unknown as AudioContext);
     }
   });

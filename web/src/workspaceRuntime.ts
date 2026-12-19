@@ -22,7 +22,12 @@ import { planProgressionEdit, type ProgressionEditOperation } from '@guitardsl/c
 import { buildPreviewModel, buildProgressionAuditionPlaybackData } from '@guitardsl/ui/previewHtml';
 import { ProgressionAudioLeaseCoordinator, type ProgressionAudioStartMessage } from '@guitardsl/ui/progressionAudioLease';
 import { LearningAudioHost, isLearningAudioRequest } from '@guitardsl/ui/learningAudioHost';
-import { AuditionStopCoordinator, GuitarPhysAuditionPlayer, type GuitarPhysEventInput } from '@guitardsl/ui/vue/runtime/guitarPhysAudio';
+import {
+  AuditionStopCoordinator,
+  GuitarPhysAuditionPlayer,
+  ensureReusableAuditionContext,
+  type GuitarPhysEventInput
+} from '@guitardsl/ui/vue/runtime/guitarPhysAudio';
 import { loadGuitarPhysWasmModule } from '@guitardsl/ui/vue/runtime/guitarPhysWasm';
 import type { InspectorTabId, PreviewPreferences } from '@guitardsl/ui/vue/model/protocol';
 import type { PageOrientation, PageSize } from '@guitardsl/pdf';
@@ -3087,14 +3092,23 @@ function prepareWebAudioFromGesture(requestId: string): Promise<boolean> {
     return unavailable;
   }
   try {
-    if (!auditionAudioContext || auditionAudioContext.state === 'closed') {
-      auditionAudioContext = new AudioContextConstructor();
-      auditionMasterGain = auditionAudioContext.createGain();
-      auditionMasterGain.gain.value = 0.85;
-      auditionMasterGain.connect(auditionAudioContext.destination);
+    const ensured = ensureReusableAuditionContext(
+      auditionAudioContext,
+      auditionMasterGain,
+      AudioContextConstructor,
+      auditionPlayer,
+      auditionStopCoordinator
+    );
+    if (!ensured.ok || !ensured.context || !ensured.masterGain) {
+      const unavailable = Promise.resolve(false);
+      audioResumePromises.set(requestId, unavailable);
+      return unavailable;
     }
+    auditionAudioContext = ensured.context;
+    auditionMasterGain = ensured.masterGain;
+    const targetContext = auditionAudioContext;
     const resume = Promise.all([
-      auditionAudioContext.resume().then(() => auditionAudioContext?.state === 'running').catch(() => false),
+      targetContext.resume().then(() => targetContext.state === 'running').catch(() => false),
       loadGuitarPhysWasmModule().then(() => true, () => false)
     ]).then(([running, wasmReady]) => running && wasmReady);
     audioResumePromises.set(requestId, resume);
@@ -3127,6 +3141,9 @@ function stopWebAuditionAudio(leaseId: string, requestId: string, immediate = fa
     activeWebAudioRun = undefined;
     state.audioStatus = strings().audioStopped;
     state.audioCandidateId = undefined;
+  }
+  if (run?.leaseId === leaseId && run.requestId === requestId
+    || auditionStopCoordinator.isTrackedRun(leaseId, requestId)) {
     return auditionStopCoordinator.stop({
       leaseId,
       requestId,
@@ -3137,21 +3154,24 @@ function stopWebAuditionAudio(leaseId: string, requestId: string, immediate = fa
       onSilenced
     });
   }
-  if (auditionStopCoordinator.hasPending(leaseId, requestId)) {
-    return auditionStopCoordinator.stop({
-      leaseId,
-      requestId,
-      context: auditionAudioContext,
-      fadeSeconds: 0.02,
-      immediate: forceImmediate,
-      holdBeforeAck: holdAcknowledgement ? () => holdAcknowledgement(leaseId) : undefined,
-      onSilenced
-    });
-  }
-  audioResumePromises.delete(requestId);
-  progressionAudioLease.acknowledge({ command: 'progressionAudioStopped', leaseId, requestId });
-  window.setTimeout(() => renderInspector(), 0);
-  return Promise.resolve(true);
+  // Never-started run (e.g., stopped before player.start()) or already confirmed silenced:
+  // still route through AuditionStopCoordinator so any untracked live chunks are verified before ACK.
+  return auditionStopCoordinator.stop({
+    leaseId,
+    requestId,
+    context: auditionAudioContext,
+    fadeSeconds: 0,
+    immediate: true,
+    onSilenced: (ackedLeaseId, ackedRequestId) => {
+      audioResumePromises.delete(ackedRequestId);
+      progressionAudioLease.acknowledge({
+        command: 'progressionAudioStopped',
+        leaseId: ackedLeaseId,
+        requestId: ackedRequestId
+      });
+      window.setTimeout(() => renderInspector(), 0);
+    }
+  });
 }
 
 async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Promise<boolean> {
@@ -3168,7 +3188,10 @@ async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Pro
   ]) : false;
   if (resumeTimer !== undefined) window.clearTimeout(resumeTimer);
   const context = auditionAudioContext;
-  if (!ready || !context || !auditionMasterGain || context.state !== 'running' || progressionAudioLease.activeLeaseId !== message.leaseId) {
+  if (!ready || !context || !auditionMasterGain || context.state !== 'running'
+    || progressionAudioLease.activeLeaseId !== message.leaseId
+    || auditionStopCoordinator.hasUnconfirmedRuns()
+    || !auditionPlayer.isContextReusable(context)) {
     audioResumePromises.delete(message.requestId);
     state.audioStatus = strings().audioUnavailable;
     state.audioCandidateId = undefined;
@@ -3182,7 +3205,10 @@ async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Pro
   const speed = message.speed / 100;
   try {
     const wasmModule = await loadGuitarPhysWasmModule();
-    if (activeWebAudioRun !== run || context.state !== 'running' || progressionAudioLease.activeLeaseId !== message.leaseId) {
+    if (activeWebAudioRun !== run || context.state !== 'running'
+      || progressionAudioLease.activeLeaseId !== message.leaseId
+      || auditionStopCoordinator.hasUnconfirmedRuns()
+      || !auditionPlayer.isContextReusable(context)) {
       return false;
     }
     const events: GuitarPhysEventInput[] = message.playback.events.filter(event => {
@@ -3190,6 +3216,7 @@ async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Pro
       if (event.kind === 'rhythmBrush' || event.kind === 'rhythmMute') return true;
       return Array.isArray(event.midiNotes) && event.midiNotes.length > 0;
     });
+    auditionStopCoordinator.registerActiveRun(message.leaseId, message.requestId, context);
     auditionPlayer.start(
       context,
       auditionMasterGain,
@@ -3202,13 +3229,24 @@ async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Pro
       AuditionStopCoordinator.runKey(message.leaseId, message.requestId)
     );
   } catch {
-    auditionPlayer.forceSilenceChunks(auditionAudioContext, AuditionStopCoordinator.runKey(message.leaseId, message.requestId));
     activeWebAudioRun = undefined;
     state.audioStatus = strings().audioUnavailable;
     state.audioCandidateId = undefined;
     renderInspector();
-    progressionAudioLease.acknowledge({ command: 'progressionAudioFailed', leaseId: message.leaseId, requestId: message.requestId });
-    finishPlaybackStartLog(message.requestId, 'failure', 'unknown');
+    await auditionStopCoordinator.handleStartFailure({
+      leaseId: message.leaseId,
+      requestId: message.requestId,
+      context,
+      onSilenced: (ackedLeaseId, ackedRequestId) => {
+        audioResumePromises.delete(ackedRequestId);
+        progressionAudioLease.acknowledge({
+          command: 'progressionAudioFailed',
+          leaseId: ackedLeaseId,
+          requestId: ackedRequestId
+        });
+        finishPlaybackStartLog(ackedRequestId, 'failure', 'unknown');
+      }
+    });
     return false;
   }
   audioResumePromises.delete(message.requestId);
