@@ -12026,14 +12026,20 @@ test('Learning audio keeps the latest rapid intent and stops on topic navigation
   await page.goto('/#learning/topic/language-rhythm-strokes');
   await waitForInitialPreviewToSettle(page);
   const center = page.getByRole('dialog', { name: 'Learning Center' });
-  await expect(center.getByRole('region', { name: 'Stroke Practice Starter' })).toBeVisible();
-  await center.locator('.learning-example').evaluateAll(examples => {
-    (examples[0]!.querySelectorAll('button')[2] as HTMLButtonElement).click();
-    (examples[1]!.querySelectorAll('button')[2] as HTMLButtonElement).click();
-  });
-  const solution = center.getByRole('region', { name: 'Wind Compass' });
-  await expect(solution.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(2);
-  await expect(center.getByRole('region', { name: 'Stroke Practice Starter' }).getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  const starter = center.getByRole('region', { name: 'Stroke Practice Starter', exact: true });
+  const sample = center.getByRole('region', { name: 'Wind Compass', exact: true });
+  await expect(starter).toBeVisible();
+  await expect(sample).toBeVisible();
+  await center.evaluate((element, scores) => {
+    for (const name of scores) {
+      const example = element.querySelector(`.learning-example[aria-label="${name}"]`);
+      const play = Array.from(example?.querySelectorAll('button') ?? []).find(button => button.textContent?.trim() === 'Play');
+      if (!play) throw new Error(`Missing Play button for ${name}`);
+      play.click();
+    }
+  }, ['Stroke Practice Starter', 'Wind Compass']);
+  await expect(sample.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(2);
+  await expect(starter.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
   await center.getByRole('navigation', { name: 'Learning navigation' }).getByRole('link', { name: 'Syntax Reference' }).click();
   await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-progression-audio-locked', 'false');
 });
