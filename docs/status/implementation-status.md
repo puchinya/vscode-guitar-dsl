@@ -6,6 +6,13 @@
 - **最終更新日**: 2026-12-13
 - **全体ステータス**: Issue #129（PR #131）、#132（PR #157）、#133（PR #138）、#134（PR #139）、#135（PR #140）、#136（PR #141）、#137（PR #152）、#144（PR #146）、#145（PR #149）、#153（PR #154）、#155（PR #156）、#158（PR #159）は `main` へマージ済みで、各Issueはclosed。PR #143 と Issue #142 もマージ済み。PR #163 / Issue #162 はcanonical Contract v28に基づく修正・全体テストを完了し、最新PRレビューを再確認中。Issue #164 の実装は[PR #165](https://github.com/puchinya/vscode-guitar-dsl/pull/165)でreview中。Issue #168 / PR #199 は追加レビュー指摘の修正を行い、最新HEADの必須CIを再実行する段階。Issue #196 / [PR #200](https://github.com/puchinya/vscode-guitar-dsl/pull/200) はレビュー指摘を反映した追加修正を含め、maintainerレビュー待ち。Issue #203 / [PR #207](https://github.com/puchinya/vscode-guitar-dsl/pull/207) は `main` へマージ済みで、Issue #203はclosed。[Issue #208 / PR #209](https://github.com/puchinya/vscode-guitar-dsl/pull/209) はreview #7453631370 のPreview/Guideとreview #7455885100 のInspector ACK/audio E2E指摘に対応し、capture-enabled音声E2E 6/6、current-HEAD self-review、Required Checksを通過。PRはreview中で、mergeは行わない。Issue #210 / [PR #211](https://github.com/puchinya/vscode-guitar-dsl/pull/211) はreview #7591968143 のP1/P2に加え、再レビュー #7623195118/#7637304094 の安定GET retry境界P2を修正。ローカル最終hookはPASSし、GitHub CIとself-reviewの最新状態はPR本文に記録する。Draftを維持し、mergeしない。[Issue #212 / PR #213](https://github.com/puchinya/vscode-guitar-dsl/pull/213) は非Draftでreview中。review #7663198642 の追加指摘と再レビュー #7664513492 を反映し、現HEADの自己レビューとRequired Checksを更新する。mergeしない。
 
+## Issue #218 教材5コース・20レッスン
+
+- 基礎、伴奏、メロディ、TAB、実践の全20レッスンを日英で収録。既存のストローク教材を第4レッスンに拡充し、紅葉A/Bは独立した総合演習として維持した。
+- [教材カタログ](../learning/catalog.json) は、全20レッスンの本文・編集練習・ヒント・解答と、[#224 の共有参照ID表](https://github.com/puchinya/vscode-guitar-dsl/issues/224) に確定した19個の既存トピックへのリンクを管理する。練習用の譜面は独立文書として開き、解答ステップの譜面と照らし合わせる。新規曲例と歌詞は本教材用に制作した。
+- Web と VS Code の共通チュートリアルに、カタログの所要時間を日英で表示する。7〜14分は原稿の内容と課題の作業量を基にした目安。学習者の読解や試行錯誤を含む所要時間は未計測。
+- [検証記録と日英の実画面](evidence/issue-218/README.md) に、教材ゲート、Web での関連参照と作例からの2ページPDF、変更前の VS Code 検証、未検証項目を記録した。
+
 ## Issue #223: VS Code E2E の計測と接続
 
 - #162 は実 viewport、Practice Guide の実幅、選択グリッド、4カードの SVG 幅、対応する小節と表示内容の一致を待つ。既存の幾何アサーションと許容値は維持した。#208 は音声時計の進行後に実際の playhead 移動を待って計測する。

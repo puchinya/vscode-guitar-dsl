@@ -5,8 +5,12 @@ import { evaluateExercise, validExerciseCheck } from '../../packages/ui/src/tuto
 import { canFinish, initialProgress, migrateProgress, reduceProgress, sanitizeProgress } from '../../packages/ui/src/tutorial/progress';
 import { TutorialController, type TutorialHost } from '../../packages/ui/src/tutorial/protocol';
 import { ExerciseBindings, type BoundDocument } from '../../packages/ui/src/tutorial/bindings';
+import { strokeExerciseFixture } from './strokeExerciseFixture';
 
 const catalog = getLearningCatalog();
+const stroke = catalog.lessons.find(lesson => lesson.id === 'stroke-basics')!;
+const gradedStroke = { ...stroke, steps: [{ ...stroke.steps[0], exercise: strokeExerciseFixture }] };
+const gradedCatalog = { ...catalog, lessons: catalog.lessons.map(lesson => lesson === stroke ? gradedStroke : lesson) };
 const f = (n:number,d=1) => ({n,d});
 const run = (source:string, checks:ExerciseCheck[]) => evaluateExercise(source,{checks},core);
 describe('Issue #217 shared exercise evaluation', () => {
@@ -54,11 +58,11 @@ describe('Issue #217 tutorial progress and bindings', () => {
     let write = new Promise<void>((r,j) => { release=r; reject=j; });
     let binding = {token:'token',documentRevision:1,valid:true};
     const host: TutorialHost = {
-      read:async()=>undefined, persist:async()=>{ entered(); await write; }, start:async()=>undefined,
+      read:async()=>({...initialProgress(gradedCatalog),lastLessonId:gradedStroke.id}), persist:async()=>{ entered(); await write; }, start:async()=>undefined,
       binding:()=>binding, check:()=>({status:'pass',failedChecks:[],diagnostics:[]}),
       clear:()=>{},related:async()=>{},publish:()=>{}
     };
-    const c=new TutorialController(catalog,host);
+    const c=new TutorialController(gradedCatalog,host);
     await c.initialize();
     const check=()=>{const s=c.snapshot();return c.dispatch({type:'checkExercise',revision:s.revision,
       lessonId:s.lessonId,stepId:s.stepId,bindingToken:'token',documentRevision:binding.documentRevision});};
@@ -94,29 +98,29 @@ describe('Issue #217 tutorial progress and bindings', () => {
     }
   });
   it('retains unknown lessons, sanitizes IDs and invalidates completion for new exercises', () => {
-    const p=initialProgress(catalog);
+    const p=initialProgress(gradedCatalog);
     p.lessons['future-lesson']={stepId:'future-step',passedStepIds:['future-step'],completed:true};
     p.lessons['stroke-basics']={stepId:'removed',passedStepIds:['removed'],completed:true};
-    const clean=sanitizeProgress(p,catalog);
+    const clean=sanitizeProgress(p,gradedCatalog);
     assert.deepStrictEqual(clean.lessons['future-lesson'],p.lessons['future-lesson']);
     assert.strictEqual(clean.lessons['stroke-basics'].stepId,'read-stroke-markers');
     assert.strictEqual(clean.lessons['stroke-basics'].completed,false);
     assert.throws(()=>sanitizeProgress({version:2},catalog));
   });
   it('requires explicit finish and all passes, with isolated resets', () => {
-    let p=initialProgress(catalog);
-    assert.strictEqual(canFinish(p,catalog.lessons[0]),false);
-    assert.strictEqual(reduceProgress(p,catalog,{type:'finishLesson'}),undefined);
-    p=reduceProgress(p,catalog,{type:'pass',stepId:'read-stroke-markers'})!;
-    assert.strictEqual(canFinish(p,catalog.lessons[0]),true);
+    let p=reduceProgress(initialProgress(gradedCatalog),gradedCatalog,{type:'selectLesson',lessonId:gradedStroke.id})!;
+    assert.strictEqual(canFinish(p,gradedStroke),false);
+    assert.strictEqual(reduceProgress(p,gradedCatalog,{type:'finishLesson'}),undefined);
+    p=reduceProgress(p,gradedCatalog,{type:'pass',stepId:'read-stroke-markers'})!;
+    assert.strictEqual(canFinish(p,gradedStroke),true);
     assert.strictEqual(p.lessons['stroke-basics'].completed,false);
-    p=reduceProgress(p,catalog,{type:'finishLesson'})!;
-    p=reduceProgress(p,catalog,{type:'selectLesson',lessonId:'momiji-a'})!;
-    p=reduceProgress(p,catalog,{type:'next'})!;
-    p=reduceProgress(p,catalog,{type:'resetLesson'})!;
+    p=reduceProgress(p,gradedCatalog,{type:'finishLesson'})!;
+    p=reduceProgress(p,gradedCatalog,{type:'selectLesson',lessonId:'momiji-a'})!;
+    p=reduceProgress(p,gradedCatalog,{type:'next'})!;
+    p=reduceProgress(p,gradedCatalog,{type:'resetLesson'})!;
     assert.strictEqual(p.lessons['stroke-basics'].completed,true);
     assert.strictEqual(p.lessons['momiji-a'].completed,false);
-    assert.deepStrictEqual(reduceProgress(p,catalog,{type:'resetAll'}),initialProgress(catalog));
+    assert.deepStrictEqual(reduceProgress(p,gradedCatalog,{type:'resetAll'}),initialProgress(gradedCatalog));
   });
   it('preserves committed progress on failure, retries migration and never falls back from corrupt v2', async () => {
     let stored:unknown, legacyReads=0, fail=true;
@@ -131,9 +135,9 @@ describe('Issue #217 tutorial progress and bindings', () => {
     await c.dispatch({type:'resetAll',revision:before.revision,lessonId:before.lessonId,stepId:before.stepId});
     assert.deepStrictEqual(c.snapshot().progress,before.progress);
     fail=false; await c.dispatch({type:'requestSnapshot',...c.snapshot()});
-    assert.strictEqual(c.snapshot().lessonId,'stroke-basics');
+    assert.strictEqual(c.snapshot().lessonId,initialProgress(catalog).lastLessonId);
     const restarted=new TutorialController(catalog,host);await restarted.initialize();
-    assert.strictEqual(restarted.snapshot().lessonId,'stroke-basics');
+    assert.strictEqual(restarted.snapshot().lessonId,initialProgress(catalog).lastLessonId);
     stored={version:2,broken:true}; const count=legacyReads;
     await restarted.initialize();assert.strictEqual(legacyReads,count);
     assert.strictEqual(restarted.snapshot().error,'progress-load-failed');
@@ -142,7 +146,7 @@ describe('Issue #217 tutorial progress and bindings', () => {
     const source=catalog.examples.find(e=>e.id==='stroke-basics-solution')!.source;
     const doc:BoundDocument={object:{},identity:'a',generation:1,revision:1,source};
     let active:BoundDocument|undefined=doc,alive=true;
-    const bindings=new ExerciseBindings(catalog,core,()=>active,()=>alive);
+    const bindings=new ExerciseBindings(gradedCatalog,core,()=>active,()=>alive);
     const b=bindings.bind('stroke-basics','read-stroke-markers',doc);
     assert.strictEqual(bindings.check('stroke-basics','read-stroke-markers',b.token,1)?.status,'pass');
     active={...doc,revision:2};

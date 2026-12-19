@@ -60,6 +60,7 @@ function exampleAction(a:{type:'copy'|'open'|'play'|'stop';id:string}) {
       </select>
     </label>
     <p>{{ lesson.description[locale] }}</p>
+    <p>{{ t(`目安 ${lesson.minutes} 分`, `About ${lesson.minutes} min`) }}</p>
     <h3>{{ t('学習目標','Objectives') }}</h3>
     <ul><li v-for="o in lesson.objectives[locale]" :key="o">{{ o }}</li></ul>
     <label>{{ t('ステップ','Step') }}
