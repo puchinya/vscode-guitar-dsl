@@ -22,7 +22,7 @@ import { planProgressionEdit, type ProgressionEditOperation } from '@guitardsl/c
 import { buildPreviewModel, buildProgressionAuditionPlaybackData } from '@guitardsl/ui/previewHtml';
 import { ProgressionAudioLeaseCoordinator, type ProgressionAudioStartMessage } from '@guitardsl/ui/progressionAudioLease';
 import { LearningAudioHost, isLearningAudioRequest } from '@guitardsl/ui/learningAudioHost';
-import { GuitarPhysAuditionPlayer, type GuitarPhysEventInput } from '@guitardsl/ui/vue/runtime/guitarPhysAudio';
+import { AuditionStopCoordinator, GuitarPhysAuditionPlayer, type GuitarPhysEventInput } from '@guitardsl/ui/vue/runtime/guitarPhysAudio';
 import { loadGuitarPhysWasmModule } from '@guitardsl/ui/vue/runtime/guitarPhysWasm';
 import type { InspectorTabId, PreviewPreferences } from '@guitardsl/ui/vue/model/protocol';
 import type { PageOrientation, PageSize } from '@guitardsl/pdf';
@@ -706,6 +706,9 @@ function suspendWorkspaceForBfcache(): void {
   previewFrameRestorePending = true;
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
+  if (auditionStopCoordinator.hasAnyPending()) {
+    void auditionStopCoordinator.stopAllImmediate(auditionAudioContext);
+  }
   if (progressionAudioLease.activeLeaseId) {
     void stopCandidateAudition().then(() => {
       if (pageCacheSuspended && !reloadPreparationActive) void requestPreviewAudioLock('bfcache');
@@ -917,6 +920,7 @@ interface ActiveWebAudioRun {
   requestId: string;
 }
 const auditionPlayer = new GuitarPhysAuditionPlayer();
+const auditionStopCoordinator = new AuditionStopCoordinator(auditionPlayer);
 let webSynthWasmBytesPromise: Promise<ArrayBuffer> | undefined;
 function loadWebSynthWasmBytes(): Promise<ArrayBuffer> {
   if (!webSynthWasmBytesPromise) {
@@ -949,7 +953,6 @@ let auditionAudioContext: AudioContext | undefined;
 let auditionMasterGain: GainNode | undefined;
 let activeWebAudioRun: ActiveWebAudioRun | undefined;
 let auditionCompletionTimer = 0;
-const pendingAudioStopTimers = new Map<string, number>();
 let progressionAudioLease: ProgressionAudioLeaseCoordinator;
 let progressionSessionGeneration = 0;
 
@@ -3103,39 +3106,52 @@ function prepareWebAudioFromGesture(requestId: string): Promise<boolean> {
   }
 }
 
-function stopWebAuditionAudio(leaseId: string, requestId: string): void {
-  const stopKey = `${leaseId}:${requestId}`;
-  if (pendingAudioStopTimers.has(stopKey)) return;
+function stopWebAuditionAudio(leaseId: string, requestId: string, immediate = false): Promise<boolean> {
+  const forceImmediate = immediate || pageCacheSuspended || runtimeDisposed;
+  const holdAcknowledgement = (window as Window & {
+    __guitarDslHoldInspectorAudioStopAcknowledgement?: (activeLeaseId: string) => Promise<void> | undefined;
+  }).__guitarDslHoldInspectorAudioStopAcknowledgement;
+  const onSilenced = (ackedLeaseId: string, ackedRequestId: string): void => {
+    audioResumePromises.delete(ackedRequestId);
+    progressionAudioLease.acknowledge({
+      command: 'progressionAudioStopped',
+      leaseId: ackedLeaseId,
+      requestId: ackedRequestId
+    });
+    renderInspector();
+  };
   const run = activeWebAudioRun;
   if (run?.leaseId === leaseId && run.requestId === requestId) {
     if (auditionCompletionTimer) window.clearTimeout(auditionCompletionTimer);
     auditionCompletionTimer = 0;
-    const needsFadeOut = auditionPlayer.stop(auditionAudioContext, 0.02);
     activeWebAudioRun = undefined;
     state.audioStatus = strings().audioStopped;
     state.audioCandidateId = undefined;
-    const finishStop = () => {
-      pendingAudioStopTimers.delete(stopKey);
-      audioResumePromises.delete(requestId);
-      progressionAudioLease.acknowledge({ command: 'progressionAudioStopped', leaseId, requestId });
-      renderInspector();
-    };
-    const holdAcknowledgement = (window as Window & {
-      __guitarDslHoldInspectorAudioStopAcknowledgement?: (activeLeaseId: string) => Promise<void> | undefined;
-    }).__guitarDslHoldInspectorAudioStopAcknowledgement;
-    if (holdAcknowledgement) {
-      void Promise.resolve(holdAcknowledgement(leaseId)).then(finishStop, () => pendingAudioStopTimers.delete(stopKey));
-      return;
-    }
-    if (needsFadeOut) {
-      const timer = window.setTimeout(finishStop, 35);
-      pendingAudioStopTimers.set(stopKey, timer);
-    } else finishStop();
-    return;
+    return auditionStopCoordinator.stop({
+      leaseId,
+      requestId,
+      context: auditionAudioContext,
+      fadeSeconds: 0.02,
+      immediate: forceImmediate,
+      holdBeforeAck: holdAcknowledgement ? () => holdAcknowledgement(leaseId) : undefined,
+      onSilenced
+    });
+  }
+  if (auditionStopCoordinator.hasPending(leaseId, requestId)) {
+    return auditionStopCoordinator.stop({
+      leaseId,
+      requestId,
+      context: auditionAudioContext,
+      fadeSeconds: 0.02,
+      immediate: forceImmediate,
+      holdBeforeAck: holdAcknowledgement ? () => holdAcknowledgement(leaseId) : undefined,
+      onSilenced
+    });
   }
   audioResumePromises.delete(requestId);
   progressionAudioLease.acknowledge({ command: 'progressionAudioStopped', leaseId, requestId });
   window.setTimeout(() => renderInspector(), 0);
+  return Promise.resolve(true);
 }
 
 async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Promise<boolean> {
@@ -3181,11 +3197,12 @@ async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Pro
       events,
       message.playback.durationSeconds,
       speed,
-      () => stopWebAuditionAudio(message.leaseId, message.requestId),
-      { tuning: message.playback.tuning, capo: message.playback.capo }
+      () => { void stopWebAuditionAudio(message.leaseId, message.requestId); },
+      { tuning: message.playback.tuning, capo: message.playback.capo },
+      AuditionStopCoordinator.runKey(message.leaseId, message.requestId)
     );
   } catch {
-    auditionPlayer.stop(auditionAudioContext, 0);
+    auditionPlayer.forceSilenceChunks(auditionAudioContext, AuditionStopCoordinator.runKey(message.leaseId, message.requestId));
     activeWebAudioRun = undefined;
     state.audioStatus = strings().audioUnavailable;
     state.audioCandidateId = undefined;
@@ -8468,7 +8485,14 @@ function disposeWorkspaceRuntime(): void {
   window.clearTimeout(appDataSyncTimer);
   window.clearTimeout(layoutSaveTimer);
   window.clearTimeout(previewTimer);
-  auditionPlayer.dispose(auditionAudioContext);
+  const audioContextToClose = auditionAudioContext;
+  void auditionStopCoordinator.stopAllImmediate(audioContextToClose, { closeContext: true }).finally(() => {
+    auditionStopCoordinator.dispose();
+    auditionPlayer.dispose(audioContextToClose);
+    if (audioContextToClose && audioContextToClose.state !== 'closed') {
+      void audioContextToClose.close().catch(() => {});
+    }
+  });
   window.clearTimeout(auditionCompletionTimer);
   window.clearTimeout(previewFrameReadyCheckTimer);
   clearPreviewDeliveryWatchdog();
@@ -8485,8 +8509,6 @@ function disposeWorkspaceRuntime(): void {
   pendingPreviewDocumentUpdate = undefined;
   latestDesiredPreviewDocumentUpdate = undefined;
   previewDocumentUpdateInFlight = undefined;
-  for (const timer of pendingAudioStopTimers.values()) window.clearTimeout(timer);
-  pendingAudioStopTimers.clear();
   for (const waiter of previewAudioStopWaiters.values()) {
     window.clearTimeout(waiter.timeout);
     waiter.resolve(false);

@@ -12,7 +12,11 @@ import {
   type ProgressionAudioStartMessage
 } from '../../packages/ui/src/progressionAudioLease';
 import { PreviewPlaybackController } from '../../packages/ui/src/vue/runtime/previewPlayback';
-import { GuitarPhysAuditionPlayer, GuitarPhysDuoRenderer } from '../../packages/ui/src/vue/runtime/guitarPhysAudio';
+import {
+  AuditionStopCoordinator,
+  GuitarPhysAuditionPlayer,
+  GuitarPhysDuoRenderer
+} from '../../packages/ui/src/vue/runtime/guitarPhysAudio';
 import {
   GuitarArticulation,
   GuitarFactoryPreset,
@@ -68,8 +72,15 @@ class SteppedFakeAudioParam {
 
 class SteppedFakeGain {
   readonly gain = new SteppedFakeAudioParam();
-  connect(): void {}
-  disconnect(): void {}
+  connected = false;
+  disconnectCalls = 0;
+  failDisconnect = false;
+  connect(): void { this.connected = true; }
+  disconnect(): void {
+    this.disconnectCalls++;
+    if (this.failDisconnect) throw new Error('Simulated gain disconnect failure');
+    this.connected = false;
+  }
 }
 
 class SteppedFakeBufferSource {
@@ -78,11 +89,31 @@ class SteppedFakeBufferSource {
   startTime: number | undefined;
   startOffset = 0;
   stopTime: number | undefined;
+  readonly stopCalls: number[] = [];
   gainNode?: SteppedFakeGain;
-  connect(dest: unknown): void { this.gainNode = dest as SteppedFakeGain; }
-  disconnect(): void {}
+  connected = false;
+  disconnectCalls = 0;
+  failDisconnect = false;
+  strictSingleStop = false;
+  connect(dest: unknown): void {
+    this.gainNode = dest as SteppedFakeGain;
+    this.connected = true;
+  }
+  disconnect(): void {
+    this.disconnectCalls++;
+    if (this.failDisconnect) throw new Error('Simulated source disconnect failure');
+    this.connected = false;
+  }
   start(when = 0, offset = 0): void { this.startTime = when; this.startOffset = offset; }
-  stop(when = 0): void { this.stopTime = when; }
+  stop(when = 0): void {
+    if (this.strictSingleStop && this.stopCalls.length > 0) {
+      const error = new Error('Cannot call stop more than once');
+      error.name = 'InvalidStateError';
+      throw error;
+    }
+    this.stopCalls.push(when);
+    this.stopTime = when;
+  }
 }
 
 class SteppedFakeOscillator {
@@ -131,9 +162,31 @@ class SteppedFakeAudioContext {
       getChannelData: (index: number) => bufs[index] ?? bufs[0]!
     } as unknown as AudioBuffer;
   }
+  failSuspend = false;
+  failClose = false;
+  suspendCalls = 0;
+  closeCalls = 0;
+  closeDelayMs = 0;
+
   resume(): Promise<void> { this.state = 'running'; return Promise.resolve(); }
-  suspend(): Promise<void> { this.state = 'suspended'; return Promise.resolve(); }
-  close(): Promise<void> { this.state = 'closed'; return Promise.resolve(); }
+  suspend(): Promise<void> {
+    this.suspendCalls++;
+    if (this.failSuspend) return Promise.reject(new Error('Simulated suspend failure'));
+    this.state = 'suspended';
+    return Promise.resolve();
+  }
+  close(): Promise<void> {
+    this.closeCalls++;
+    if (this.failClose) return Promise.reject(new Error('Simulated close failure'));
+    if (this.closeDelayMs > 0) {
+      return new Promise<void>(resolve => setTimeout(() => {
+        this.state = 'closed';
+        resolve();
+      }, this.closeDelayMs));
+    }
+    this.state = 'closed';
+    return Promise.resolve();
+  }
 
   /** Stitch all scheduled stereo AudioBufferSourceNodes into a timeline buffer `[0, totalSeconds)`. */
   stitchMono(totalSeconds: number): Float32Array {
@@ -623,10 +676,12 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
     }
   });
 
-  it('keeps a single stop owner on GuitarPhysAuditionPlayer natural completion so fade-out completes before lease ACK', async () => {
+  it('confirms node stop and disconnect through AuditionStopCoordinator before ACK even when AudioContext.currentTime freezes', async function () {
+    this.timeout(10000);
     const ctx = new SteppedFakeAudioContext();
     const masterGain = ctx.createGain();
     const player = new GuitarPhysAuditionPlayer();
+    const stopCoordinator = new AuditionStopCoordinator(player);
     const audition = buildProgressionAuditionPlaybackData('bpm: 120\n| C | 4.d r4 r2 |\n', {
       startMeasure: 0, bars: 1, mode: 'chord', locale: 'en'
     });
@@ -634,9 +689,7 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
     if (!audition.ok) return;
 
     const events: string[] = [];
-    let fadeTimerResolved = false;
-    let releaseFadeAck!: () => void;
-    const fadeAckGate = new Promise<void>(resolve => { releaseFadeAck = resolve; });
+    let leaseSeq = 0;
     const port: ProgressionAudioLeasePort = {
       hasPreview: () => true,
       async lockPreview(leaseId) { events.push(`lock:${leaseId}`); return true; },
@@ -651,8 +704,8 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
       },
       reportStartError() {}
     };
-    const coordinator = new ProgressionAudioLeaseCoordinator(port, 500, () => 'lease-natural-1');
-    const started = coordinator.start({
+    const leaseCoordinator = new ProgressionAudioLeaseCoordinator(port, 500, () => `lease-natural-${++leaseSeq}`);
+    const started1 = leaseCoordinator.start({
       requestId: 'req-natural-1',
       generation: 1,
       sessionUri: 'file:///audition.guitardsl',
@@ -663,15 +716,15 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
       mode: 'chord',
       speed: 100
     }, audition.data, () => true, 'unavailable');
-    coordinator.acknowledgePreviewStopped('lease-natural-1');
+    leaseCoordinator.acknowledgePreviewStopped('lease-natural-1');
     await new Promise<void>(resolve => setImmediate(resolve));
-    coordinator.acknowledge({ command: 'progressionAudioStarted', leaseId: 'lease-natural-1', requestId: 'req-natural-1' });
-    assert.strictEqual(await started, true);
-    assert.strictEqual(coordinator.activeLeaseId, 'lease-natural-1');
+    leaseCoordinator.acknowledge({ command: 'progressionAudioStarted', leaseId: 'lease-natural-1', requestId: 'req-natural-1' });
+    assert.strictEqual(await started1, true);
 
-    let completed = false;
-    let needsFadeOutOnComplete = false;
-    let secondStopNeedsFade = true;
+    let ackCount = 0;
+    let allRun1NodesDisconnectedAtAck = false;
+    let stopPromise: Promise<boolean> | undefined;
+    let run1Sources: SteppedFakeBufferSource[] = [];
 
     await new Promise<void>(resolve => {
       player.start(
@@ -679,58 +732,314 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
         masterGain,
         wasmModule,
         audition.data.events,
-        0.08, // short audition so completion fires quickly in test
+        0.08,
         1,
         () => {
-          completed = true;
-          // Caller is the SOLE owner of stopping (mirrors stopWebAuditionAudio / Inspector stopLocalAudio):
-          needsFadeOutOnComplete = player.stop(ctx as unknown as AudioContext, 0.02);
-          secondStopNeedsFade = player.stop(ctx as unknown as AudioContext, 0.02);
-          if (needsFadeOutOnComplete) {
-            void fadeAckGate.then(() => {
-              fadeTimerResolved = true;
-              coordinator.acknowledge({
+          run1Sources = [...ctx.sources];
+          for (const src of run1Sources) src.strictSingleStop = true;
+          // Natural completion triggers the real shared AuditionStopCoordinator (35ms fade window).
+          stopPromise = stopCoordinator.stop({
+            leaseId: 'lease-natural-1',
+            requestId: 'req-natural-1',
+            context: ctx as unknown as AudioContext,
+            fadeSeconds: 0.02,
+            onSilenced: (ackedLeaseId, ackedRequestId) => {
+              ackCount++;
+              // At the exact moment ACK fires, EVERY old-run source & gain MUST already be disconnected.
+              allRun1NodesDisconnectedAtAck = run1Sources.length > 0
+                && run1Sources.every(src => !src.connected && src.disconnectCalls >= 1
+                  && Boolean(src.gainNode) && !src.gainNode!.connected && src.gainNode!.disconnectCalls >= 1);
+              leaseCoordinator.acknowledge({
                 command: 'progressionAudioStopped',
-                leaseId: 'lease-natural-1',
-                requestId: 'req-natural-1'
+                leaseId: ackedLeaseId,
+                requestId: ackedRequestId
               });
-            });
-          } else {
-            coordinator.acknowledge({
-              command: 'progressionAudioStopped',
-              leaseId: 'lease-natural-1',
-              requestId: 'req-natural-1'
-            });
-          }
+            }
+          });
           resolve();
         },
-        { tuning: audition.data.tuning, capo: audition.data.capo }
+        { tuning: audition.data.tuning, capo: audition.data.capo },
+        AuditionStopCoordinator.runKey('lease-natural-1', 'req-natural-1')
       );
-      // Advance clock partially so chunks are actively playing when natural completion triggers
+      // Freeze AudioContext.currentTime at 0.08s so onended never fires on its own while wall-clock advances.
       ctx.currentTime = 0.08;
     });
 
-    assert.strictEqual(completed, true);
-    assert.strictEqual(needsFadeOutOnComplete, true,
-      'natural completion must not pre-clear activeChunks before caller stop() so fade-out wait precedes lease ACK');
-    assert.strictEqual(secondStopNeedsFade, false, 'subsequent redundant stop() sees no remaining active chunks');
-    // Lease MUST still be held and Preview MUST NOT be unlocked while fade-out is in progress
-    assert.strictEqual(fadeTimerResolved, false);
-    assert.strictEqual(coordinator.activeLeaseId, 'lease-natural-1',
-      'lease must remain locked during 20ms fade-out before progressionAudioStopped ACK');
-    assert.ok(!events.includes('unlock:lease-natural-1'),
-      'Preview must not unlock before fade-out completion ACK');
-    // Verify the active chunk actually received a 20 ms linear ramp to 0
-    const fadedSources = ctx.sources.filter(src =>
-      src.gainNode?.gain.events.some(ev => ev.kind === 'ramp' && ev.value === 0)
-    );
-    assert.ok(fadedSources.length > 0, 'natural completion stop must apply 20ms click-free fade ramp to active chunks');
+    assert.ok(run1Sources.length > 0, 'run 1 must schedule audio chunks');
+    // At wall-clock +10ms (still inside 35ms fade window with frozen audio clock):
+    // chunks remain connected, ACK has NOT fired, and the lease is STILL locked!
+    await new Promise<void>(resolve => setTimeout(resolve, 10));
+    assert.strictEqual(ackCount, 0, 'ACK must not fire while fade-out is still pending');
+    assert.strictEqual(leaseCoordinator.activeLeaseId, 'lease-natural-1', 'lease must stay locked before silence confirmation');
+    assert.ok(!events.includes('unlock:lease-natural-1'), 'Preview must not unlock before silence confirmation');
+    assert.ok(run1Sources.some(src => src.connected), 'fading chunks stay tracked until teardown');
 
-    // Once fade-out completes and ACK is sent, lease releases and Preview unlocks
-    releaseFadeAck();
+    // Wait for the real 35ms timer to expire with ctx.currentTime STILL frozen at 0.08s
+    assert.strictEqual(await stopPromise, true);
+    assert.strictEqual(ctx.currentTime, 0.08, 'AudioContext.currentTime remained frozen throughout');
+    assert.strictEqual(ackCount, 1);
+    assert.strictEqual(allRun1NodesDisconnectedAtAck, true,
+      'every old-run source and gain node must be disconnected BEFORE progressionAudioStopped ACK');
+    assert.strictEqual(leaseCoordinator.activeLeaseId, undefined, 'lease releases after confirmed disconnect ACK');
+    assert.ok(events.includes('unlock:lease-natural-1'), 'Preview unlocks after confirmed disconnect ACK');
+
+    // Start Run 2 on the same AudioContext and verify ZERO Run 1 nodes remain connected (no audio mixing).
+    const started2 = leaseCoordinator.start({
+      requestId: 'req-natural-2',
+      generation: 2,
+      sessionUri: 'file:///audition.guitardsl',
+      sessionVersion: 1,
+      sessionGeneration: 1,
+      candidateId: 'cand-2',
+      side: 'A',
+      mode: 'chord',
+      speed: 100
+    }, audition.data, () => true, 'unavailable');
+    leaseCoordinator.acknowledgePreviewStopped('lease-natural-2');
     await new Promise<void>(resolve => setImmediate(resolve));
-    assert.strictEqual(coordinator.activeLeaseId, undefined, 'lease must release once fade-out ACK arrives');
-    assert.ok(events.includes('unlock:lease-natural-1'), 'Preview must unlock after fade-out ACK');
+    leaseCoordinator.acknowledge({ command: 'progressionAudioStarted', leaseId: 'lease-natural-2', requestId: 'req-natural-2' });
+    assert.strictEqual(await started2, true);
+    const run2StartIdx = ctx.sources.length;
+    player.start(
+      ctx as unknown as AudioContext,
+      masterGain,
+      wasmModule,
+      audition.data.events,
+      0.5,
+      1,
+      () => {},
+      { tuning: audition.data.tuning, capo: audition.data.capo },
+      AuditionStopCoordinator.runKey('lease-natural-2', 'req-natural-2')
+    );
+    const run2Sources = ctx.sources.slice(run2StartIdx);
+    assert.ok(run2Sources.length > 0 && run2Sources.every(src => src.connected), 'run 2 chunks are connected');
+    assert.ok(run1Sources.every(src => !src.connected && !src.gainNode!.connected),
+      'zero run 1 nodes remain connected when run 2 plays on the same AudioContext');
+
+    await stopCoordinator.stopAllImmediate(ctx as unknown as AudioContext);
+    stopCoordinator.dispose();
     player.dispose(ctx as unknown as AudioContext);
+  });
+
+  it('escalates in-flight fade on duplicate Stop and pagehide within 5ms by disconnecting fading chunks before ACK', async function () {
+    this.timeout(10000);
+    const ctx = new SteppedFakeAudioContext();
+    const masterGain = ctx.createGain();
+    const player = new GuitarPhysAuditionPlayer();
+    const stopCoordinator = new AuditionStopCoordinator(player);
+    const audition = buildProgressionAuditionPlaybackData('bpm: 120\n| C | 4.d 4.d 4.d 4.d |\n', {
+      startMeasure: 0, bars: 1, mode: 'bars', locale: 'en'
+    });
+    assert.strictEqual(audition.ok, true);
+    if (!audition.ok) return;
+
+    const events: string[] = [];
+    const port: ProgressionAudioLeasePort = {
+      hasPreview: () => true,
+      async lockPreview(leaseId) { events.push(`lock:${leaseId}`); return true; },
+      unlockPreview(leaseId) { events.push(`unlock:${leaseId}`); },
+      async startInspector(message: ProgressionAudioStartMessage) { events.push(`start:${message.leaseId}`); return true; },
+      async stopInspector(leaseId, requestId) { events.push(`stop:${leaseId}:${requestId}`); return true; },
+      reportStartError() {}
+    };
+    const leaseCoordinator = new ProgressionAudioLeaseCoordinator(port, 500, () => 'lease-pagehide-1');
+    const started = leaseCoordinator.start({
+      requestId: 'req-pagehide-1',
+      generation: 1,
+      sessionUri: 'file:///audition.guitardsl',
+      sessionVersion: 1,
+      sessionGeneration: 1,
+      candidateId: 'cand-1',
+      side: 'A',
+      mode: 'bars',
+      speed: 100
+    }, audition.data, () => true, 'unavailable');
+    leaseCoordinator.acknowledgePreviewStopped('lease-pagehide-1');
+    await new Promise<void>(resolve => setImmediate(resolve));
+    leaseCoordinator.acknowledge({ command: 'progressionAudioStarted', leaseId: 'lease-pagehide-1', requestId: 'req-pagehide-1' });
+    assert.strictEqual(await started, true);
+
+    const runKey = AuditionStopCoordinator.runKey('lease-pagehide-1', 'req-pagehide-1');
+    player.start(
+      ctx as unknown as AudioContext,
+      masterGain,
+      wasmModule,
+      audition.data.events,
+      1.0,
+      1,
+      () => {},
+      { tuning: audition.data.tuning, capo: audition.data.capo },
+      runKey
+    );
+    ctx.currentTime = 0.08;
+    const sources = [...ctx.sources];
+    assert.ok(sources.length > 0);
+    // Simulate strict Web Audio AudioBufferSourceNode: second stop() throws InvalidStateError.
+    for (const src of sources) src.strictSingleStop = true;
+
+    let ackCount = 0;
+    let allDisconnectedBeforeAck = false;
+    const onSilenced = (ackedLeaseId: string, ackedRequestId: string): void => {
+      ackCount++;
+      allDisconnectedBeforeAck = sources.every(src =>
+        !src.connected && src.disconnectCalls >= 1 && !src.gainNode!.connected && src.gainNode!.disconnectCalls >= 1
+      );
+      leaseCoordinator.acknowledge({
+        command: 'progressionAudioStopped',
+        leaseId: ackedLeaseId,
+        requestId: ackedRequestId
+      });
+    };
+
+    // T=0ms: Normal Stop initiates 20ms fade-out while keeping chunks tracked.
+    const stop1 = stopCoordinator.stop({
+      leaseId: 'lease-pagehide-1',
+      requestId: 'req-pagehide-1',
+      context: ctx as unknown as AudioContext,
+      fadeSeconds: 0.02,
+      onSilenced
+    });
+    assert.ok(player.activeChunkCount(runKey) > 0, 'fading chunks must stay tracked in activeChunks');
+    assert.strictEqual(ackCount, 0);
+    assert.strictEqual(leaseCoordinator.activeLeaseId, 'lease-pagehide-1');
+
+    // T=5ms: Duplicate non-immediate Stop joins the SAME in-flight promise and does NOT ACK early.
+    await new Promise<void>(resolve => setTimeout(resolve, 5));
+    const stop2 = stopCoordinator.stop({
+      leaseId: 'lease-pagehide-1',
+      requestId: 'req-pagehide-1',
+      context: ctx as unknown as AudioContext,
+      fadeSeconds: 0.02,
+      onSilenced
+    });
+    assert.strictEqual(stop2, stop1, 'duplicate stop must share the exact same completion promise');
+    assert.strictEqual(ackCount, 0, 'duplicate stop during fade must not send premature ACK');
+    assert.strictEqual(leaseCoordinator.activeLeaseId, 'lease-pagehide-1');
+
+    // T=5ms: pagehide / unmount triggers immediate teardown of the ALREADY-fading chunks.
+    const pagehideResult = await stopCoordinator.stopAllImmediate(ctx as unknown as AudioContext);
+    assert.strictEqual(pagehideResult, true);
+    assert.strictEqual(await stop1, true);
+    assert.strictEqual(ackCount, 1, 'pagehide must emit exactly one ACK after disconnecting fading chunks');
+    assert.strictEqual(allDisconnectedBeforeAck, true,
+      'already-fading chunks (with cancelAt set) must be disconnected BEFORE pagehide ACK');
+    assert.strictEqual(player.activeChunkCount(runKey), 0);
+    assert.strictEqual(leaseCoordinator.activeLeaseId, undefined);
+    assert.ok(events.includes('unlock:lease-pagehide-1'));
+
+    // Ensure the cancelled 35ms timer never fires a second stale ACK.
+    await new Promise<void>(resolve => setTimeout(resolve, 50));
+    assert.strictEqual(ackCount, 1);
+
+    stopCoordinator.dispose();
+    player.dispose(ctx as unknown as AudioContext);
+  });
+
+  it('refuses to send ACK when disconnect and AudioContext suspend/close fail, and awaits close() when fallback succeeds', async function () {
+    this.timeout(10000);
+    const audition = buildProgressionAuditionPlaybackData('bpm: 120\n| C | 4.d 4.d |\n', {
+      startMeasure: 0, bars: 1, mode: 'bars', locale: 'en'
+    });
+    assert.strictEqual(audition.ok, true);
+    if (!audition.ok) return;
+
+    // Case A: Both node disconnect AND context close/suspend fail -> fail closed (NO ACK, lease stays locked).
+    {
+      const ctx = new SteppedFakeAudioContext();
+      ctx.failSuspend = true;
+      ctx.failClose = true;
+      const masterGain = ctx.createGain();
+      const player = new GuitarPhysAuditionPlayer();
+      const stopCoordinator = new AuditionStopCoordinator(player);
+      const events: string[] = [];
+      const port: ProgressionAudioLeasePort = {
+        hasPreview: () => true,
+        async lockPreview(leaseId) { events.push(`lock:${leaseId}`); return true; },
+        unlockPreview(leaseId) { events.push(`unlock:${leaseId}`); },
+        async startInspector(message: ProgressionAudioStartMessage) { events.push(`start:${message.leaseId}`); return true; },
+        async stopInspector(leaseId, requestId) { events.push(`stop:${leaseId}:${requestId}`); return true; },
+        reportStartError() {}
+      };
+      const leaseCoordinator = new ProgressionAudioLeaseCoordinator(port, 500, () => 'lease-fail-1');
+      const started = leaseCoordinator.start({
+        requestId: 'req-fail-1',
+        generation: 1,
+        sessionUri: 'file:///audition.guitardsl',
+        sessionVersion: 1,
+        sessionGeneration: 1,
+        candidateId: 'cand-1',
+        side: 'A',
+        mode: 'bars',
+        speed: 100
+      }, audition.data, () => true, 'unavailable');
+      leaseCoordinator.acknowledgePreviewStopped('lease-fail-1');
+      await new Promise<void>(resolve => setImmediate(resolve));
+      leaseCoordinator.acknowledge({ command: 'progressionAudioStarted', leaseId: 'lease-fail-1', requestId: 'req-fail-1' });
+      assert.strictEqual(await started, true);
+
+      const runKey = AuditionStopCoordinator.runKey('lease-fail-1', 'req-fail-1');
+      player.start(ctx as unknown as AudioContext, masterGain, wasmModule, audition.data.events, 1.0, 1, () => {}, undefined, runKey);
+      for (const src of ctx.sources) src.failDisconnect = true;
+
+      let ackCount = 0;
+      const stopPromise = stopCoordinator.stop({
+        leaseId: 'lease-fail-1',
+        requestId: 'req-fail-1',
+        context: ctx as unknown as AudioContext,
+        fadeSeconds: 0.02,
+        onSilenced: (ackedLeaseId, ackedRequestId) => {
+          ackCount++;
+          leaseCoordinator.acknowledge({ command: 'progressionAudioStopped', leaseId: ackedLeaseId, requestId: ackedRequestId });
+        }
+      });
+      await new Promise<void>(resolve => setTimeout(resolve, 5));
+      const immediateOk = await stopCoordinator.stopAllImmediate(ctx as unknown as AudioContext, { closeContext: true });
+      assert.strictEqual(immediateOk, false);
+      assert.strictEqual(await stopPromise, false);
+      assert.strictEqual(ackCount, 0, 'must never ACK when neither node disconnect nor context close/suspend succeeded');
+      assert.strictEqual(leaseCoordinator.activeLeaseId, 'lease-fail-1', 'lease must remain fail-closed');
+      assert.ok(!events.includes('unlock:lease-fail-1'), 'Preview must remain locked when silence cannot be confirmed');
+
+      stopCoordinator.dispose();
+      for (const src of ctx.sources) src.failDisconnect = false;
+      player.dispose(ctx as unknown as AudioContext);
+    }
+
+    // Case B: Node disconnect fails during unmount, but context.close() succeeds asynchronously -> ACK waits for close().
+    {
+      const ctx = new SteppedFakeAudioContext();
+      ctx.closeDelayMs = 20;
+      const masterGain = ctx.createGain();
+      const player = new GuitarPhysAuditionPlayer();
+      const stopCoordinator = new AuditionStopCoordinator(player);
+      const runKey = AuditionStopCoordinator.runKey('lease-close-1', 'req-close-1');
+      player.start(ctx as unknown as AudioContext, masterGain, wasmModule, audition.data.events, 1.0, 1, () => {}, undefined, runKey);
+      for (const src of ctx.sources) src.failDisconnect = true;
+
+      let stateAtAck: AudioContextState | undefined;
+      let ackCount = 0;
+      const stopPromise = stopCoordinator.stop({
+        leaseId: 'lease-close-1',
+        requestId: 'req-close-1',
+        context: ctx as unknown as AudioContext,
+        fadeSeconds: 0.02,
+        onSilenced: () => {
+          ackCount++;
+          stateAtAck = ctx.state;
+        }
+      });
+      await new Promise<void>(resolve => setTimeout(resolve, 5));
+      const immediatePromise = stopCoordinator.stopAllImmediate(ctx as unknown as AudioContext, { closeContext: true });
+      // Before async close() finishes (20ms), ACK must NOT have fired yet.
+      assert.strictEqual(ackCount, 0, 'ACK must wait for async context.close() fallback when disconnect failed');
+      assert.strictEqual(await immediatePromise, true);
+      assert.strictEqual(await stopPromise, true);
+      assert.strictEqual(ackCount, 1);
+      assert.strictEqual(stateAtAck, 'closed', 'ACK must fire only after AudioContext reaches closed state');
+
+      stopCoordinator.dispose();
+      for (const src of ctx.sources) src.failDisconnect = false;
+      player.dispose(ctx as unknown as AudioContext);
+    }
   });
 });

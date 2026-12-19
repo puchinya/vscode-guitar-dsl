@@ -975,7 +975,24 @@ export interface ScheduledAudioChunk {
   readonly gain: GainNode;
   readonly startAudioTime: number;
   readonly endAudioTime: number;
+  readonly runKey?: string;
   cancelAt?: number;
+  ended: boolean;
+  disconnected: boolean;
+}
+
+export interface AuditionFadeOutResult {
+  readonly remainingChunks: number;
+  readonly maxFadeEndAudioTime: number;
+}
+
+export interface AuditionForceSilenceResult {
+  readonly allSilenced: boolean;
+  readonly remainingChunks: number;
+}
+
+function isInvalidStateError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && 'name' in error && (error as { name?: unknown }).name === 'InvalidStateError');
 }
 
 /**
@@ -983,14 +1000,15 @@ export interface ScheduledAudioChunk {
  *
  * Ownership contract:
  * - Natural completion does NOT pre-stop or clear `activeChunks` before invoking `onComplete`.
- * - The caller (`stopWebAuditionAudio` / `stopLocalAudio`) is the sole owner of calling `stop()`
- *   so natural end, manual Stop, and competing Stop share one fade-out & ACK rule.
+ * - Active and fading chunks stay tracked in `activeChunks` until `onended` + disconnect or
+ *   explicit `forceSilenceChunks()` confirms every node is stopped and disconnected.
  */
 export class GuitarPhysAuditionPlayer {
   private renderer: GuitarPhysDuoRenderer | undefined;
   private scheduler: ReturnType<typeof setInterval> | undefined;
   private completionTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly activeChunks = new Set<ScheduledAudioChunk>();
+  private readonly chunkSettledListeners = new Set<() => void>();
   private events: readonly GuitarPhysEventInput[] = [];
   private nextEventIndex = 0;
   private audioStart = 0;
@@ -998,6 +1016,22 @@ export class GuitarPhysAuditionPlayer {
   private durationSeconds = 0;
   private running = false;
   private runToken = 0;
+  private activeRunKey: string | undefined;
+
+  onChunkSettled(listener: () => void): () => void {
+    this.chunkSettledListeners.add(listener);
+    return () => { this.chunkSettledListeners.delete(listener); };
+  }
+
+  activeChunkCount(runKey?: string): number {
+    let count = 0;
+    for (const chunk of this.activeChunks) {
+      if (runKey !== undefined && chunk.runKey !== runKey) continue;
+      if (chunk.ended && chunk.disconnected) continue;
+      count++;
+    }
+    return count;
+  }
 
   start(
     context: AudioContext,
@@ -1007,9 +1041,10 @@ export class GuitarPhysAuditionPlayer {
     durationSeconds: number,
     speedMultiplier: number,
     onComplete: () => void,
-    instrument?: GuitarPhysInstrumentConfig
+    instrument?: GuitarPhysInstrumentConfig,
+    runKey?: string
   ): void {
-    this.stop(context, 0);
+    this.forceSilenceChunks(context);
     const sampleRate = context.sampleRate || 48000;
     if (!this.renderer || this.renderer.sampleRate !== sampleRate) {
       this.renderer?.dispose();
@@ -1023,6 +1058,7 @@ export class GuitarPhysAuditionPlayer {
     this.durationSeconds = Math.max(0.05, Number(durationSeconds) || 0.5);
     this.audioStart = context.currentTime + 0.04;
     this.running = true;
+    this.activeRunKey = runKey;
     const myRunToken = ++this.runToken;
 
     this.renderer.startStream(this.audioStart);
@@ -1057,7 +1093,7 @@ export class GuitarPhysAuditionPlayer {
       while (this.renderer.nextChunkEndAudioTime <= safeRenderUntil + 1e-6) {
         const chunk = this.renderer.renderNextChunk();
         if (!chunk.silent) {
-          this.scheduleChunk(context, destination, chunk.startAudioTime, chunk.left, chunk.right);
+          this.scheduleChunk(context, destination, chunk.startAudioTime, chunk.left, chunk.right, runKey);
         }
       }
 
@@ -1067,7 +1103,7 @@ export class GuitarPhysAuditionPlayer {
         if (remainingFrames > 0) {
           const chunk = this.renderer.renderNextChunk(remainingFrames);
           if (!chunk.silent) {
-            this.scheduleChunk(context, destination, chunk.startAudioTime, chunk.left, chunk.right);
+            this.scheduleChunk(context, destination, chunk.startAudioTime, chunk.left, chunk.right, runKey);
           }
         }
       }
@@ -1083,13 +1119,89 @@ export class GuitarPhysAuditionPlayer {
   }
 
   /**
-   * Fade out active/queued chunks smoothly and clear timers/WASM state.
-   * Returns `true` if any chunk was still audible or scheduled to sound (so the caller waits for fade-out before ACK).
+   * Schedule a click-free fade-out on all tracked chunks for `runKey` (or all runs) WITHOUT
+   * removing them from `activeChunks`. Callers must keep tracking them until `onended` + disconnect
+   * or `forceSilenceChunks()` confirms actual silence.
    */
-  stop(context?: AudioContext, fadeSeconds = 0.02): boolean {
+  beginFadeOut(context?: AudioContext, fadeSeconds = 0.02, runKey?: string): AuditionFadeOutResult {
     const now = context?.currentTime ?? 0;
-    let hadAudibleChunks = false;
+    this.stopScheduling(runKey);
+    let remainingChunks = 0;
+    let maxFadeEndAudioTime = now;
+    for (const chunk of [...this.activeChunks]) {
+      if (runKey !== undefined && chunk.runKey !== runKey) continue;
+      if (chunk.ended && chunk.disconnected) {
+        this.activeChunks.delete(chunk);
+        continue;
+      }
+      remainingChunks++;
+      if (chunk.cancelAt !== undefined) {
+        maxFadeEndAudioTime = Math.max(maxFadeEndAudioTime, chunk.cancelAt);
+        continue;
+      }
+      const fadeEnd = chunk.startAudioTime >= now ? now : Math.min(now + Math.max(0, fadeSeconds), chunk.endAudioTime);
+      chunk.cancelAt = fadeEnd;
+      maxFadeEndAudioTime = Math.max(maxFadeEndAudioTime, fadeEnd);
+      try {
+        if (fadeEnd > now) {
+          chunk.gain.gain.cancelScheduledValues(now);
+          chunk.gain.gain.setValueAtTime(Math.max(0, chunk.gain.gain.value), now);
+          chunk.gain.gain.linearRampToValueAtTime(0, fadeEnd);
+        }
+        chunk.source.stop(fadeEnd);
+      } catch {
+        try { chunk.source.stop(now); } catch { /* already ended or already stopped */ }
+      }
+    }
+    return { remainingChunks, maxFadeEndAudioTime };
+  }
+
+  /**
+   * Immediately zero gain, stop, and disconnect EVERY tracked chunk (including chunks already in a fade-out).
+   * Returns `allSilenced: true` only when every targeted chunk has been confirmed stopped & disconnected.
+   */
+  forceSilenceChunks(context?: AudioContext, runKey?: string): AuditionForceSilenceResult {
+    const now = context?.currentTime ?? 0;
+    this.stopScheduling(runKey);
+    let remainingChunks = 0;
+    for (const chunk of [...this.activeChunks]) {
+      if (runKey !== undefined && chunk.runKey !== runKey) continue;
+      if (chunk.ended && chunk.disconnected) {
+        this.activeChunks.delete(chunk);
+        continue;
+      }
+      if (!this.forceDisconnectChunk(chunk, now)) {
+        remainingChunks++;
+      }
+    }
+    return { allSilenced: remainingChunks === 0, remainingChunks };
+  }
+
+  /**
+   * Backwards-compatible helper: schedules fade-out (`fadeSeconds > 0`) or immediate disconnect (`fadeSeconds <= 0`).
+   * Keeps fading chunks tracked until ended/disconnected.
+   */
+  stop(context?: AudioContext, fadeSeconds = 0.02, runKey?: string): boolean {
+    if (fadeSeconds <= 0) {
+      const hadChunks = this.activeChunkCount(runKey) > 0;
+      this.forceSilenceChunks(context, runKey);
+      return hadChunks;
+    }
+    return this.beginFadeOut(context, fadeSeconds, runKey).remainingChunks > 0;
+  }
+
+  dispose(context?: AudioContext): void {
+    this.forceSilenceChunks(context);
+    this.renderer?.dispose();
+    this.renderer = undefined;
+  }
+
+  private stopScheduling(runKey?: string): void {
+    if (runKey !== undefined && this.activeRunKey !== undefined && this.activeRunKey !== runKey) {
+      return;
+    }
     this.running = false;
+    this.activeRunKey = undefined;
     this.runToken++;
     if (this.scheduler !== undefined) {
       clearInterval(this.scheduler);
@@ -1099,33 +1211,52 @@ export class GuitarPhysAuditionPlayer {
       clearTimeout(this.completionTimer);
       this.completionTimer = undefined;
     }
-    for (const chunk of [...this.activeChunks]) {
-      if (chunk.cancelAt !== undefined) continue;
-      if (chunk.endAudioTime > now || chunk.startAudioTime >= now) {
-        hadAudibleChunks = true;
-      }
-      const fadeEnd = chunk.startAudioTime >= now ? now : Math.min(now + fadeSeconds, chunk.endAudioTime);
-      chunk.cancelAt = fadeEnd;
-      try {
-        if (fadeEnd > now) {
-          chunk.gain.gain.cancelScheduledValues(now);
-          chunk.gain.gain.setValueAtTime(Math.max(0, chunk.gain.gain.value), now);
-          chunk.gain.gain.linearRampToValueAtTime(0, fadeEnd);
-        }
-        chunk.source.stop(fadeEnd);
-      } catch {
-        try { chunk.source.stop(now); } catch { /* already ended */ }
-      }
-    }
-    this.activeChunks.clear();
     this.renderer?.resetState();
-    return hadAudibleChunks;
   }
 
-  dispose(context?: AudioContext): void {
-    this.stop(context, 0);
-    this.renderer?.dispose();
-    this.renderer = undefined;
+  private forceDisconnectChunk(chunk: ScheduledAudioChunk, now: number): boolean {
+    try {
+      chunk.gain.gain.cancelScheduledValues(now);
+      chunk.gain.gain.setValueAtTime(0, now);
+    } catch { /* context closed / disposed */ }
+
+    let stopped = chunk.ended;
+    if (!stopped) {
+      try {
+        chunk.source.stop(now);
+        stopped = true;
+      } catch (error) {
+        // In Web Audio, calling stop() a second time on a node already scheduled via beginFadeOut throws InvalidStateError.
+        if (chunk.cancelAt !== undefined || chunk.ended || isInvalidStateError(error)) {
+          stopped = true;
+        }
+      }
+    }
+
+    let disconnected = chunk.disconnected;
+    if (!disconnected) {
+      try {
+        chunk.source.disconnect();
+        chunk.gain.disconnect();
+        disconnected = true;
+      } catch {
+        disconnected = false;
+      }
+    }
+
+    if (stopped && disconnected) {
+      chunk.ended = true;
+      chunk.disconnected = true;
+      this.activeChunks.delete(chunk);
+      return true;
+    }
+    return false;
+  }
+
+  private notifyChunkSettled(): void {
+    for (const listener of [...this.chunkSettledListeners]) {
+      listener();
+    }
   }
 
   private scheduleChunk(
@@ -1133,7 +1264,8 @@ export class GuitarPhysAuditionPlayer {
     destination: AudioNode,
     when: number,
     left: Float32Array,
-    right: Float32Array
+    right: Float32Array,
+    runKey?: string
   ): void {
     const sampleRate = context.sampleRate || 48000;
     const chunkDuration = left.length / sampleRate;
@@ -1152,12 +1284,29 @@ export class GuitarPhysAuditionPlayer {
     gain.connect(destination);
 
     const endAudioTime = when + chunkDuration;
-    const entry: ScheduledAudioChunk = { source, gain, startAudioTime: when, endAudioTime };
+    const entry: ScheduledAudioChunk = {
+      source,
+      gain,
+      startAudioTime: when,
+      endAudioTime,
+      runKey,
+      ended: false,
+      disconnected: false
+    };
     this.activeChunks.add(entry);
     source.onended = () => {
-      this.activeChunks.delete(entry);
-      try { source.disconnect(); } catch { /* disposed */ }
-      try { gain.disconnect(); } catch { /* disposed */ }
+      entry.ended = true;
+      try {
+        source.disconnect();
+        gain.disconnect();
+        entry.disconnected = true;
+      } catch {
+        entry.disconnected = false;
+      }
+      if (entry.ended && entry.disconnected) {
+        this.activeChunks.delete(entry);
+      }
+      this.notifyChunkSettled();
     };
     try {
       if (lateOffset > 0) source.start(now, lateOffset);
@@ -1166,5 +1315,234 @@ export class GuitarPhysAuditionPlayer {
       this.activeChunks.delete(entry);
       try { source.disconnect(); gain.disconnect(); } catch { /* disposed */ }
     }
+  }
+}
+
+export interface AuditionStopRequest {
+  readonly leaseId: string;
+  readonly requestId: string;
+  readonly context?: AudioContext;
+  readonly fadeSeconds?: number;
+  readonly immediate?: boolean;
+  readonly closeContext?: boolean;
+  readonly holdBeforeAck?: () => Promise<void> | undefined;
+  readonly onSilenced: (leaseId: string, requestId: string) => void;
+}
+
+interface PendingAuditionStop {
+  readonly key: string;
+  readonly leaseId: string;
+  readonly requestId: string;
+  context?: AudioContext;
+  readonly onSilenced: (leaseId: string, requestId: string) => void;
+  holdBeforeAck?: () => Promise<void> | undefined;
+  readonly promise: Promise<boolean>;
+  resolve: (silenced: boolean) => void;
+  timer?: ReturnType<typeof setTimeout>;
+  finalizing: boolean;
+  settled: boolean;
+}
+
+async function confirmSilenceViaAudioContext(context?: AudioContext, closeContext = false): Promise<boolean> {
+  if (!context) return false;
+  const currentState = (): AudioContextState => context.state;
+  if (currentState() === 'closed') return true;
+  try {
+    if (closeContext) {
+      await context.close();
+      return currentState() === 'closed';
+    }
+    if (currentState() === 'running') {
+      await context.suspend();
+    }
+    return currentState() === 'suspended' || currentState() === 'closed';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Shared silence-confirmed stop coordinator for both VS Code Inspector and Web Inspector audition.
+ *
+ * Guarantees:
+ * - Duplicate stop requests for an in-flight `(leaseId, requestId)` join the exact same completion state.
+ * - Normal fade-out waits for chunks to end & disconnect (or forces node stop + disconnect when the fade window
+ *   expires, even if `AudioContext.currentTime` stalled/suspended) and confirms silence before sending ACK.
+ * - Immediate stop (`pagehide` / `unmount`) escalates any in-flight fade by immediately stopping & disconnecting
+ *   all fading nodes (or awaiting `context.suspend()`/`close()` if disconnect fails) before sending ACK.
+ * - Stop failure never emits `onSilenced` / `progressionAudioStopped` ACK.
+ */
+export class AuditionStopCoordinator {
+  private readonly pendingStops = new Map<string, PendingAuditionStop>();
+  private readonly unsubscribeSettled: () => void;
+
+  constructor(private readonly player: GuitarPhysAuditionPlayer) {
+    this.unsubscribeSettled = this.player.onChunkSettled(() => {
+      for (const entry of [...this.pendingStops.values()]) {
+        if (!entry.finalizing && !entry.settled && this.player.activeChunkCount(entry.key) === 0) {
+          void this.finalizeEntry(entry, { context: entry.context, closeContext: false });
+        }
+      }
+    });
+  }
+
+  static runKey(leaseId: string, requestId: string): string {
+    return `${leaseId}:${requestId}`;
+  }
+
+  hasPending(leaseId: string, requestId: string): boolean {
+    return this.pendingStops.has(AuditionStopCoordinator.runKey(leaseId, requestId));
+  }
+
+  hasAnyPending(): boolean {
+    return this.pendingStops.size > 0;
+  }
+
+  stop(request: AuditionStopRequest): Promise<boolean> {
+    const key = AuditionStopCoordinator.runKey(request.leaseId, request.requestId);
+    const existing = this.pendingStops.get(key);
+    if (existing) {
+      if (request.context) existing.context = request.context;
+      if (request.holdBeforeAck && !existing.holdBeforeAck) existing.holdBeforeAck = request.holdBeforeAck;
+      if (request.immediate && !existing.finalizing && !existing.settled) {
+        return this.finalizeEntry(existing, {
+          context: request.context ?? existing.context,
+          closeContext: Boolean(request.closeContext)
+        });
+      }
+      return existing.promise;
+    }
+
+    const fadeSeconds = Math.max(0, request.fadeSeconds ?? 0.02);
+    let resolvePromise!: (silenced: boolean) => void;
+    const promise = new Promise<boolean>(resolve => { resolvePromise = resolve; });
+    const entry: PendingAuditionStop = {
+      key,
+      leaseId: request.leaseId,
+      requestId: request.requestId,
+      context: request.context,
+      onSilenced: request.onSilenced,
+      holdBeforeAck: request.holdBeforeAck,
+      promise,
+      resolve: resolvePromise,
+      finalizing: false,
+      settled: false
+    };
+    this.pendingStops.set(key, entry);
+
+    if (request.immediate || fadeSeconds <= 0) {
+      return this.finalizeEntry(entry, {
+        context: request.context,
+        closeContext: Boolean(request.closeContext)
+      });
+    }
+
+    const { remainingChunks } = this.player.beginFadeOut(request.context, fadeSeconds, key);
+    if (remainingChunks === 0) {
+      return this.finalizeEntry(entry, {
+        context: request.context,
+        closeContext: Boolean(request.closeContext)
+      });
+    }
+
+    const fadeWaitMs = Math.max(35, Math.ceil(fadeSeconds * 1000) + 15);
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined;
+      void this.finalizeEntry(entry, { context: entry.context, closeContext: false });
+    }, fadeWaitMs);
+    return entry.promise;
+  }
+
+  /**
+   * Immediately hard-stop & disconnect all fading/active audition runs (for `pagehide` / `unmount`).
+   * Escalates every pending fade and only emits ACK after silence is confirmed.
+   */
+  stopAllImmediate(context?: AudioContext, options?: { closeContext?: boolean }): Promise<boolean> {
+    const closeContext = Boolean(options?.closeContext);
+    const promises: Promise<boolean>[] = [];
+    for (const entry of [...this.pendingStops.values()]) {
+      if (!entry.settled) {
+        promises.push(this.finalizeEntry(entry, {
+          context: context ?? entry.context,
+          closeContext
+        }));
+      }
+    }
+    if (promises.length === 0) {
+      const stray = this.player.forceSilenceChunks(context);
+      if (stray.allSilenced) return Promise.resolve(true);
+      return confirmSilenceViaAudioContext(context, closeContext);
+    }
+    return Promise.all(promises).then(async results => {
+      if (!results.every(Boolean)) return false;
+      const stray = this.player.forceSilenceChunks(context);
+      if (stray.allSilenced) return true;
+      return confirmSilenceViaAudioContext(context, closeContext);
+    });
+  }
+
+  dispose(): void {
+    for (const entry of this.pendingStops.values()) {
+      if (entry.timer !== undefined) {
+        clearTimeout(entry.timer);
+        entry.timer = undefined;
+      }
+      if (!entry.settled) {
+        entry.settled = true;
+        entry.resolve(false);
+      }
+    }
+    this.pendingStops.clear();
+    this.unsubscribeSettled();
+  }
+
+  private finalizeEntry(
+    entry: PendingAuditionStop,
+    options: { context?: AudioContext; closeContext?: boolean }
+  ): Promise<boolean> {
+    if (entry.settled || entry.finalizing) return entry.promise;
+    entry.finalizing = true;
+    if (entry.timer !== undefined) {
+      clearTimeout(entry.timer);
+      entry.timer = undefined;
+    }
+
+    const ctx = options.context ?? entry.context;
+    const { allSilenced } = this.player.forceSilenceChunks(ctx, entry.key);
+
+    const complete = (silenced: boolean): void => {
+      if (entry.settled) return;
+      entry.settled = true;
+      this.pendingStops.delete(entry.key);
+      if (silenced) {
+        entry.onSilenced(entry.leaseId, entry.requestId);
+      }
+      entry.resolve(silenced);
+    };
+
+    const finishAfterSilence = (): Promise<boolean> => {
+      const hold = entry.holdBeforeAck?.();
+      if (hold) {
+        return Promise.resolve(hold).then(
+          () => { complete(true); return true; },
+          () => { complete(false); return false; }
+        );
+      }
+      complete(true);
+      return entry.promise;
+    };
+
+    if (allSilenced) {
+      return finishAfterSilence();
+    }
+
+    // Node disconnect/stop could not be confirmed synchronously; fall back to AudioContext suspend/close.
+    return confirmSilenceViaAudioContext(ctx, Boolean(options.closeContext)).then(confirmed => {
+      if (!confirmed) {
+        complete(false);
+        return false;
+      }
+      return finishAfterSilence();
+    });
   }
 }

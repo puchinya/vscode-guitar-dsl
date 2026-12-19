@@ -6,7 +6,7 @@ import ScoreSettings from './ScoreSettings.vue';
 import ProgressionPanel from './ProgressionPanel.vue';
 import PropertiesPanel from './PropertiesPanel.vue';
 import AnalysisPanel from './AnalysisPanel.vue';
-import { GuitarPhysAuditionPlayer, type GuitarPhysEventInput } from './runtime/guitarPhysAudio';
+import { AuditionStopCoordinator, GuitarPhysAuditionPlayer, type GuitarPhysEventInput } from './runtime/guitarPhysAudio';
 import { loadGuitarPhysWasmModule } from './runtime/guitarPhysWasm';
 
 const props = withDefaults(defineProps<{ snapshot: InspectorSnapshot; showHeading?: boolean; playbackOwner?: 'vscode' | 'web' }>(), { showHeading: true, playbackOwner: 'web' });
@@ -42,8 +42,8 @@ let pendingLeaseId = '';
 let activeLeaseId = '';
 let activeRequestId = '';
 let pendingResume: Promise<boolean> = Promise.resolve(false);
-const pendingStopTimers = new Map<string, { timer: number; leaseId: string; requestId: string }>();
 const auditionPlayer = new GuitarPhysAuditionPlayer();
+const auditionStopCoordinator = new AuditionStopCoordinator(auditionPlayer);
 const audioContextConstructor = (): typeof AudioContext | undefined => {
   const browserWindow = window as Window & {
     AudioContext?: typeof AudioContext;
@@ -88,47 +88,46 @@ function prepareAudioFromGesture(): Promise<boolean> {
   }
 }
 
-function flushPendingStopAcknowledgements(): void {
-  for (const [key, entry] of pendingStopTimers) {
-    window.clearTimeout(entry.timer);
-    pendingStopTimers.delete(key);
-    sendAudioAcknowledgement('progressionAudioStopped', entry.leaseId, entry.requestId);
-  }
-}
-
-function stopLocalAudio(status = audioLabels.value.audioStopped ?? '', immediate = false): void {
+function stopLocalAudio(
+  status = audioLabels.value.audioStopped ?? '',
+  immediate = false,
+  closeContext = false
+): Promise<boolean> {
   const leaseId = activeLeaseId || pendingLeaseId;
   const requestId = activeLeaseId ? activeRequestId : pendingRequestId;
-  const needsFadeOut = auditionPlayer.stop(audioContext, immediate ? 0 : 0.02);
   activeLeaseId = '';
   activeRequestId = '';
   pendingLeaseId = '';
   pendingRequestId = '';
   pendingResume = Promise.resolve(false);
   setAudioState('idle', status);
-  if (!leaseId || !requestId) return;
-  const stopKey = `${leaseId}:${requestId}`;
-  if (pendingStopTimers.has(stopKey)) {
-    if (immediate) flushPendingStopAcknowledgements();
-    return;
+  const stopCurrent = leaseId && requestId
+    ? auditionStopCoordinator.stop({
+      leaseId,
+      requestId,
+      context: audioContext,
+      fadeSeconds: 0.02,
+      immediate,
+      closeContext,
+      onSilenced: (ackedLeaseId, ackedRequestId) => {
+        sendAudioAcknowledgement('progressionAudioStopped', ackedLeaseId, ackedRequestId);
+      }
+    })
+    : Promise.resolve(true);
+  if (immediate) {
+    return Promise.all([
+      stopCurrent,
+      auditionStopCoordinator.stopAllImmediate(audioContext, { closeContext })
+    ]).then(([currentOk, allOk]) => currentOk && allOk);
   }
-  const finishStop = (): void => {
-    pendingStopTimers.delete(stopKey);
-    sendAudioAcknowledgement('progressionAudioStopped', leaseId, requestId);
-  };
-  if (needsFadeOut && !immediate) {
-    const timer = window.setTimeout(finishStop, 35);
-    pendingStopTimers.set(stopKey, { timer, leaseId, requestId });
-    return;
-  }
-  finishStop();
+  return stopCurrent;
 }
 
 function failAudioStart(leaseId: string, requestId: string): void {
   const matchesPending = pendingRequestId === requestId && (!pendingLeaseId || pendingLeaseId === leaseId);
   const matchesActive = activeLeaseId === leaseId && activeRequestId === requestId;
   if (matchesPending || matchesActive) {
-    auditionPlayer.stop(audioContext, 0);
+    auditionPlayer.forceSilenceChunks(audioContext, AuditionStopCoordinator.runKey(leaseId, requestId));
     activeLeaseId = '';
     activeRequestId = '';
     pendingLeaseId = '';
@@ -198,9 +197,10 @@ async function startAudioMessage(message: Record<string, unknown>): Promise<void
       Number(playback.durationSeconds) || 0.5,
       multiplier,
       () => {
-        if (activeLeaseId === leaseId && activeRequestId === requestId) stopLocalAudio();
+        if (activeLeaseId === leaseId && activeRequestId === requestId) void stopLocalAudio();
       },
-      { tuning: playback.tuning, capo: playback.capo }
+      { tuning: playback.tuning, capo: playback.capo },
+      AuditionStopCoordinator.runKey(leaseId, requestId)
     );
     setAudioState('playing', audioLabels.value.audioPlaying ?? '');
     sendAudioAcknowledgement('progressionAudioStarted', leaseId, requestId);
@@ -216,8 +216,22 @@ function handleAudioMessage(event: Event): void {
   if (message.command === 'progressionAudioStart') {
     void startAudioMessage(message);
   } else if (message.command === 'progressionAudioStop') {
-    if ((message.leaseId === activeLeaseId && message.requestId === activeRequestId)
-      || (message.leaseId === pendingLeaseId && message.requestId === pendingRequestId)) stopLocalAudio();
+    const leaseId = typeof message.leaseId === 'string' ? message.leaseId : '';
+    const requestId = typeof message.requestId === 'string' ? message.requestId : '';
+    if ((leaseId === activeLeaseId && requestId === activeRequestId)
+      || (leaseId === pendingLeaseId && requestId === pendingRequestId)) {
+      void stopLocalAudio();
+    } else if (leaseId && requestId && auditionStopCoordinator.hasPending(leaseId, requestId)) {
+      void auditionStopCoordinator.stop({
+        leaseId,
+        requestId,
+        context: audioContext,
+        fadeSeconds: 0.02,
+        onSilenced: (ackedLeaseId, ackedRequestId) => {
+          sendAudioAcknowledgement('progressionAudioStopped', ackedLeaseId, ackedRequestId);
+        }
+      });
+    }
   } else if (message.command === 'progressionAudioError' && message.requestId === pendingRequestId) {
     pendingLeaseId = '';
     pendingRequestId = '';
@@ -249,8 +263,7 @@ function handleProgressionAction(command: string, payload?: Record<string, unkno
 
 function onPageHide(): void {
   if (props.playbackOwner === 'vscode') {
-    stopLocalAudio(audioLabels.value.audioStopped ?? '', true);
-    flushPendingStopAcknowledgements();
+    void stopLocalAudio(audioLabels.value.audioStopped ?? '', true);
   }
 }
 
@@ -262,12 +275,17 @@ if (props.playbackOwner === 'vscode') {
 onBeforeUnmount(() => {
   propertiesPanel.value?.discardDrafts?.();
   if (props.playbackOwner === 'vscode') {
-    stopLocalAudio(audioLabels.value.audioStopped ?? '', true);
-    flushPendingStopAcknowledgements();
-    auditionPlayer.dispose(audioContext);
+    const contextToClose = audioContext;
+    const stopping = stopLocalAudio(audioLabels.value.audioStopped ?? '', true, true);
     window.removeEventListener('guitardsl-vscode-host-message', handleAudioMessage);
     window.removeEventListener('pagehide', onPageHide);
-    void audioContext?.close();
+    void stopping.finally(() => {
+      auditionStopCoordinator.dispose();
+      auditionPlayer.dispose(contextToClose);
+      if (contextToClose && contextToClose.state !== 'closed') {
+        void contextToClose.close().catch(() => {});
+      }
+    });
   }
 });
 
