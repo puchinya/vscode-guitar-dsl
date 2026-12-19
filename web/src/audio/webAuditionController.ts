@@ -240,10 +240,15 @@ export class WebAuditionController {
   }
 
   stopAllImmediate(options?: { closeContext?: boolean }): Promise<boolean> {
-    if (!this.stopCoordinator.hasAnyPending() && !this.activeRun && !this.player.hasLiveUnconfirmedChunks()) {
-      return Promise.resolve(true);
+    const active = this.activeRun;
+    const stopActive = active ? this.stop(active.leaseId, active.requestId, true) : Promise.resolve(true);
+    if (!this.stopCoordinator.hasAnyPending() && !this.player.hasLiveUnconfirmedChunks()) {
+      return stopActive;
     }
-    return this.stopCoordinator.stopAllImmediate(this.audioContext, options);
+    return Promise.all([
+      stopActive,
+      this.stopCoordinator.stopAllImmediate(this.audioContext, options)
+    ]).then(([activeOk, restOk]) => activeOk && restOk);
   }
 
   dispose(): void {
