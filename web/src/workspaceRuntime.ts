@@ -22,13 +22,7 @@ import { planProgressionEdit, type ProgressionEditOperation } from '@guitardsl/c
 import { buildPreviewModel, buildProgressionAuditionPlaybackData } from '@guitardsl/ui/previewHtml';
 import { ProgressionAudioLeaseCoordinator, type ProgressionAudioStartMessage } from '@guitardsl/ui/progressionAudioLease';
 import { LearningAudioHost, isLearningAudioRequest } from '@guitardsl/ui/learningAudioHost';
-import {
-  AuditionStopCoordinator,
-  GuitarPhysAuditionPlayer,
-  ensureReusableAuditionContext,
-  type GuitarPhysEventInput
-} from '@guitardsl/ui/vue/runtime/guitarPhysAudio';
-import { loadGuitarPhysWasmModule } from '@guitardsl/ui/vue/runtime/guitarPhysWasm';
+import { WebAuditionController } from './audio/webAuditionController';
 import type { InspectorTabId, PreviewPreferences } from '@guitardsl/ui/vue/model/protocol';
 import type { PageOrientation, PageSize } from '@guitardsl/pdf';
 import type { DocumentIdentity, DocumentSnapshot, StorageKind } from '@guitardsl/document';
@@ -711,9 +705,7 @@ function suspendWorkspaceForBfcache(): void {
   previewFrameRestorePending = true;
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
-  if (auditionStopCoordinator.hasAnyPending()) {
-    void auditionStopCoordinator.stopAllImmediate(auditionAudioContext);
-  }
+  void webAudition.stopAllImmediate();
   if (progressionAudioLease.activeLeaseId) {
     void stopCandidateAudition().then(() => {
       if (pageCacheSuspended && !reloadPreparationActive) void requestPreviewAudioLock('bfcache');
@@ -920,12 +912,31 @@ if (import.meta.env.DEV) {
   });
 }
 const scoreFrame = app.querySelector<HTMLIFrameElement>('#score-frame')!;
-interface ActiveWebAudioRun {
-  leaseId: string;
-  requestId: string;
-}
-const auditionPlayer = new GuitarPhysAuditionPlayer();
-const auditionStopCoordinator = new AuditionStopCoordinator(auditionPlayer);
+let progressionAudioLease: ProgressionAudioLeaseCoordinator;
+const webAudition = new WebAuditionController({
+  getActiveLeaseId: () => progressionAudioLease.activeLeaseId,
+  acknowledge: message => progressionAudioLease.acknowledge(message),
+  isImmediateStopForced: () => pageCacheSuspended || runtimeDisposed,
+  getHoldAcknowledgement: leaseId => (window as Window & {
+    __guitarDslHoldInspectorAudioStopAcknowledgement?: (activeLeaseId: string) => Promise<void> | undefined;
+  }).__guitarDslHoldInspectorAudioStopAcknowledgement?.(leaseId),
+  onPlaying: requestId => {
+    state.audioStatus = strings().audioPlaying;
+    finishPlaybackStartLog(requestId, 'success');
+    renderInspector();
+  },
+  onStopped: renderImmediately => {
+    state.audioStatus = strings().audioStopped;
+    state.audioCandidateId = undefined;
+    if (renderImmediately) renderInspector();
+  },
+  onUnavailable: (requestId, logFailure) => {
+    state.audioStatus = strings().audioUnavailable;
+    state.audioCandidateId = undefined;
+    renderInspector();
+    if (logFailure) finishPlaybackStartLog(requestId, 'failure', 'unknown');
+  }
+});
 let webSynthWasmBytesPromise: Promise<ArrayBuffer> | undefined;
 function loadWebSynthWasmBytes(): Promise<ArrayBuffer> {
   if (!webSynthWasmBytesPromise) {
@@ -941,7 +952,6 @@ function loadWebSynthWasmBytes(): Promise<ArrayBuffer> {
   }
   return webSynthWasmBytesPromise;
 }
-const audioResumePromises = new Map<string, Promise<boolean>>();
 const playbackStartLogContexts = new Map<string, { context: LogOperationContext; startedAt: number }>();
 let inspectorGeneration = 0;
 let inspectorSessionKey = '';
@@ -954,11 +964,6 @@ let inspectorTransitionIntent = 0;
 let inspectorPropertyError: { tabKey: string; revision: number; id: string; message: string } | undefined;
 let inspectorAnalysisCache: { tabKey: string; revision: number; source: string; result: ReturnType<typeof buildScoreAnalysis> } | undefined;
 const inspectorSurfaceEpoch = crypto.randomUUID();
-let auditionAudioContext: AudioContext | undefined;
-let auditionMasterGain: GainNode | undefined;
-let activeWebAudioRun: ActiveWebAudioRun | undefined;
-let auditionCompletionTimer = 0;
-let progressionAudioLease: ProgressionAudioLeaseCoordinator;
 let progressionSessionGeneration = 0;
 
 function activePreviewFrameIdentity(): PreviewDocumentIdentity | undefined {
@@ -999,15 +1004,15 @@ progressionAudioLease = new ProgressionAudioLeaseCoordinator({
   startInspector: message => isLearningAudioRequest(message.requestId)
     ? Promise.resolve((window.dispatchEvent(new CustomEvent('guitardsl-learning-audio-message', { detail: {
       type: 'audio.start', id: message.candidateId, token: message.requestId.slice(9), leaseId: message.leaseId, requestId: message.requestId
-    } })), true)) : startWebAuditionAudio(message),
+    } })), true)) : webAudition.start(message),
   stopInspector: (leaseId, requestId) => {
     if (isLearningAudioRequest(requestId)) return learningAudio.stop(leaseId, requestId);
-    stopWebAuditionAudio(leaseId, requestId);
+    void webAudition.stop(leaseId, requestId);
     return Promise.resolve(true);
   },
   reportStartError: requestId => {
     if (isLearningAudioRequest(requestId)) return;
-    audioResumePromises.delete(requestId);
+    webAudition.clearResumePromise(requestId);
     state.audioStatus = strings().audioUnavailable;
     state.audioCandidateId = undefined;
     renderInspector();
@@ -3085,176 +3090,7 @@ function actionButton(label: string, callback: () => void): HTMLButtonElement {
 }
 
 function prepareWebAudioFromGesture(requestId: string): Promise<boolean> {
-  const AudioContextConstructor = window.AudioContext;
-  if (!AudioContextConstructor) {
-    const unavailable = Promise.resolve(false);
-    audioResumePromises.set(requestId, unavailable);
-    return unavailable;
-  }
-  try {
-    const ensured = ensureReusableAuditionContext(
-      auditionAudioContext,
-      auditionMasterGain,
-      AudioContextConstructor,
-      auditionPlayer,
-      auditionStopCoordinator
-    );
-    if (!ensured.ok || !ensured.context || !ensured.masterGain) {
-      const unavailable = Promise.resolve(false);
-      audioResumePromises.set(requestId, unavailable);
-      return unavailable;
-    }
-    auditionAudioContext = ensured.context;
-    auditionMasterGain = ensured.masterGain;
-    const targetContext = auditionAudioContext;
-    const resume = Promise.all([
-      targetContext.resume().then(() => targetContext.state === 'running').catch(() => false),
-      loadGuitarPhysWasmModule().then(() => true, () => false)
-    ]).then(([running, wasmReady]) => running && wasmReady);
-    audioResumePromises.set(requestId, resume);
-    return resume;
-  } catch {
-    const unavailable = Promise.resolve(false);
-    audioResumePromises.set(requestId, unavailable);
-    return unavailable;
-  }
-}
-
-function stopWebAuditionAudio(leaseId: string, requestId: string, immediate = false): Promise<boolean> {
-  const forceImmediate = immediate || pageCacheSuspended || runtimeDisposed;
-  const holdAcknowledgement = (window as Window & {
-    __guitarDslHoldInspectorAudioStopAcknowledgement?: (activeLeaseId: string) => Promise<void> | undefined;
-  }).__guitarDslHoldInspectorAudioStopAcknowledgement;
-  const onSilenced = (ackedLeaseId: string, ackedRequestId: string): void => {
-    audioResumePromises.delete(ackedRequestId);
-    progressionAudioLease.acknowledge({
-      command: 'progressionAudioStopped',
-      leaseId: ackedLeaseId,
-      requestId: ackedRequestId
-    });
-    renderInspector();
-  };
-  const run = activeWebAudioRun;
-  if (run?.leaseId === leaseId && run.requestId === requestId) {
-    if (auditionCompletionTimer) window.clearTimeout(auditionCompletionTimer);
-    auditionCompletionTimer = 0;
-    activeWebAudioRun = undefined;
-    state.audioStatus = strings().audioStopped;
-    state.audioCandidateId = undefined;
-  }
-  if (run?.leaseId === leaseId && run.requestId === requestId
-    || auditionStopCoordinator.isTrackedRun(leaseId, requestId)) {
-    return auditionStopCoordinator.stop({
-      leaseId,
-      requestId,
-      context: auditionAudioContext,
-      fadeSeconds: 0.02,
-      immediate: forceImmediate,
-      holdBeforeAck: holdAcknowledgement ? () => holdAcknowledgement(leaseId) : undefined,
-      onSilenced
-    });
-  }
-  // Never-started run (e.g., stopped before player.start()) or already confirmed silenced:
-  // still route through AuditionStopCoordinator so any untracked live chunks are verified before ACK.
-  return auditionStopCoordinator.stop({
-    leaseId,
-    requestId,
-    context: auditionAudioContext,
-    fadeSeconds: 0,
-    immediate: true,
-    onSilenced: (ackedLeaseId, ackedRequestId) => {
-      audioResumePromises.delete(ackedRequestId);
-      progressionAudioLease.acknowledge({
-        command: 'progressionAudioStopped',
-        leaseId: ackedLeaseId,
-        requestId: ackedRequestId
-      });
-      window.setTimeout(() => renderInspector(), 0);
-    }
-  });
-}
-
-async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Promise<boolean> {
-  const resume = audioResumePromises.get(message.requestId);
-  // Firefox (including headless/OS audio without an output device) can leave resume()
-  // unresolved. Bound startup so the audio lease fails closed instead of staying in
-  // the "Starting" state indefinitely while Preview is locked.
-  let resumeTimer: ReturnType<typeof setTimeout> | undefined;
-  const ready = resume ? await Promise.race([
-    resume,
-    new Promise<false>(resolve => {
-      resumeTimer = window.setTimeout(() => resolve(false), 2000);
-    })
-  ]) : false;
-  if (resumeTimer !== undefined) window.clearTimeout(resumeTimer);
-  const context = auditionAudioContext;
-  if (!ready || !context || !auditionMasterGain || context.state !== 'running'
-    || progressionAudioLease.activeLeaseId !== message.leaseId
-    || auditionStopCoordinator.hasUnconfirmedRuns()
-    || !auditionPlayer.isContextReusable(context)) {
-    audioResumePromises.delete(message.requestId);
-    state.audioStatus = strings().audioUnavailable;
-    state.audioCandidateId = undefined;
-    renderInspector();
-    progressionAudioLease.acknowledge({ command: 'progressionAudioFailed', leaseId: message.leaseId, requestId: message.requestId });
-    finishPlaybackStartLog(message.requestId, 'failure', 'unknown');
-    return false;
-  }
-  const run: ActiveWebAudioRun = { leaseId: message.leaseId, requestId: message.requestId };
-  activeWebAudioRun = run;
-  const speed = message.speed / 100;
-  try {
-    const wasmModule = await loadGuitarPhysWasmModule();
-    if (activeWebAudioRun !== run || context.state !== 'running'
-      || progressionAudioLease.activeLeaseId !== message.leaseId
-      || auditionStopCoordinator.hasUnconfirmedRuns()
-      || !auditionPlayer.isContextReusable(context)) {
-      return false;
-    }
-    const events: GuitarPhysEventInput[] = message.playback.events.filter(event => {
-      if (!event) return false;
-      if (event.kind === 'rhythmBrush' || event.kind === 'rhythmMute') return true;
-      return Array.isArray(event.midiNotes) && event.midiNotes.length > 0;
-    });
-    auditionStopCoordinator.registerActiveRun(message.leaseId, message.requestId, context);
-    auditionPlayer.start(
-      context,
-      auditionMasterGain,
-      wasmModule,
-      events,
-      message.playback.durationSeconds,
-      speed,
-      () => { void stopWebAuditionAudio(message.leaseId, message.requestId); },
-      { tuning: message.playback.tuning, capo: message.playback.capo },
-      AuditionStopCoordinator.runKey(message.leaseId, message.requestId)
-    );
-  } catch {
-    activeWebAudioRun = undefined;
-    state.audioStatus = strings().audioUnavailable;
-    state.audioCandidateId = undefined;
-    renderInspector();
-    await auditionStopCoordinator.handleStartFailure({
-      leaseId: message.leaseId,
-      requestId: message.requestId,
-      context,
-      onSilenced: (ackedLeaseId, ackedRequestId) => {
-        audioResumePromises.delete(ackedRequestId);
-        progressionAudioLease.acknowledge({
-          command: 'progressionAudioFailed',
-          leaseId: ackedLeaseId,
-          requestId: ackedRequestId
-        });
-        finishPlaybackStartLog(ackedRequestId, 'failure', 'unknown');
-      }
-    });
-    return false;
-  }
-  audioResumePromises.delete(message.requestId);
-  state.audioStatus = strings().audioPlaying;
-  progressionAudioLease.acknowledge({ command: 'progressionAudioStarted', leaseId: message.leaseId, requestId: message.requestId });
-  finishPlaybackStartLog(message.requestId, 'success');
-  renderInspector();
-  return true;
+  return webAudition.prepareFromGesture(requestId);
 }
 
 function finishPlaybackStartLog(requestId: string, outcome: 'success' | 'failure', code?: SafeErrorCode): void {
@@ -8523,21 +8359,12 @@ function disposeWorkspaceRuntime(): void {
   window.clearTimeout(appDataSyncTimer);
   window.clearTimeout(layoutSaveTimer);
   window.clearTimeout(previewTimer);
-  const audioContextToClose = auditionAudioContext;
-  void auditionStopCoordinator.stopAllImmediate(audioContextToClose, { closeContext: true }).finally(() => {
-    auditionStopCoordinator.dispose();
-    auditionPlayer.dispose(audioContextToClose);
-    if (audioContextToClose && audioContextToClose.state !== 'closed') {
-      void audioContextToClose.close().catch(() => {});
-    }
-  });
-  window.clearTimeout(auditionCompletionTimer);
+  webAudition.dispose();
   window.clearTimeout(previewFrameReadyCheckTimer);
   clearPreviewDeliveryWatchdog();
   appDataSyncTimer = 0;
   layoutSaveTimer = 0;
   previewTimer = 0;
-  auditionCompletionTimer = 0;
   previewFrameReadyCheckTimer = 0;
   previewFrameReadyIdentity = undefined;
   previewFrameReadyAttemptId = undefined;
