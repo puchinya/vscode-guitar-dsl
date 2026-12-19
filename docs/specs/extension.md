@@ -119,6 +119,7 @@
 | `guitardsl.transcribeAudio` | `GuitarDSL: Transcribe Local Audio (Experimental)` | コマンドパレット | - |
 | `guitardsl.applyStrummingPattern` | `GuitarDSL: Change Accompaniment Pattern (Strumming / Arpeggio)` | コマンドパレット、セクション見出し行の CodeLens | - |
 | `guitardsl.openHelp` | `GuitarDSL: Open Help` | コマンドパレット、サイドバー | - |
+| `guitardsl.openTutorial` | `GuitarDSL: Open Tutorial` | コマンドパレット | - |
 | `guitardsl.openLearningCenter` | `GuitarDSL: Open Learning Center` | コマンドパレット、プレビュー内ツールバー、サイドバー | - |
 | `guitardsl.newDocumentFromTemplate` | `GuitarDSL: New from Template` | コマンドパレット、サイドバー | - |
 | `guitardsl.openSample` | `GuitarDSL: Open Sample` | コマンドパレット、サイドバー | - |
@@ -394,6 +395,9 @@ GuitarDSL 共通 Inspector（§4D）を明示的に開く。対象は現在ア�
 
 ### 3.28 `guitardsl.openLearningCenter`
 §9 の学習センターを開く。繰り返し実行した場合は既存パネルを表示する。GuitarDSL 文書は不要で、既存の文書を変更しない。
+
+### 3.29 `guitardsl.openTutorial`
+既存の Learning Center パネルでチュートリアルを開く。文書は自動作成しない。
 
 ## 4. プレビュー機能仕様 (Webview Preview Specification)
 
@@ -1174,3 +1178,7 @@ VS Code 標準の Agent / Chat が GuitarDSL の言語仕様と既存の決定�
 Issue #216 adds a reusable Learning Center to the VS Code extension. The Preview help control opens the Learning Center, while `guitardsl.openHelp` continues to open the packaged Markdown Help. The command opens a single reusable webview with local catalog navigation, bilingual search, topic breadcrumbs and back/forward history. Recent topic IDs are stored in extension global state. The packaged Markdown Help command remains available. Opening an example creates an independent untitled GuitarDSL document. Scores and playback use the shared renderer and playback controller. Learning content is supplied through the reviewed learning catalog and remains available offline.
 
 The page supports keyboard navigation, accessible names, focus restoration and the VS Code theme. Missing content is indicated without inventing reference text. Existing editor documents and Inspector state remain unchanged.
+
+### Interactive tutorials (Issue #217)
+
+The Learning Center opens tutorials in its existing webview through `guitardsl.openTutorial`. Courses, lessons and steps use stable catalog IDs. The native text editor remains available. Starting an exercise creates an independent untitled GuitarDSL document. Checking evaluates only the currently selected bound document at its current version. Opening a solution never binds it. Navigation does not complete a lesson. Finish requires the last step and all required exercises passed. Progress is stored in extension global state. Reset requires confirmation and never deletes documents. Failed saves retain the last confirmed state and can be retried.

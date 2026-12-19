@@ -81,6 +81,7 @@ export interface WorkspaceViewSnapshot {
   viewMode: WorkspaceViewMode;
   explorerOpen: boolean;
   inspectorOpen: boolean;
+  rightDockVisible: boolean;
   problemsOpen: boolean;
   bottomToolWindow: 'problems' | 'developerLog';
   showDeveloperLog: boolean;
@@ -96,9 +97,7 @@ export interface WorkspaceViewSnapshot {
   welcomeActive: boolean;
   welcomeSuppressed: boolean;
   rightDockPane: 'inspector' | 'tutorial';
-  tutorialStepIndex: number;
-  tutorialChordOnlyCompleted: boolean;
-  tutorialMelodyCompleted: boolean;
+  tutorial?: import('@guitardsl/ui/tutorial/protocol').TutorialSnapshot;
   aboutOpen: boolean;
   localFiles: readonly WorkspaceFileSnapshot[];
   driveFiles: readonly WorkspaceFileSnapshot[];
@@ -146,8 +145,9 @@ export type WorkspaceCommand =
   | { type: 'welcome.open' }
   | { type: 'welcome.close' }
   | { type: 'welcome.set-suppressed'; suppressed: boolean }
-  | { type: 'tutorial.open' }
-  | { type: 'tutorial.navigate'; action: 'next' | 'previous' | 'restart' | 'finish' }
+  | { type: 'tutorial.open'; lessonId?: string }
+  | { type: 'tutorial.action'; action: import('@guitardsl/ui/tutorial/protocol').TutorialAction }
+  | { type: 'tutorial.example'; action: 'copy'|'open'|'snippet'; id: string }
   | { type: 'about.open' }
   | { type: 'about.close' }
   | { type: 'layout.reset' }
@@ -172,7 +172,7 @@ export type WorkspaceCommand =
   | { type: 'menu.open'; menu: 'file' | 'edit' | 'view' | 'help' | 'drive' | 'drive-root' | 'settings' | 'explorer' | 'inspector' }
   | { type: 'menu.close' }
   | { type: 'menu.activate'; itemId: string }
-  | { type: 'learning.open' }
+  | { type: 'learning.open'; topicId?: string }
   | { type: 'learning.open-example'; id: string }
   | { type: 'learning.audio'; action: import('@guitardsl/ui/learningAudioHost').LearningAudioAction }
   | { type: 'help.open' }

@@ -1,4 +1,7 @@
 import { getLearningCatalog } from '@guitardsl/learning';
+import * as tutorialCore from '@guitardsl/core/index';
+import { TutorialController, type TutorialAction } from '@guitardsl/ui/tutorial/protocol';
+import { ExerciseBindings, type BoundDocument } from '@guitardsl/ui/tutorial/bindings';
 import { parseGuitarDsl, type ParsedScore } from '@guitardsl/core/compiler';
 import { buildScoreAnalysis } from '@guitardsl/core/scoreAnalysis';
 import { buildScoreProperties, planScorePropertyEdit, SCORE_PROPERTY_DEFINITIONS, type ScorePropertyEditRequest } from '@guitardsl/core/scoreProperties';
@@ -101,9 +104,6 @@ interface AppState {
   activeView: ActiveView;
   welcomeSuppressed: boolean;
   rightDockPane: 'inspector' | 'tutorial';
-  tutorialStepIndex: number;
-  tutorialChordOnlyCompleted: boolean;
-  tutorialMelodyCompleted: boolean;
   aboutOpen: boolean;
   previewGeneration: number;
   splitRatio: number;
@@ -375,7 +375,7 @@ const state: AppState = {
   locale: navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en', theme: 'system', pageSize: 'A4',
     orientation: 'portrait', expandPageBreakRepeats: true, storageReady: false,
     welcomeOpen: false, activeView: 'document', welcomeSuppressed: false,
-    rightDockPane: 'inspector', tutorialStepIndex: 0, tutorialChordOnlyCompleted: false, tutorialMelodyCompleted: false, aboutOpen: false,
+    rightDockPane: 'inspector', aboutOpen: false,
     previewGeneration: 0,
     progressionBars: 4, progressionOperation: 'append', progressionAuditionMode: 'bars', progressionSide: 'B', progressionSpeed: 100,
     previewPreferences: DEFAULT_PREVIEW_PREFERENCES,
@@ -1466,13 +1466,13 @@ function workspaceSnapshot(): Readonly<WorkspaceViewSnapshot> {
     })),
     activeKey: state.activeKey, activeStorage: state.activeStorage, locale: state.locale, theme: state.theme,
     viewMode: state.viewMode, explorerOpen: state.explorerOpen, inspectorOpen: state.inspectorOpen || mobileDockOpen,
+    rightDockVisible: (workspace.clientWidth <= 680 ? mobileDockOpen : state.inspectorOpen) && !inspectorAutoHidden,
     problemsOpen: state.problemsOpen, bottomToolWindow: state.bottomToolWindow, showDeveloperLog: state.showDeveloperLog,
     explorerAutoHidden, inspectorAutoHidden,
     localExpanded, driveExpanded, explorerWidth: state.explorerWidth, inspectorWidth: state.inspectorWidth,
     problemsHeight: state.problemsHeight, splitRatio: state.splitRatio,
     welcomeOpen: state.welcomeOpen, welcomeActive: state.welcomeOpen && state.activeView === 'welcome', welcomeSuppressed: state.welcomeSuppressed,
-    rightDockPane: state.rightDockPane, tutorialStepIndex: state.tutorialStepIndex,
-    tutorialChordOnlyCompleted: state.tutorialChordOnlyCompleted, tutorialMelodyCompleted: state.tutorialMelodyCompleted,
+    rightDockPane: state.rightDockPane, tutorial: tutorialController?.snapshot(),
     aboutOpen: state.aboutOpen,
     localFiles, driveFiles, driveEntries, diagnostics, menu: workspaceMenuSnapshot,
     online: navigator.onLine, driveStatus,
@@ -6751,7 +6751,7 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
       handlePreviewMessage({ command: 'savePdf', pageSize: tab.pageSize, orientation: tab.orientation, ...identity }, postToFrame);
       return;
     }
-    if (action.command === 'preview.openHelp') { window.dispatchEvent(new Event('guitardsl-learning-open')); return; }
+    if (action.command === 'preview.openHelp') { void applyWorkspaceCommand({type:'learning.open'}); return; }
     if (action.command === 'preview.editChord' && typeof payload.key === 'string') {
       handlePreviewMessage({ command: 'editChord', key: payload.key, ...identity }, postToFrame);
       return;
@@ -7610,18 +7610,12 @@ function openEditMenu(): void {
 }
 
 function resetWorkspaceLayout(): void {
-  if (!window.confirm(strings().resetLayoutConfirm)) return;
-  state.splitRatio = 0.4; state.explorerOpen = true; state.inspectorOpen = true; state.bottomToolWindow = 'problems';
-  state.explorerWidth = 220; state.inspectorWidth = 300; state.problemsOpen = true; state.problemsHeight = 200;
-  void setWorkspaceViewMode('split', false);
-  applyWorkspaceLayout(); saveLayoutNow();
+  void applyWorkspaceCommand({type:'layout.reset'});
 }
 
 const toggleExplorer = () => { state.explorerOpen = !state.explorerOpen; applyWorkspaceLayout(); saveLayoutSoon(); };
 const toggleInspector = () => {
-  if (workspace.clientWidth <= 680) mobileDockOpen = !mobileDockOpen;
-  else { state.inspectorOpen = !state.inspectorOpen; saveLayoutNow(); }
-  applyWorkspaceLayout();
+  void applyWorkspaceCommand({type:'panel.toggle',panel:'inspector'});
 };
 const toggleProblems = () => {
   if (state.problemsOpen && state.bottomToolWindow === 'problems') state.problemsOpen = false;
@@ -7657,7 +7651,7 @@ function openViewMenu(): void {
     { label: t.scoreView, checked: state.viewMode === 'score', run: () => setWorkspaceViewMode('score') },
     { separator: true, label: '', run: () => {} },
     { label: t.toggleExplorer, checked: state.explorerOpen, run: () => toggleExplorer() },
-    { label: t.toggleInspector, checked: state.inspectorOpen || mobileDockOpen, run: () => toggleInspector() },
+    { label: t.toggleInspector, checked: (workspace.clientWidth <= 680 ? mobileDockOpen : state.inspectorOpen) && !inspectorAutoHidden, run: () => toggleInspector() },
     { label: t.problems, checked: state.problemsOpen, run: () => toggleProblems() },
     { separator: true, label: '', run: () => {} },
     { label: `${t.resetLayout}…`, run: resetWorkspaceLayout }
@@ -7672,7 +7666,7 @@ function openHelpMenu(): void {
     { label: t.menuWelcome, run: showWelcome },
     { label: t.menuTutorial, run: openTutorial },
     { label: t.menuProductIntro, href: __PRODUCT_INTRO_URL__ },
-    { label: state.locale === 'ja' ? '学習センター' : 'Learning Center', run: () => { window.dispatchEvent(new Event('guitardsl-learning-open')); } },
+    { label: state.locale === 'ja' ? '学習センター' : 'Learning Center', run: () => { void applyWorkspaceCommand({type:'learning.open'}); } },
     { label: t.help, run: openHelp },
     { label: t.menuSource, href: 'https://github.com/puchinya/vscode-guitar-dsl' },
     { label: '', separator: true },
@@ -7736,38 +7730,49 @@ async function setWelcomeSuppressed(suppressed: boolean): Promise<void> {
   }
 }
 
-interface TutorialProgressPreference {
-  version: 1;
-  stepIndex: number;
-  chordOnlyCompleted: boolean;
-  melodyCompleted: boolean;
+let tutorialController: TutorialController | undefined;
+const tutorialCatalog = getLearningCatalog();
+function boundTab(tab: OpenTab): BoundDocument {
+  return { object: tab, identity: tabKey(tab), generation: workspaceOperationGeneration, revision: tab.revision, source: tab.source };
 }
-
-async function navigateTutorial(action: 'next' | 'previous' | 'restart' | 'finish'): Promise<void> {
-  const progress: TutorialProgressPreference = {
-    version: 1, stepIndex: state.tutorialStepIndex,
-    chordOnlyCompleted: state.tutorialChordOnlyCompleted,
-    melodyCompleted: state.tutorialMelodyCompleted
-  };
-  if (action === 'restart') {
-    progress.stepIndex = 0;
-    progress.chordOnlyCompleted = false;
-    progress.melodyCompleted = false;
-  } else if (action === 'previous') progress.stepIndex = Math.max(0, progress.stepIndex - 1);
-  else if (action === 'next') progress.stepIndex = Math.min(9, progress.stepIndex + 1);
-  else {
-    if (progress.stepIndex === 5) progress.chordOnlyCompleted = true;
-    if (progress.stepIndex === 9) progress.melodyCompleted = true;
-  }
-  try {
-    await indexedDb.setValue('settings', 'web-tutorial-v1', progress);
-    state.tutorialStepIndex = progress.stepIndex;
-    state.tutorialChordOnlyCompleted = progress.chordOnlyCompleted;
-    state.tutorialMelodyCompleted = progress.melodyCompleted;
-    publishWorkspaceSnapshot();
-  } catch {
-    showMessage(strings().tutorialStorageError, 'error');
-  }
+const tutorialBindings = new ExerciseBindings(tutorialCatalog, tutorialCore,
+  () => { const tab = activeTab(); return tab && state.activeView === 'document' ? boundTab(tab) : undefined; },
+  doc => state.tabs.some(tab => tab === doc.object && tabKey(tab) === doc.identity)
+    && doc.generation === workspaceOperationGeneration);
+function createTutorialController(): TutorialController {
+  return new TutorialController(tutorialCatalog, {
+    read: () => indexedDb.getValue('settings', 'web-tutorial-v2'),
+    readLegacy: () => indexedDb.getValue('settings', 'web-tutorial-v1'),
+    persist: p => indexedDb.setValue('settings', 'web-tutorial-v2', p),
+    async start(lessonId, stepId, exampleId) {
+      const example = tutorialCatalog.examples.find(e => e.id === exampleId);
+      if (!example) return;
+      const generation = workspaceOperationGeneration, selection = workspaceViewSelectionSequence;
+      const current = () => workspaceOperationIsCurrent(generation);
+      const row = await indexedDb.createLocal('Exercise ' + exampleId + '.guitardsl', example.source);
+      if (!current() || selection !== workspaceViewSelectionSequence) {
+        if (current()) showMessage(state.locale === 'ja' ? '作成した演習文書を保持しました。' : 'The created exercise document was kept.', 'warning');
+        return;
+      }
+      const tab = await openDocument(row, row.source, undefined, true, current);
+      if (!tab || !current() || activeTab() !== tab) return;
+      return tutorialBindings.bind(lessonId, stepId, boundTab(tab));
+    },
+    binding: (l,s) => tutorialBindings.get(l,s),
+    check: (l,s,t,r) => tutorialBindings.check(l,s,t,r),
+    clear: l => tutorialBindings.clear(l),
+    async related(id) { await applyWorkspaceCommand({type:'learning.open',topicId:id}); },
+    publish: () => publishWorkspaceSnapshot()
+  });
+}
+async function tutorialExample(action: 'copy'|'open'|'snippet', id: string): Promise<void> {
+  if (action === 'open') { await openLearningExample(id); return; }
+  const s = tutorialController?.snapshot();
+  const step = tutorialCatalog.lessons.find(l => l.id === s?.lessonId)?.steps.find(x => x.id === id);
+  const source = action === 'snippet' ? step?.snippet : tutorialCatalog.examples.find(e => e.id === id)?.source;
+  if (source === undefined) return;
+  try { await navigator.clipboard.writeText(source); }
+  catch { showMessage(state.locale === 'ja' ? 'コピーできませんでした。' : 'Copy failed.', 'error'); }
 }
 
 function openDriveHeaderMenu(): void {
@@ -7846,10 +7851,9 @@ function openInspectorMenu(): void {
   const t = strings();
   showWorkspaceMenu(menu, rect.left, rect.bottom + 3, [
     { label: t.closeInspector, run: () => {
-      if (workspace.clientWidth <= 680) mobileDockOpen = false;
-      else { state.inspectorOpen = false; saveLayoutNow(); }
-      applyWorkspaceLayout();
-      app.querySelector<HTMLButtonElement>('#toggle-inspector')!.focus();
+      void Promise.resolve(applyWorkspaceCommand({type:'panel.set-open',panel:'inspector',open:false})).then(() => {
+        app.querySelector<HTMLButtonElement>('#toggle-inspector')!.focus();
+      });
     } },
     { label: t.resetInspectorWidth, run: () => {
       state.inspectorWidth = 300;
@@ -7865,9 +7869,9 @@ document.addEventListener('keydown', event => {
     || workspace.clientWidth > 680 || !mobileDockOpen) return;
   if (document.querySelector<HTMLDialogElement>('dialog[open]')) return;
   event.preventDefault();
-  mobileDockOpen = false;
-  applyWorkspaceLayout();
-  app.querySelector<HTMLButtonElement>(state.rightDockPane === 'tutorial' ? '#toggle-tutorial' : '#toggle-inspector')?.focus();
+  void Promise.resolve(applyWorkspaceCommand({type:'panel.set-open',panel:'inspector',open:false})).then(() => {
+    app.querySelector<HTMLButtonElement>(state.rightDockPane === 'tutorial' ? '#toggle-tutorial' : '#toggle-inspector')?.focus();
+  });
 }, runtimeListenerOptions);
 app.addEventListener('keydown', event => {
   if (event.key === 'F2' && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -7928,14 +7932,8 @@ async function loadAuxiliaryPreferences(): Promise<void> {
   if (welcome && typeof welcome === 'object' && typeof (welcome as { suppressOnStartup?: unknown }).suppressOnStartup === 'boolean') {
     state.welcomeSuppressed = (welcome as { suppressOnStartup: boolean }).suppressOnStartup;
   }
-  const tutorial = await indexedDb.getValue<unknown>('settings', 'web-tutorial-v1').catch(() => undefined);
-  if (!tutorial || typeof tutorial !== 'object') return;
-  const saved = tutorial as Partial<TutorialProgressPreference>;
-  if (saved.version !== 1 || !Number.isInteger(saved.stepIndex) || saved.stepIndex! < 0 || saved.stepIndex! > 9
-    || typeof saved.chordOnlyCompleted !== 'boolean' || typeof saved.melodyCompleted !== 'boolean') return;
-  state.tutorialStepIndex = saved.stepIndex!;
-  state.tutorialChordOnlyCompleted = saved.chordOnlyCompleted;
-  state.tutorialMelodyCompleted = saved.melodyCompleted;
+  tutorialController = createTutorialController();
+  await tutorialController.initialize();
 }
 
 async function init(): Promise<void> {
@@ -7962,6 +7960,7 @@ async function init(): Promise<void> {
   logger.emit({ event: 'workspace.operation.result', level: 'INFO', operation: 'workspace.start', outcome: 'success', durationMs: Math.min(3_600_000, Date.now() - startedAt), correlationId });
 }
 
+let learningTransitionSequence = 0;
 function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> {
   if (runtimeDisposed) return;
   if (command.type === 'learning.audio' && command.action.type === 'audio.ack'
@@ -7970,6 +7969,33 @@ function applyWorkspaceCommand(command: WorkspaceCommand): void | Promise<void> 
   if (command.type === 'pwa.update') return pwaRuntime.applyUpdate();
   if (command.type === 'preview.safe-reload') return reloadFailedPreviewSafely();
   if (reloadPreparationActive || pageCacheSuspended) return;
+  if (command.type === 'tutorial.action') {
+    const release = learningAudio.beginTransition();
+    return Promise.resolve().then(async () => {
+      if (!await learningAudio.dispose()) {
+        showMessage(state.locale === 'ja' ? '再生を停止できませんでした。' : 'Could not stop playback.', 'error');
+        await tutorialController?.dispatch({type:'requestSnapshot'});
+        return;
+      }
+      await trackWorkspaceOperation(() => dispatchWorkspaceCommand(command));
+    }).finally(release);
+  }
+  const leavingTutorial = command.type === 'learning.open' || command.type === 'tutorial.open' || command.type === 'layout.reset' || state.rightDockPane === 'tutorial' && (
+    command.type === 'panel.select-right' && (command.pane !== 'tutorial' || command.mode === 'toggle')
+    || command.type === 'panel.toggle' && command.panel === 'inspector'
+    || command.type === 'panel.set-open' && command.panel === 'inspector' && !command.open);
+  if (leavingTutorial) {
+    const release = learningAudio.beginTransition();
+    const sequence = ++learningTransitionSequence;
+    const selection = workspaceViewSelectionSequence;
+    const generation = workspaceOperationGeneration;
+    return learningAudio.dispose().then(ok => {
+      if (sequence !== learningTransitionSequence || selection !== workspaceViewSelectionSequence
+        || !workspaceOperationIsCurrent(generation) || reloadPreparationActive) return;
+      if (ok) return trackWorkspaceOperation(() => dispatchWorkspaceCommand(command));
+      showMessage(state.locale === 'ja' ? '再生を停止できませんでした。' : 'Could not stop playback.', 'error');
+    }).finally(release);
+  }
   return trackWorkspaceOperation(() => dispatchWorkspaceCommand(command));
 }
 
@@ -8067,8 +8093,16 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       }
       return;
     case 'welcome.set-suppressed': return setWelcomeSuppressed(command.suppressed);
-    case 'tutorial.open': return openTutorial();
-    case 'tutorial.navigate': return navigateTutorial(command.action);
+    case 'tutorial.open': {
+      openTutorial();
+      if (command.lessonId && tutorialController) {
+        const s = tutorialController.snapshot();
+        return tutorialController.dispatch({type:'selectLesson',targetLessonId:command.lessonId,revision:s.revision,lessonId:s.lessonId,stepId:s.stepId});
+      }
+      return;
+    }
+    case 'tutorial.action': return tutorialController?.dispatch(command.action);
+    case 'tutorial.example': return tutorialExample(command.action, command.id);
     case 'about.open': state.aboutOpen = true; publishWorkspaceSnapshot(); return;
     case 'about.close': state.aboutOpen = false; publishWorkspaceSnapshot(); return;
     case 'layout.reset': {
@@ -8123,7 +8157,7 @@ function dispatchWorkspaceCommand(command: WorkspaceCommand): void | Promise<voi
       } catch (error) { showMessage(shortError(error), 'error'); }
       return;
     }
-    case 'learning.open': window.dispatchEvent(new Event('guitardsl-learning-open')); return;
+    case 'learning.open': window.dispatchEvent(new CustomEvent('guitardsl-learning-open',{detail:command.topicId})); return;
     case 'learning.open-example': return openLearningExample(command.id);
     case 'learning.audio': return learningAudio.handle(command.action);
     case 'help.open': return openHelp();
@@ -8431,6 +8465,7 @@ window.addEventListener('offline', () => {
 function disposeWorkspaceRuntime(): void {
   if (runtimeDisposed) return;
   runtimeDisposed = true;
+  tutorialController?.dispose();
   workspaceModeTransitionSequence += 1;
   cancelPreviewRevealFrame();
   pendingPreviewRender = undefined;

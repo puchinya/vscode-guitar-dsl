@@ -429,3 +429,7 @@ The Developer Log view uses the existing bottom panel width and a compact filter
 ## Learning Center (Issue #216)
 
 The Learning Center has a section navigation, search, breadcrumb and content area. On narrow screens navigation stacks above the content. Search results link directly to their topic, lesson or sample. The content area presents related material and applicable example actions. Returning from the page restores focus to the invoking control.
+
+## Tutorial interaction (Issue #217)
+
+The shared tutorial surface provides course and lesson selection, objectives, step instructions, examples, exercise controls and progress. Controls are keyboard accessible in narrow and wide layouts. Hint and solution disclosure are temporary. Playback is exclusive with other learning surfaces and stops before switching.

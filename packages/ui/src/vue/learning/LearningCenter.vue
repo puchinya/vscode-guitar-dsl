@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import { getLearningCatalog, searchLearning, type ReadonlyDeep, type LearningTopic } from '@guitardsl/learning';
+import { getLearningCatalog, isLearningSolution, searchLearning, type ReadonlyDeep, type LearningTopic } from '@guitardsl/learning';
 import { chapterTitle, homeRoute, parseLearningRoute, recentRoutes, routeFromHash, routeKey, searchChapters, type LearningRoute } from './navigation';
 import { safeMarkdown } from './markdown';
 import LearningExample from './LearningExample.vue';
-import { useLearningAudio } from './useLearningAudio';
+import { learningAudioFor } from './learningAudioScope';
 import type { LearningAudioAction } from '../../learningAudioHost';
 
 const props = defineProps<{ locale: 'ja' | 'en'; initialRecent?: unknown; browserHistory?: boolean; initialRoute?: string }>();
 const emit = defineEmits<{ action: [action: { type: 'copy' | 'open' | 'recent' | 'tutorial' | 'help' | 'close'; id?: string; routes?: string[] } | LearningAudioAction] }>();
-const audio = useLearningAudio(() => props.locale, action => emit('action', action));
+const audio = learningAudioFor('center');
 const { playingId, failed: audioFailed } = audio;
 async function leaveCenter(type: 'close' | 'help' | 'tutorial' | 'open', id?: string) {
   if (!await audio.cancel()) return;
@@ -106,11 +106,11 @@ function moveBrowserFocus(event: KeyboardEvent) {
   (next ?? (event.shiftKey ? targets.at(-1) : targets[0]))?.focus();
 }
 function setRoute(r: LearningRoute) {
-  void audio.cancel();
   route.value = r; query.value = ''; visit(r); void focusHeading();
 }
-function navigate(r: LearningRoute) {
+async function navigate(r: LearningRoute) {
   if (routeKey(r) === routeKey(route.value)) { query.value = ''; void focusHeading(); return; }
+  if (!await audio.cancel()) return;
   history.value = [...history.value.slice(0, position.value + 1), r];
   position.value++;
   if (props.browserHistory) {
@@ -119,16 +119,24 @@ function navigate(r: LearningRoute) {
   }
   setRoute(r);
 }
-function onPop() {
+async function onPop() {
   if (!props.browserHistory) return;
   const r = routeFromHash(window.location.hash);
   if (!r) { emit('action', { type: 'close' }); return; }
+  if (routeKey(r) === routeKey(route.value)) return;
+  if (!await audio.cancel()) {
+    const index = window.history.state?.guitardslLearning?.index;
+    if (Number.isSafeInteger(index) && index !== position.value) window.history.go(position.value - index);
+    else window.history.replaceState(window.history.state, '', href(route.value));
+    return;
+  }
   if (!restoreBrowserEntry()) beginBrowserHistory(r);
   setRoute(r);
 }
-function move(delta: number) {
+async function move(delta: number) {
   const next = position.value + delta;
   if (next < 0 || next >= history.value.length) return;
+  if (!await audio.cancel()) return;
   if (props.browserHistory) { window.history.go(delta); return; }
   position.value = next; setRoute(history.value[next]!);
 }
@@ -162,9 +170,9 @@ const parentTopics = computed(() => {
 });
 const chapterTopics = computed(() => catalog.topics.filter(x => x.pageId === 'language'
   && x.specRefs.some(s => s.source === 'syntax' && s.section === chapter.value)));
-const chapterExamples = computed(() => catalog.examples.filter(x => x.specRefs.some(s => s.source === 'syntax' && s.section === chapter.value)));
-const relatedExamples = computed(() => catalog.examples.filter(x => (topic.value && catalog.topicExamples[topic.value.id]?.includes(x.id))
-  || (lesson.value?.steps.some(s => s.exampleIds.includes(x.id)) ?? false)));
+const chapterExamples = computed(() => catalog.examples.filter(x => !isLearningSolution(x.id) && x.specRefs.some(s => s.source === 'syntax' && s.section === chapter.value)));
+const relatedExamples = computed(() => catalog.examples.filter(x => !isLearningSolution(x.id) && ((topic.value && catalog.topicExamples[topic.value.id]?.includes(x.id))
+  || (lesson.value?.steps.some(s => s.exampleIds.includes(x.id)) ?? false))));
 const relatedLessons = computed(() => catalog.lessons.filter(x => topic.value && catalog.topicLessons[topic.value.id]?.includes(x.id)));
 const sectionTopics = computed(() => catalog.topics.filter(x => section.value === 'guide'
   ? ['about','features','commands','settings'].includes(x.pageId)
@@ -237,8 +245,11 @@ function link(kind: LearningRoute['kind'], id: string): LearningRoute { return {
             <ul><li v-for="item in sectionTopics" :key="item.id"><a :href="href(link('topic', item.id))" @click.prevent="navigate(link('topic', item.id))">{{ item.title[locale] }}</a></li></ul>
           </template>
           <template v-if="section === 'tutorials' || section === 'quick-start'">
-            <ul><li v-for="item in catalog.lessons" :key="item.id"><a :href="href(link('lesson', item.id))" @click.prevent="navigate(link('lesson', item.id))">{{ item.title[locale] }}</a></li></ul>
-            <button v-if="browserHistory" type="button" @click="leaveCenter('tutorial')">{{ t('チュートリアルを開く', 'Open tutorial') }}</button>
+            <section v-for="course in catalog.courses" :key="course.id">
+              <h2>{{ course.title[locale] }}</h2>
+              <ul><li v-for="item in catalog.lessons.filter(l=>course.lessonIds.includes(l.id))" :key="item.id"><a :href="href(link('lesson', item.id))" @click.prevent="navigate(link('lesson', item.id))">{{ item.title[locale] }}</a></li></ul>
+            </section>
+            <button type="button" @click="leaveCenter('tutorial')">{{ t('チュートリアルを開く', 'Open tutorial') }}</button>
           </template>
           <ul v-if="section === 'samples'"><li v-for="item in catalog.samples" :key="item.id"><a :href="href(link('sample', item.id))" @click.prevent="navigate(link('sample', item.id))">{{ item.title[locale] }}</a></li></ul>
           <template v-if="section === 'recent'">
@@ -248,6 +259,7 @@ function link(kind: LearningRoute['kind'], id: string): LearningRoute { return {
           <article v-if="topic" class="learning-markdown" v-html="bodyHtml"></article>
           <template v-if="lesson">
             <p>{{ lesson.description[locale] }}</p>
+            <button type="button" @click="leaveCenter('tutorial', lesson.id)">{{ t('開始・再開','Start or resume lesson') }}</button>
             <section v-for="step in lesson.steps" :key="step.id">
               <h2>{{ step.title[locale] }}</h2><div class="learning-markdown" v-html="safeMarkdown(step.body[locale])"></div>
             </section>

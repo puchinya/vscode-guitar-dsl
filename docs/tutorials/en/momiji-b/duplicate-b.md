@@ -1,0 +1,1 @@
+Use Explorer to duplicate version A into B, or create a new file and copy the source into it. Keep version A under its existing name and edit only version B. This tutorial never duplicates or edits a file for you.

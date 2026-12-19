@@ -35,7 +35,7 @@ The schema version is `1`. Unknown versions and fields fail validation. The cata
 ```text
 Course:  id, title, description, level, lessonIds
 Lesson:  id, title, description, objectives, minutes, specRefs, topicIds, steps
-Step:    id, title, exampleIds, optional exercise
+Step:    id, title, exampleIds, optional snippetPath, optional exercise
 Exercise: starterExampleId, solutionExampleId, hint, explanation, checks
 Example: id, title, description, sourcePath, specRefs,
          expectedDiagnostics, render, playback
@@ -55,7 +55,9 @@ Every source path is repository-relative, normalized, and contained in the check
 
 Normal examples have no expected diagnostics. Diagnostic examples must match the exact multiset of parser diagnostic code and severity and cannot render or play. Playback examples must also render and have no diagnostics. Content validation uses `packages/core` APIs; do not add a second parser or renderer.
 
-Exercise checks are a non-empty AND-list of the supported `measure-count` and `rhythm-directions` kinds. Measure indexes are zero-based. Both starter and solution must parse without diagnostics; the solution must satisfy every check and the starter must fail at least one. Never add executable JavaScript, arbitrary expressions, or user-controlled property paths as checks.
+Exercise checks are a non-empty AND-list. Supported kinds are `measure-count`, `rhythm-directions`, `score-property`, `chord-sequence`, `rhythm-lengths`, `melody-sequence`, `tab-sequence` and `play-order`. The existing rhythm-directions measure index is zero-based. New measure fields are one-based. Fractions contain safe integer `n` and `d` with a positive denominator. The shared evaluator compares parsed Core values and exact ordered arrays, with pitch groups and TAB positions normalized within an event. Both starter and solution must parse without diagnostics. The solution must satisfy every check and the starter must fail at least one. Arbitrary code, expressions and property paths are unsupported.
+
+An optional `snippetPath` points to a `.txt` file under `docs/tutorials/fixtures/`. Snippets are displayed and copied without parsing or playback. Complete scores use normal examples.
 
 Samples must reference an example and include rights metadata. The five existing VSIX-curated samples retain their current files and opening behavior. Unverified attribution or licensing must be raised for review rather than replaced with invented metadata.
 

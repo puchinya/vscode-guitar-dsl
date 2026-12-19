@@ -12811,6 +12811,86 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
     assert.strictEqual(await matchesWorkbenchSnapshot(initial), true, 'tabs, groups, width, visibility, theme, Preview, and focus return to their initial state');
   });
 
+  test('Issue #217 tutorial binds an independent native editor and preserves documents on reset', async function () {
+    this.timeout(120000);
+    await withWorkbenchSnapshotRestored(async () => {
+      const original = await vscode.workspace.openTextDocument({language:'guitardsl',content:'title: Original\n\n| C |'});
+      await showAndFocus(original);
+      const originalVersion=original.version;
+      const waitFor = async (expression:string) => {
+        for (let i=0;i<100;i++) {
+          try { if (await evaluateLearningWebview<boolean>(expression)) return true; } catch { /* Panel is loading. */ }
+          await settle(50);
+        }
+        return false;
+      };
+      const click = async (label:string) => evaluateLearningWebview<void>(
+        `(() => {const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===${JSON.stringify(label)}); if(!b) throw Error('Button missing'); b.click();})()`);
+      const persistence = require('../../extension').tutorialPersistenceProbe as { beforeWrite?: () => Promise<void> };
+      try {
+        await vscode.commands.executeCommand('guitardsl.openTutorial');
+        assert.ok(await waitFor("!!document.querySelector('.tutorial-panel')"));
+        if (process.env.GUITARDSL_E2E_CAPTURE_217 === '1') {
+          const config=vscode.workspace.getConfiguration('workbench');
+          const originalTheme=config.get<string>('colorTheme');
+          try {
+            for (const [theme,width,name] of [['Default Light Modern',1440,'light'],['Default Dark Modern',1440,'dark'],['Default Dark Modern',800,'narrow']] as const) {
+              await config.update('colorTheme',theme,vscode.ConfigurationTarget.Global);
+              await settle(800);
+              await captureWorkbenchScreenshot('vscode-tutorial-en-'+name+'.png',217,width);
+            }
+          } finally { await config.update('colorTheme',originalTheme,vscode.ConfigurationTarget.Global); }
+        }
+        await click('Start exercise');
+        for (let i=0;i<100 && (!vscode.window.activeTextEditor?.document.isUntitled || vscode.window.activeTextEditor.document===original);i++) await settle(50);
+        const doc=vscode.window.activeTextEditor?.document;
+        assert.ok(doc && doc !== original && doc.isUntitled);
+        assert.strictEqual(original.version,originalVersion);
+        const solution=await fs.readFile(path.resolve(__dirname, '../../../docs/tutorials/fixtures/stroke-basics-solution.guitardsl'),'utf8');
+        const edit=new vscode.WorkspaceEdit();
+        edit.replace(doc.uri,new vscode.Range(doc.positionAt(0),doc.positionAt(doc.getText().length)),solution);
+        assert.ok(await vscode.workspace.applyEdit(edit));
+        assert.ok(await waitFor("!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Check')?.disabled"));
+        let started=false, rejectWrite!: (error: Error)=>void, releaseWrite!: ()=>void;
+        persistence.beforeWrite=()=>new Promise<void>((resolve,reject)=>{started=true; rejectWrite=reject; releaseWrite=resolve;});
+        await click('Check');
+        for (let i=0;i<100 && !started;i++) await settle(50);
+        assert.ok(started);
+        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]')"));
+        await showAndFocus(original);
+        assert.ok(await waitFor("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Check')?.disabled === true"));
+        rejectWrite(Error('test write failure'));
+        assert.ok(await waitFor("!!document.querySelector('.tutorial-panel [role=alert]')"));
+        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]')"));
+        await showAndFocus(doc);
+        assert.ok(await waitFor("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Check')?.disabled === false"));
+        started=false;
+        await click('Retry');
+        for (let i=0;i<100 && !started;i++) await settle(50);
+        assert.ok(started);
+        const change=new vscode.WorkspaceEdit();
+        change.insert(doc.uri, new vscode.Position(0,0), '\n');
+        assert.ok(await vscode.workspace.applyEdit(change));
+        await showAndFocus(original);
+        releaseWrite();
+        persistence.beforeWrite=undefined;
+        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]') && !Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Finish')?.disabled"));
+        await showAndFocus(doc);
+        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]')"));
+        const restore=new vscode.WorkspaceEdit();
+        restore.delete(doc.uri,new vscode.Range(new vscode.Position(0,0),new vscode.Position(1,0)));
+        assert.ok(await vscode.workspace.applyEdit(restore));
+        await click('Reset lesson'); await click('Confirm');
+        assert.strictEqual(doc.getText(),solution);
+        assert.strictEqual(original.version,originalVersion);
+      } finally {
+        persistence.beforeWrite=undefined;
+        const panel=vscode.window.tabGroups.all.flatMap(g=>g.tabs).find(t=>t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('guitardsl.learningCenter'));
+        if(panel) await vscode.window.tabGroups.close(panel,true);
+      }
+    });
+  });
+
   test('Issue #216 Learning Center opens without modifying documents', async function () {
     this.timeout(120000);
     await withWorkbenchSnapshotRestored(async () => {

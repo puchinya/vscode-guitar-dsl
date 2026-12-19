@@ -11,7 +11,7 @@ const initialSnapshot: Readonly<WorkspaceViewSnapshot> = Object.freeze({
   ready: false,
   tabs: [], activeKey: null, activeStorage: 'local', locale: 'en', theme: 'system', viewMode: 'split',
   welcomeOpen: false, welcomeActive: false, welcomeSuppressed: false,
-  rightDockPane: 'inspector', tutorialStepIndex: 0, tutorialChordOnlyCompleted: false, tutorialMelodyCompleted: false,
+  rightDockPane: 'inspector', rightDockVisible: false,
   bottomToolWindow: 'problems', showDeveloperLog: Boolean(import.meta.env?.DEV),
   aboutOpen: false,
   explorerOpen: true, inspectorOpen: true, problemsOpen: true, explorerAutoHidden: false, inspectorAutoHidden: false,

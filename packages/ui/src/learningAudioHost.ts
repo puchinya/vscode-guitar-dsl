@@ -16,6 +16,7 @@ export const isLearningAudioRequest = (id: string | undefined): boolean => Boole
 /** Shares the host's Preview/Inspector lease. A new intent invalidates pending starts immediately. */
 export class LearningAudioHost {
   private generation = 0;
+  private transitions = 0;
   constructor(private readonly lease: ProgressionAudioLeaseCoordinator,
     private readonly send: (message: LearningAudioMessage) => Promise<boolean>) {}
 
@@ -27,8 +28,18 @@ export class LearningAudioHost {
     return true;
   }
 
+  /** Hold the request gate across every asynchronous part of a view transition. */
+  beginTransition(): () => void {
+    this.transitions++;
+    let released = false;
+    return () => { if (!released) { released = true; this.transitions--; } };
+  }
+
   async handle(action: LearningAudioAction): Promise<void> {
     if (action.type === 'audio.ack') { this.lease.acknowledge(action.message); return; }
+    if (action.type === 'audio.request' && this.transitions) {
+      await this.send({ type: 'audio.error', token: action.token }); return;
+    }
     const generation = ++this.generation;
     if (action.type === 'audio.cancel') {
       if (isLearningAudioRequest(this.lease.activeRequestId)) await this.lease.stop();

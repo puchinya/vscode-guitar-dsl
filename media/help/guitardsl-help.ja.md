@@ -52,6 +52,8 @@
 
 ## 機能
 
+**GuitarDSL: チュートリアルを開く** は Learning Center のチュートリアルを開きます。演習開始時に新しい無題文書を作成します。判定は選択中の結合済み文書を使います。進捗はローカル保存され、リセットで楽譜は削除されません。
+
 ### GuitarDSL サイドバー
 
 アクティビティバーの **GuitarDSL** アイコンを押すと、**はじめに** ビューが開きます。ファイルを開く前から使えます。上部の対象行にはアクティブな GuitarDSL ファイルだけを表示し、別の開いているファイルへ自動で切り替えません。
@@ -638,6 +640,7 @@ GuitarDSL は楽譜を描画する拡張機能で、演奏（再生）は行い�
 | GuitarDSL: ローカル音源から採譜（実験的） | `guitardsl.transcribeAudio` |
 | GuitarDSL: 伴奏パターンを変更（ストローク／アルペジオ） | `guitardsl.applyStrummingPattern` |
 | GuitarDSL: ヘルプを開く | `guitardsl.openHelp` |
+| GuitarDSL: チュートリアルを開く | `guitardsl.openTutorial` |
 | GuitarDSL: 学習センターを開く | `guitardsl.openLearningCenter` |
 | GuitarDSL: テンプレートから新規作成 | `guitardsl.newDocumentFromTemplate` |
 | GuitarDSL: サンプルを開く | `guitardsl.openSample` |

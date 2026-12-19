@@ -2,6 +2,8 @@
 <!-- help-sources: extension:3 -->
 <!-- learn-id: features-overview -->
 
+**GuitarDSL: チュートリアルを開く** は Learning Center のチュートリアルを開きます。演習開始時に新しい無題文書を作成します。判定は選択中の結合済み文書を使います。進捗はローカル保存され、リセットで楽譜は削除されません。
+
 ### GuitarDSL サイドバー
 <!-- help-sources: extension:3 extension:4C -->
 <!-- learn-id: features-sidebar -->

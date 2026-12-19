@@ -11,6 +11,7 @@
   "command.editCapo.title": "GuitarDSL: カポ / 弾きやすさを編集",
   "command.transcribeAudio.title": "GuitarDSL: ローカル音源から採譜（実験的）",
   "command.applyStrummingPattern.title": "GuitarDSL: 伴奏パターンを変更（ストローク／アルペジオ）",
+  "command.openTutorial.title": "GuitarDSL: チュートリアルを開く",
   "command.openLearningCenter.title": "GuitarDSL: 学習センターを開く",
   "command.openHelp.title": "GuitarDSL: ヘルプを開く",
   "command.newDocumentFromTemplate.title": "GuitarDSL: テンプレートから新規作成",

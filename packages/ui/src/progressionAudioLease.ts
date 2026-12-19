@@ -205,6 +205,10 @@ export class ProgressionAudioLeaseCoordinator {
     if (stopped === true && this.active === lease) this.finish(lease);
     // On timeout keep the lease and the Preview lock. Unlocking without a local
     // stop acknowledgement could allow two Webviews to produce sound together.
+    if (stopped === undefined && this.active === lease && lease.state === 'stopping') {
+      lease.state = stateBeforeStop;
+      lease.stateBeforeStopping = undefined;
+    }
     return this.active !== lease;
   }
 

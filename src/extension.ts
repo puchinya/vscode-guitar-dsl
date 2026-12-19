@@ -22,6 +22,7 @@ import { planVisualEdit } from './visualEditing/planners';
 import { StrummingCodeLensProvider, StrummingCodeLensTarget, promptAndApplyStrummingPattern, APPLY_STRUMMING_PATTERN_COMMAND } from './strummingCodeLens';
 import { OPEN_HELP_COMMAND, openGuitarDslHelp } from './help';
 import { OPEN_LEARNING_COMMAND, registerLearningCenter, type LearningAudioBridge } from './learningCenter';
+export { tutorialPersistenceProbe } from './learningCenter';
 import { isLearningAudioRequest } from '@guitardsl/ui/learningAudioHost';
 import { NEW_FROM_TEMPLATE_COMMAND, OPEN_SAMPLE_COMMAND, newDocumentFromTemplate, openSample } from './onboarding';
 import { registerGuitarDslSidebar } from './sidebar';

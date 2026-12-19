@@ -746,4 +746,16 @@ test('Learning Center opens a bundled score after an offline reload', async ({ p
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
   await page.getByRole('searchbox').fill('ストローク');
   await expect(page.locator('.learning-content li a').first()).toBeVisible();
+  await page.getByRole('button', { name:'Close', exact:true }).click();
+  await page.locator('#menu-help-trigger').click();
+  await page.getByRole('menuitem', { name:'Tutorial', exact:true }).click();
+  await expect(page.getByRole('heading', { name:'Read the Stroke Markers' })).toBeVisible();
+  await page.getByRole('button', { name:'Start exercise' }).click();
+  await expect(page.getByRole('button', { name:'Check', exact:true })).toBeEnabled();
+  await page.reload();
+  await expect(page.locator('#app')).not.toHaveAttribute('aria-busy', 'true');
+  if (!await page.getByRole('heading', { name:'Read the Stroke Markers' }).isVisible()) {
+    await page.locator('#toggle-tutorial').click();
+  }
+  await expect(page.getByRole('button', { name:'Check', exact:true })).toBeDisabled();
 });

@@ -104,5 +104,5 @@ export function useLearningAudio(locale: () => 'ja' | 'en', send: (action: Learn
     window.removeEventListener('pagehide', cancel);
     document.removeEventListener('visibilitychange', onVisibility);
   });
-  return { playingId, failed, request, cancel };
+  return { playingId, failed, request, cancel, isBusy: () => Boolean(pending || active) };
 }

@@ -659,3 +659,11 @@
 - **local verification (macOS arm64 / Node 26.7.0)**: `npm run compile`、`npm run build:web`、`npm run vscode:prepublish`、`npx @vscode/vsce ls`、Help/AI/legal checks、`validate-docs --issue 189` は PASS。新規Lease順序/Ready回復E2Eは Chromium/WebKit 4/4 PASS。`npm run test:web` は unit PASS、Playwright 324/326。残る2件は Issue #178 snackbar timing と、Preview編集後の一時statusをWebKit並列実行で取り逃すケースで、後者は単独1/1 PASS。`npm test` は Extension E2E 130 passing / 6 pending / 1 failure (Issue #162 crossfade coordinates) で終了し、同テストの単独診断は1/1 PASS。完全なローカルsuiteはこれらの時間依存失敗により未完了だが、新規/既存の Issue #189 browser regressions は両engineでPASS。全コマンドと結果は [live evidence](evidence/issue-189/live-check.md)。
 - **history**: 実測で従来 `srcdoc` の各再描画が iframe history entry を増やし、1回の Back では前の `about:srcdoc` に戻って top-level URL が残った。固定 bootstrap による document replacement 後は Back が直前の外部 page、Forward が app に戻り、編集済み DSL を保持する。navigation type は `back_forward`、beforeunload dialog 0、`Session History Item Has Been Marked Skippable` warning 0。警告単独ではなく確認済みの履歴回帰を最小修正した。
 - **Cloudflare 手順書**: [設定・運用手順](../agents/cloudflare.md) は PR #201 の既存 owner を更新。重複文書・ルール作成はしていない。本番紹介サイトの明示 custom domain は今回の API 一覧に存在せず、既存の production release 手順に従う。
+
+## Issue #217: Interactive tutorials
+
+- 共通カタログから演習付きレッスンと紅葉 A/B の全10ステップを表示する。旧コピー断片5種と完成譜を教材として保持する。
+- Web / VS Code は共通の採点、進捗 reducer、文書 binding、Tutorial UI を使用する。演習は明示的に作成した現行文書のみを判定し、保存成功後に進捗を公開する。
+- v1 の Web 進捗を v2 に移行し、VS Code は globalState に v2 を保存する。文書 binding、ヒント、解答開示、音声は再起動時に復元しない。
+- 音声は各ホストで単一の lease を共有する。画面移動は停止確認を待ち、失敗時は画面を維持する。
+- 画面証拠は [Issue #217 evidence](evidence/issue-217/README.md) に記録する。実機の音声出力、スクリーンリーダー、Windows / Linux の手動確認は未実施。

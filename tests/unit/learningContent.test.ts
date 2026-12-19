@@ -1,4 +1,5 @@
 import * as assert from 'assert';
+import * as core from '../../packages/core/src/index';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -30,7 +31,7 @@ function lessonStepById(source: any, lessonId: string, stepId: string) {
 describe('Shared learning content foundation (Issue #215)', () => {
   it('builds localized Help topics and resolves catalog links from authored sources', async () => {
     const lib = await load();
-    const { catalog, errors } = lib.buildLearningCatalog(ROOT);
+    const { catalog, errors } = lib.buildLearningCatalog(ROOT, core);
     assert.deepStrictEqual(errors, []);
     assert.ok(catalog);
     const source = readJson('docs/learning/catalog.json');
@@ -99,7 +100,7 @@ describe('Shared learning content foundation (Issue #215)', () => {
     try {
       for (const relativePath of [
         'docs/help', 'docs/specs', 'docs/learning', 'docs/tutorials', 'samples',
-        'packages/core', 'packages/learning/src', 'package.json', 'package.nls.json', 'package.nls.ja.json',
+        'packages/core', 'packages/learning/src', 'packages/ui/src/tutorial', 'package.json', 'package.nls.json', 'package.nls.ja.json',
         'scripts/help-sync-lib.mjs', 'scripts/learning-sync-lib.mjs', 'scripts/generate-learning.mjs', 'scripts/check-learning-sync.mjs'
       ]) copy(relativePath);
 
@@ -288,10 +289,10 @@ describe('Shared learning content foundation (Issue #215)', () => {
       const strokeExampleIds = [strokeStep.exercise.starterExampleId, strokeStep.exercise.solutionExampleId];
       const strokeScores = new Map(strokeExampleIds.map((id: string) => {
         const example = source.examples.find((entry: any) => entry.id === id);
-        return [id, core.parseGuitarDsl(fs.readFileSync(path.join(tempRoot, example.sourcePath), 'utf8'))];
+        return [id, { source: fs.readFileSync(path.join(tempRoot, example.sourcePath), 'utf8'), score: core.parseGuitarDsl(fs.readFileSync(path.join(tempRoot, example.sourcePath), 'utf8')) }];
       }));
       const strokeOnlyErrors: string[] = [];
-      tempLib.verifyExercises({ lessons: [{ ...strokeLesson, steps: [strokeStep] }] }, strokeScores, strokeOnlyErrors);
+      tempLib.verifyExercises({ lessons: [{ ...strokeLesson, steps: [strokeStep] }] }, strokeScores, core, strokeOnlyErrors);
       assert.deepStrictEqual(strokeOnlyErrors, [], 'the targeted stroke exercise passes independently of the added lesson');
 
       const apiPath = path.join(tempRoot, 'packages/learning/src/index.ts');
@@ -349,34 +350,34 @@ describe('Shared learning content foundation (Issue #215)', () => {
   it('rejects unknown schema fields, incomplete localization, invalid IDs, and unsupported exercise checks', async () => {
     const lib = await load();
     const source = readJson('docs/learning/catalog.json');
-    assert.deepStrictEqual(lib.validateLearningSource(source), []);
+    assert.deepStrictEqual(lib.validateLearningSource(source, core), []);
 
     const unknownVersion = structuredClone(source);
     unknownVersion.schemaVersion = 2;
-    assert.ok(lib.validateLearningSource(unknownVersion).some((error: string) => error.includes('schemaVersion')));
+    assert.ok(lib.validateLearningSource(unknownVersion, core).some((error: string) => error.includes('schemaVersion')));
 
     const unknownField = structuredClone(source);
     lessonById(unknownField, STROKE_LESSON_ID).unexpected = true;
-    assert.ok(lib.validateLearningSource(unknownField).some((error: string) => error.includes('unknown field')));
+    assert.ok(lib.validateLearningSource(unknownField, core).some((error: string) => error.includes('unknown field')));
 
     const invalidId = structuredClone(source);
     const invalidExample = invalidId.examples.find((entry: any) => entry.id === STROKE_STARTER_EXAMPLE_ID);
     assert.ok(invalidExample, `example ${STROKE_STARTER_EXAMPLE_ID} exists`);
     invalidExample.id = 'Stroke Starter';
-    assert.ok(lib.validateLearningSource(invalidId).some((error: string) => error.includes('must match')));
+    assert.ok(lib.validateLearningSource(invalidId, core).some((error: string) => error.includes('must match')));
 
     const missingTranslation = structuredClone(source);
     delete lessonById(missingTranslation, STROKE_LESSON_ID).title.ja;
-    assert.ok(lib.validateLearningSource(missingTranslation).some((error: string) => error.includes('title.ja')));
+    assert.ok(lib.validateLearningSource(missingTranslation, core).some((error: string) => error.includes('title.ja')));
 
     const badExercise = structuredClone(source);
     const { step: badExerciseStep } = lessonStepById(badExercise, STROKE_LESSON_ID, STROKE_STEP_ID);
     badExerciseStep.exercise.checks.find((check: any) => check.kind === 'rhythm-directions').directions[1] = 'left';
-    assert.ok(lib.validateLearningSource(badExercise).some((error: string) => error.includes('directions')));
+    assert.ok(lib.validateLearningSource(badExercise, core).some((error: string) => error.includes('directions')));
 
     const nullOptional = structuredClone(source);
     lessonStepById(nullOptional, STROKE_LESSON_ID, STROKE_STEP_ID).step.exercise = null;
-    assert.ok(lib.validateLearningSource(nullOptional).some((error: string) => error.includes('exercise')));
+    assert.ok(lib.validateLearningSource(nullOptional, core).some((error: string) => error.includes('exercise')));
   });
 
   it('validates every complete example with the existing core parser, renderers, and playback builder', async () => {
@@ -389,9 +390,9 @@ describe('Shared learning content foundation (Issue #215)', () => {
     assert.deepStrictEqual(errors, []);
     assert.strictEqual(scores.size, source.examples.length);
     const exerciseErrors: string[] = [];
-    lib.verifyExercises(source, scores, exerciseErrors);
+    lib.verifyExercises(source, scores, core, exerciseErrors);
     assert.deepStrictEqual(exerciseErrors, []);
-    assert.deepStrictEqual(scores.get('stroke-basics-solution').measures[0].rhythms.map((item: any) => [item.down, item.up, item.isRest]), [
+    assert.deepStrictEqual(scores.get('stroke-basics-solution').score.measures[0].rhythms.map((item: any) => [item.down, item.up, item.isRest]), [
       [true, false, false], [false, true, false], [true, false, false], [true, false, false]
     ]);
   });
@@ -407,11 +408,11 @@ describe('Shared learning content foundation (Issue #215)', () => {
     const starter = fs.readFileSync(starterPath, 'utf8');
     const runExercise = (solutionText: string, starterText = starter) => {
       const scores = new Map([
-        [exercise.starterExampleId, core.parseGuitarDsl(starterText)],
-        [exercise.solutionExampleId, core.parseGuitarDsl(solutionText)]
+        [exercise.starterExampleId, { source: starterText, score: core.parseGuitarDsl(starterText) }],
+        [exercise.solutionExampleId, { source: solutionText, score: core.parseGuitarDsl(solutionText) }]
       ]);
       const errors: string[] = [];
-      lib.verifyExercises(targetedExerciseSource, scores, errors);
+      lib.verifyExercises(targetedExerciseSource, scores, core, errors);
       return errors;
     };
     const valid = fs.readFileSync(path.join(ROOT, 'docs/tutorials/fixtures/stroke-basics-solution.guitardsl'), 'utf8');
