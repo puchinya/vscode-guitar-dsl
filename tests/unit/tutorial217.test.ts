@@ -104,11 +104,12 @@ describe('Issue #217 tutorial progress and bindings', () => {
     assert.throws(()=>sanitizeProgress({version:2},catalog));
   });
   it('requires explicit finish and all passes, with isolated resets', () => {
-    let p=initialProgress(catalog);
-    assert.strictEqual(canFinish(p,catalog.lessons[0]),false);
+    const stroke = catalog.lessons.find(lesson => lesson.id === 'stroke-basics')!;
+    let p=reduceProgress(initialProgress(catalog),catalog,{type:'selectLesson',lessonId:stroke.id})!;
+    assert.strictEqual(canFinish(p,stroke),false);
     assert.strictEqual(reduceProgress(p,catalog,{type:'finishLesson'}),undefined);
     p=reduceProgress(p,catalog,{type:'pass',stepId:'read-stroke-markers'})!;
-    assert.strictEqual(canFinish(p,catalog.lessons[0]),true);
+    assert.strictEqual(canFinish(p,stroke),true);
     assert.strictEqual(p.lessons['stroke-basics'].completed,false);
     p=reduceProgress(p,catalog,{type:'finishLesson'})!;
     p=reduceProgress(p,catalog,{type:'selectLesson',lessonId:'momiji-a'})!;
@@ -131,9 +132,9 @@ describe('Issue #217 tutorial progress and bindings', () => {
     await c.dispatch({type:'resetAll',revision:before.revision,lessonId:before.lessonId,stepId:before.stepId});
     assert.deepStrictEqual(c.snapshot().progress,before.progress);
     fail=false; await c.dispatch({type:'requestSnapshot',...c.snapshot()});
-    assert.strictEqual(c.snapshot().lessonId,'stroke-basics');
+    assert.strictEqual(c.snapshot().lessonId,initialProgress(catalog).lastLessonId);
     const restarted=new TutorialController(catalog,host);await restarted.initialize();
-    assert.strictEqual(restarted.snapshot().lessonId,'stroke-basics');
+    assert.strictEqual(restarted.snapshot().lessonId,initialProgress(catalog).lastLessonId);
     stored={version:2,broken:true}; const count=legacyReads;
     await restarted.initialize();assert.strictEqual(legacyReads,count);
     assert.strictEqual(restarted.snapshot().error,'progress-load-failed');

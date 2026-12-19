@@ -749,6 +749,7 @@ test('Learning Center opens a bundled score after an offline reload', async ({ p
   await page.getByRole('button', { name:'Close', exact:true }).click();
   await page.locator('#menu-help-trigger').click();
   await page.getByRole('menuitem', { name:'Tutorial', exact:true }).click();
+  await page.getByRole('combobox', { name:'Course', exact:true }).selectOption('rhythm-foundations');
   await expect(page.getByRole('heading', { name:'Read the Stroke Markers' })).toBeVisible();
   await page.getByRole('button', { name:'Start exercise' }).click();
   await expect(page.getByRole('button', { name:'Check', exact:true })).toBeEnabled();

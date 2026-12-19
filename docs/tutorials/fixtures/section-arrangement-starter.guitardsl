@@ -1,0 +1,13 @@
+title: Two Shorelines
+arrangement {
+  Verse(lyr=1)
+  Chorus
+  Verse(lyr=2)
+}
+[Verse]
+| C |
+mel: | e4/4 g e c |
+lyr: あ さ の ひ
+lyr: よ る の ひ
+[Chorus]
+| G |

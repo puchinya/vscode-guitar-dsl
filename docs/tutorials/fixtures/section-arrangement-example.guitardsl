@@ -1,0 +1,13 @@
+title: Three Landings
+arrangement {
+  Chorus
+  Verse(lyr=1)
+  Chorus
+}
+[Verse]
+| D |
+mel: | f#4/4 a4 f#4 d4 |
+lyr: あ さ の ひ
+lyr: よ る の ひ
+[Chorus]
+| G |
