@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { pathToFileURL } from 'url';
+import { strokeExerciseFixture } from './strokeExerciseFixture';
 
 const ROOT = path.resolve(__dirname, '../..');
 const GENERATED_METADATA_TOPIC_IDS = ['command-reference', 'settings-reference'] as const;
@@ -118,6 +119,7 @@ describe('Shared learning content foundation (Issue #215)', () => {
       const sourcePath = 'docs/tutorials/fixtures/authoring-probe.guitardsl';
       const specRefs = structuredClone(source.examples.find((entry: any) => entry.id === 'stroke-basics-solution').specRefs);
       const { lesson: strokeLesson, step: strokeStep } = lessonStepById(source, STROKE_LESSON_ID, STROKE_STEP_ID);
+      strokeStep.exercise = structuredClone(strokeExerciseFixture);
       const baselineLesson = structuredClone(strokeLesson);
       baselineLesson.id = baselineLessonId;
       baselineLesson.title = { ja: '既存演習の追加fixture', en: 'Existing Exercise Fixture' };
@@ -372,7 +374,7 @@ describe('Shared learning content foundation (Issue #215)', () => {
 
     const badExercise = structuredClone(source);
     const { step: badExerciseStep } = lessonStepById(badExercise, STROKE_LESSON_ID, STROKE_STEP_ID);
-    badExerciseStep.exercise.checks.find((check: any) => check.kind === 'rhythm-directions').directions[1] = 'left';
+    badExerciseStep.exercise = { ...strokeExerciseFixture, checks: [{ kind: 'rhythm-directions', measure: 0, directions: ['left'] }] };
     assert.ok(lib.validateLearningSource(badExercise, core).some((error: string) => error.includes('directions')));
 
     const nullOptional = structuredClone(source);
@@ -389,12 +391,26 @@ describe('Shared learning content foundation (Issue #215)', () => {
     const scores = lib.verifyExampleFiles(source, files, core, errors);
     assert.deepStrictEqual(errors, []);
     assert.strictEqual(scores.size, source.examples.length);
-    const exerciseErrors: string[] = [];
-    lib.verifyExercises(source, scores, core, exerciseErrors);
-    assert.deepStrictEqual(exerciseErrors, []);
     assert.deepStrictEqual(scores.get('stroke-basics-solution').score.measures[0].rhythms.map((item: any) => [item.down, item.up, item.isRest]), [
       [true, false, false], [false, true, false], [true, false, false], [true, false, false]
     ]);
+  });
+
+  it('publishes all twenty help lessons with practice, hint, and solution steps without grading', async () => {
+    const { getLearningCatalog } = await loadApi();
+    const catalog = getLearningCatalog();
+    const lessons = catalog.lessons.filter(lesson => !['momiji-a', 'momiji-b'].includes(lesson.id));
+    assert.strictEqual(lessons.length, 20);
+    for (const lesson of lessons) {
+      const [intro, hint, solution] = lesson.steps;
+      assert.strictEqual(lesson.steps.length, 3, lesson.id);
+      assert.ok(lesson.steps.every(step => step.exercise === undefined), lesson.id);
+      assert.ok(intro.exampleIds.includes(`${lesson.id}-starter`), lesson.id);
+      assert.strictEqual(hint.id, 'practice-hint');
+      assert.strictEqual(solution.id, 'practice-solution');
+      assert.deepStrictEqual(solution.exampleIds, [`${lesson.id}-solution`]);
+      assert.ok(hint.body.ja && hint.body.en && solution.body.ja && solution.body.en, lesson.id);
+    }
   });
 
   it('rejects ambiguous, directionless, reversed, extra-measure, and diagnostic exercise solutions', async () => {
@@ -402,8 +418,8 @@ describe('Shared learning content foundation (Issue #215)', () => {
     const core = await import('../../packages/core/src/index');
     const source = readJson('docs/learning/catalog.json');
     const { lesson: strokeLesson, step: strokeStep } = lessonStepById(source, STROKE_LESSON_ID, STROKE_STEP_ID);
-    const exercise = strokeStep.exercise;
-    const targetedExerciseSource = { lessons: [{ ...strokeLesson, steps: [strokeStep] }] };
+    const exercise = strokeExerciseFixture;
+    const targetedExerciseSource = { lessons: [{ ...strokeLesson, steps: [{ ...strokeStep, exercise }] }] };
     const starterPath = path.join(ROOT, 'docs/tutorials/fixtures/stroke-basics-starter.guitardsl');
     const starter = fs.readFileSync(starterPath, 'utf8');
     const runExercise = (solutionText: string, starterText = starter) => {

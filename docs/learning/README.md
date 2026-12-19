@@ -55,6 +55,8 @@ Every source path is repository-relative, normalized, and contained in the check
 
 Normal examples have no expected diagnostics. Diagnostic examples must match the exact multiset of parser diagnostic code and severity and cannot render or play. Playback examples must also render and have no diagnostics. Content validation uses `packages/core` APIs; do not add a second parser or renderer.
 
+For ungraded help, link the practice starter as a normal example and give the hint and complete solution their own localized steps. A learner can open an independent score from the starter and compare it with the solution. These steps omit the optional `exercise` property.
+
 Exercise checks are a non-empty AND-list. Supported kinds are `measure-count`, `rhythm-directions`, `score-property`, `chord-sequence`, `rhythm-lengths`, `melody-sequence`, `tab-sequence` and `play-order`. The existing rhythm-directions measure index is zero-based. New measure fields are one-based. Fractions contain safe integer `n` and `d` with a positive denominator. The shared evaluator compares parsed Core values and exact ordered arrays, with pitch groups and TAB positions normalized within an event. Both starter and solution must parse without diagnostics. The solution must satisfy every check and the starter must fail at least one. Arbitrary code, expressions and property paths are unsupported.
 
 An optional `snippetPath` points to a `.txt` file under `docs/tutorials/fixtures/`. Snippets are displayed and copied without parsing or playback. Complete scores use normal examples.

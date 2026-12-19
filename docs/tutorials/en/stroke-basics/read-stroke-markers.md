@@ -1,3 +1,11 @@
-The space between barlines is one measure. The `.d` suffix means a down stroke, and `.u` means an up stroke. Combine a quarter-note value such as `4` with a direction suffix to write the stroke order.
+## Syntax
 
-For the exercise, change only the second beat to an up stroke. Keep four quarter notes in the measure.
+After a rhythm value, `.d` marks a downstroke and `.u` marks an upstroke. `4.d` lasts one beat and `8.u` lasts half a beat. In 4/4, four quarter notes or eight eighth notes fill a bar.
+
+## Read the score
+
+Compare the stroke symbols and beams in the quarter-note and eighth-note examples. During playback, the eighth-note bar has more frequent attacks at the same tempo.
+
+## Editing task
+
+Make one bar of four quarter notes with the directions down, up, down, down.
