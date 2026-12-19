@@ -28,7 +28,7 @@ function escapeBootstrapAsset(value: string, closingTag: 'script' | 'style'): st
 export function createWebPreviewBootstrapHtml(nonce: string): string {
   const safeNonce = nonce.replace(/[^a-zA-Z0-9_-]/gu, '');
   const csp = [
-    "default-src 'none'", `script-src 'nonce-${safeNonce}'`, `style-src 'nonce-${safeNonce}'`,
+    "default-src 'none'", `script-src 'nonce-${safeNonce}' 'wasm-unsafe-eval'`, `style-src 'nonce-${safeNonce}'`,
     "style-src-attr 'unsafe-inline'", 'img-src data:', 'font-src data:', "connect-src 'none'",
     "media-src 'none'", "object-src 'none'", "worker-src 'none'", "base-uri 'none'", "form-action 'none'"
   ].join('; ');
@@ -50,6 +50,7 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
       window.parent.postMessage({ channel: 'guitardsl-preview', message }, '*');
     };
     window.guitarDslPostHostMessage = message => send(message);
+    window.guitarDslSynthWasmViaPostMessage = true;
     let currentSurfaceEpoch;
     const port = {
       send,
@@ -125,6 +126,13 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
       if (mount()) return;
       const message = envelope.message ?? (typeof envelope.command === 'string' ? envelope : undefined);
       if (!message || typeof message !== 'object') return;
+      if (message.command === 'synthWasmBytes' && (message.bytes instanceof ArrayBuffer || ArrayBuffer.isView(message.bytes))) {
+        const view = message.bytes instanceof ArrayBuffer
+          ? new Uint8Array(message.bytes)
+          : new Uint8Array(message.bytes.buffer, message.bytes.byteOffset, message.bytes.byteLength);
+        window.GuitarDslUI?.setGuitarPhysWasmBytes?.(view);
+        return;
+      }
       if (typeof message.command === 'string') window.dispatchEvent(new CustomEvent('guitardsl-surface-host-message', { detail: message }));
       if (message.command === 'progressionAudioLeaseState') {
         const lockIds = Array.isArray(message.workspaceLockIds) ? message.workspaceLockIds.filter(id => typeof id === 'string') : [];

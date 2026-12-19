@@ -4470,10 +4470,46 @@ async function installFakeAudio(page: Page): Promise<void> {
         else window.setTimeout(finish, delay);
       }
     }
+    class FakeBufferSource {
+      buffer: { numberOfChannels: number; length: number; sampleRate: number; duration: number; getChannelData: (index: number) => Float32Array } | null = null;
+      onended: (() => void) | null = null;
+      private readonly testId: string;
+      private started = false;
+      private stopped = false;
+      private endTimer: number | undefined;
+      constructor(private context: FakeAudioContext) { this.testId = context.nextOscillatorId(); }
+      connect(_destination?: unknown): void {}
+      disconnect(): void {}
+      private finish(): void {
+        if (this.endTimer !== undefined) { window.clearTimeout(this.endTimer); this.endTimer = undefined; }
+        if (this.started && !this.stopped) {
+          this.stopped = true;
+          reportAudioEvent('oscillator-stopped', this.testId, this.context.id);
+        }
+        this.onended?.();
+      }
+      start(when = 0, offset = 0): void {
+        if (this.started || this.stopped) return;
+        this.started = true;
+        reportAudioEvent('oscillator-started', this.testId, this.context.id);
+        const dur = Math.max(0.01, (this.buffer?.duration ?? 0.05) - offset);
+        const endDelay = Math.max(0, when - this.context.currentTime + dur) * 1000;
+        this.endTimer = window.setTimeout(() => this.finish(), endDelay);
+      }
+      stop(when = 0): void {
+        const delay = Math.max(0, when - this.context.currentTime) * 1000;
+        if (delay === 0) this.finish();
+        else {
+          if (this.endTimer !== undefined) window.clearTimeout(this.endTimer);
+          this.endTimer = window.setTimeout(() => this.finish(), delay);
+        }
+      }
+    }
     class FakeAudioContext {
       private readonly testId = `${performance.timeOrigin}-${++fakeAudioContextId}`;
       private oscillatorId = 0;
       currentTime = 0;
+      sampleRate = 48000;
       state: AudioContextState = 'running';
       destination = {};
       get id(): string { return this.testId; }
@@ -4484,6 +4520,17 @@ async function installFakeAudio(page: Page): Promise<void> {
       }
       createGain(): FakeGain { return new FakeGain(); }
       createOscillator(): FakeOscillator { return new FakeOscillator(this); }
+      createBufferSource(): FakeBufferSource { return new FakeBufferSource(this); }
+      createBuffer(channels: number, length: number, sampleRate = this.sampleRate) {
+        const buffers = Array.from({ length: Math.max(1, channels) }, () => new Float32Array(length));
+        return {
+          numberOfChannels: buffers.length,
+          length,
+          sampleRate,
+          duration: length / sampleRate,
+          getChannelData: (index: number) => buffers[index] ?? buffers[0]!
+        };
+      }
       resume(): Promise<void> { this.state = 'running'; return Promise.resolve(); }
       suspend(): Promise<void> {
         const target = window as Window & {

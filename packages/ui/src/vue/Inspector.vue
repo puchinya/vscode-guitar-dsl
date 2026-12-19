@@ -6,6 +6,8 @@ import ScoreSettings from './ScoreSettings.vue';
 import ProgressionPanel from './ProgressionPanel.vue';
 import PropertiesPanel from './PropertiesPanel.vue';
 import AnalysisPanel from './AnalysisPanel.vue';
+import { GuitarPhysAuditionPlayer, type GuitarPhysEventInput } from './runtime/guitarPhysAudio';
+import { loadGuitarPhysWasmModule } from './runtime/guitarPhysWasm';
 
 const props = withDefaults(defineProps<{ snapshot: InspectorSnapshot; showHeading?: boolean; playbackOwner?: 'vscode' | 'web' }>(), { showHeading: true, playbackOwner: 'web' });
 const emit = defineEmits<{ action: [value: SurfaceAction] }>();
@@ -40,8 +42,7 @@ let pendingLeaseId = '';
 let activeLeaseId = '';
 let activeRequestId = '';
 let pendingResume: Promise<boolean> = Promise.resolve(false);
-let completionTimer: ReturnType<typeof setTimeout> | undefined;
-const activeNodes = new Set<{ oscillator: OscillatorNode; gain: GainNode }>();
+const auditionPlayer = new GuitarPhysAuditionPlayer();
 const audioContextConstructor = (): typeof AudioContext | undefined => {
   const browserWindow = window as Window & {
     AudioContext?: typeof AudioContext;
@@ -74,36 +75,20 @@ function prepareAudioFromGesture(): Promise<boolean> {
     if (!audioContext) {
       audioContext = new AudioContextConstructor();
       masterGain = audioContext.createGain();
-      masterGain.gain.value = 0.5;
+      masterGain.gain.value = 0.85;
       masterGain.connect(audioContext.destination);
     }
-    return audioContext.resume().then(() => audioContext?.state === 'running');
+    return Promise.all([
+      audioContext.resume().then(() => audioContext?.state === 'running'),
+      loadGuitarPhysWasmModule()
+    ]).then(([running]) => running, () => false);
   } catch {
     return Promise.resolve(false);
   }
 }
 
 function clearAudioNodes(): void {
-  if (completionTimer !== undefined) {
-    clearTimeout(completionTimer);
-    completionTimer = undefined;
-  }
-  if (!audioContext) {
-    activeNodes.clear();
-    return;
-  }
-  const now = audioContext.currentTime;
-  for (const node of activeNodes) {
-    try {
-      node.gain.gain.cancelScheduledValues(now);
-      node.gain.gain.setValueAtTime(Math.max(0, node.gain.gain.value), now);
-      node.gain.gain.linearRampToValueAtTime(0, now + 0.02);
-      node.oscillator.stop(now + 0.025);
-    } catch {
-      try { node.oscillator.stop(now); } catch { /* already stopped */ }
-    }
-  }
-  activeNodes.clear();
+  auditionPlayer.stop(audioContext, 0.02);
 }
 
 function stopLocalAudio(status = audioLabels.value.audioStopped ?? ''): void {
@@ -117,36 +102,6 @@ function stopLocalAudio(status = audioLabels.value.audioStopped ?? ''): void {
   pendingResume = Promise.resolve(false);
   setAudioState('idle', status);
   sendAudioAcknowledgement('progressionAudioStopped', leaseId, requestId);
-}
-
-function scheduleTone(ctx: AudioContext, when: number, duration: number, frequency: number, waveform: OscillatorType, volume: number): void {
-  if (!masterGain || !(duration > 0) || when < ctx.currentTime - 0.005) return;
-  const oscillator = ctx.createOscillator();
-  const gain = ctx.createGain();
-  oscillator.type = waveform;
-  oscillator.frequency.setValueAtTime(frequency, when);
-  const attack = Math.min(0.008, duration / 3);
-  const release = Math.min(0.04, duration / 3);
-  const releaseStart = Math.max(when + attack, when + duration - release);
-  gain.gain.setValueAtTime(0, when);
-  gain.gain.linearRampToValueAtTime(volume, when + attack);
-  gain.gain.setValueAtTime(volume, releaseStart);
-  gain.gain.linearRampToValueAtTime(0, when + duration);
-  oscillator.connect(gain);
-  gain.connect(masterGain);
-  const node = { oscillator, gain };
-  activeNodes.add(node);
-  oscillator.onended = () => {
-    activeNodes.delete(node);
-    try { oscillator.disconnect(); gain.disconnect(); } catch { /* already disconnected */ }
-  };
-  try {
-    oscillator.start(when);
-    oscillator.stop(when + duration + 0.002);
-  } catch {
-    activeNodes.delete(node);
-    try { oscillator.stop(ctx.currentTime); } catch { /* already stopped */ }
-  }
 }
 
 function failAudioStart(leaseId: string, requestId: string): void {
@@ -198,24 +153,27 @@ async function startAudioMessage(message: Record<string, unknown>): Promise<void
     pendingLeaseId = '';
     pendingRequestId = '';
     const multiplier = Number(message.speed) / 100;
-    const audioStart = audioContext.currentTime + 0.04;
-    for (const event of playback.events) {
-      if (!event || typeof event !== 'object') continue;
-      const noteEvent = event as { midiNotes?: unknown; kind?: unknown; timeSeconds?: unknown; durationSeconds?: unknown };
-      if (!Array.isArray(noteEvent.midiNotes) || noteEvent.midiNotes.length === 0) continue;
-      const isChord = noteEvent.kind === 'rhythmAttack';
-      const volume = (isChord ? 0.34 : 0.24) / noteEvent.midiNotes.length;
-      const when = audioStart + Math.max(0, Number(noteEvent.timeSeconds) || 0) / multiplier;
-      const duration = Math.max(0, Number(noteEvent.durationSeconds) || 0) / multiplier;
-      for (const midi of noteEvent.midiNotes) {
-        if (!Number.isFinite(midi)) continue;
-        const frequency = 440 * Math.pow(2, (Number(midi) - 69) / 12);
-        scheduleTone(audioContext, when, duration, frequency, isChord ? 'triangle' : 'sine', volume);
-      }
+    const wasmModule = await loadGuitarPhysWasmModule();
+    if (activeLeaseId !== leaseId || activeRequestId !== requestId || !audioContext || !masterGain || audioContext.state !== 'running') {
+      if (activeLeaseId === leaseId && activeRequestId === requestId) failAudioStart(leaseId, requestId);
+      return;
     }
+    const events = playback.events.filter((item): item is GuitarPhysEventInput =>
+      Boolean(item && typeof item === 'object' && Array.isArray((item as { midiNotes?: unknown }).midiNotes))
+    );
+    auditionPlayer.start(
+      audioContext,
+      masterGain,
+      wasmModule,
+      events,
+      Number(playback.durationSeconds) || 0.5,
+      multiplier,
+      () => {
+        if (activeLeaseId === leaseId && activeRequestId === requestId) stopLocalAudio();
+      }
+    );
     setAudioState('playing', audioLabels.value.audioPlaying ?? '');
     sendAudioAcknowledgement('progressionAudioStarted', leaseId, requestId);
-    completionTimer = setTimeout(() => stopLocalAudio(), Math.max(1, Number(playback.durationSeconds) * 1000 / multiplier + 100));
   } catch {
     failAudioStart(leaseId, requestId);
   }
@@ -272,6 +230,7 @@ onBeforeUnmount(() => {
   propertiesPanel.value?.discardDrafts?.();
   if (props.playbackOwner === 'vscode') {
     stopLocalAudio();
+    auditionPlayer.dispose(audioContext);
     window.removeEventListener('guitardsl-vscode-host-message', handleAudioMessage);
     window.removeEventListener('pagehide', onPageHide);
     void audioContext?.close();

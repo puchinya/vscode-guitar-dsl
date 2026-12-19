@@ -6,6 +6,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 const packagesRoot = fileURLToPath(new URL('../packages/', import.meta.url));
 const publicRoot = fileURLToPath(new URL('./public/', import.meta.url));
+const synthWasmPath = fileURLToPath(new URL('../media/ui/guitar-phys.wasm', import.meta.url));
 const webPackage = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 const productIntroUrl = process.env.VITE_GUITARDSL_PRODUCT_INTRO_URL ?? 'https://www.guitardsl.app/';
 const allowedProductIntroUrls = new Set(['https://www.guitardsl.app/', 'https://wwwdev.guitardsl.app/']);
@@ -40,6 +41,47 @@ export default defineConfig({
         });
       }
     },
+    {
+      name: 'guitardsl-guitar-phys-wasm',
+      configureServer(server) {
+        server.middlewares.use((request, response, next) => {
+          if (request.method !== 'GET' && request.method !== 'HEAD') return next();
+          const pathname = request.url?.split(/[?#]/u, 1)[0] ?? '/';
+          if (pathname !== '/guitar-phys.wasm') return next();
+          try {
+            const wasm = readFileSync(synthWasmPath);
+            response.statusCode = 200;
+            response.setHeader('Content-Type', 'application/wasm');
+            response.setHeader('Content-Length', String(wasm.byteLength));
+            response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            if (request.method === 'HEAD') response.end();
+            else response.end(wasm);
+          } catch { next(); }
+        });
+      },
+      configurePreviewServer(server) {
+        server.middlewares.use((request, response, next) => {
+          if (request.method !== 'GET' && request.method !== 'HEAD') return next();
+          const pathname = request.url?.split(/[?#]/u, 1)[0] ?? '/';
+          if (pathname !== '/guitar-phys.wasm') return next();
+          try {
+            const wasm = readFileSync(synthWasmPath);
+            response.statusCode = 200;
+            response.setHeader('Content-Type', 'application/wasm');
+            response.setHeader('Content-Length', String(wasm.byteLength));
+            if (request.method === 'HEAD') response.end();
+            else response.end(wasm);
+          } catch { next(); }
+        });
+      },
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'guitar-phys.wasm',
+          source: readFileSync(synthWasmPath)
+        });
+      }
+    },
     vue(),
     VitePWA({
       registerType: 'prompt',
@@ -62,7 +104,7 @@ export default defineConfig({
       },
       devOptions: { enabled: false },
       workbox: {
-        globPatterns: ['**/*.{html,js,css,svg,png,ttf,woff,woff2}'],
+        globPatterns: ['**/*.{html,js,css,svg,png,ttf,woff,woff2,wasm}'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: '/index.html',
         navigateFallbackAllowlist: [/^\/$/],

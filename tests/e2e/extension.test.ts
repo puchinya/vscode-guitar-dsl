@@ -472,6 +472,7 @@ function instrumentInspectorDeferredAudioResume(html: string): string {
     '    const prototype = AudioContextConstructor.prototype;',
     '    const originalResume = prototype.resume;',
     '    const originalCreateOscillator = prototype.createOscillator;',
+    '    const originalCreateBufferSource = prototype.createBufferSource;',
     '    prototype.resume = function(...args) {',
     '      metrics.resumeRequests++; publish();',
     '      return originalResume.apply(this, args).then(() => new Promise(resolve => {',
@@ -482,6 +483,12 @@ function instrumentInspectorDeferredAudioResume(html: string): string {
     '      metrics.oscillatorCreations++; publish();',
     '      return originalCreateOscillator.apply(this, args);',
     '    };',
+    '    if (originalCreateBufferSource) {',
+    '      prototype.createBufferSource = function(...args) {',
+    '        metrics.oscillatorCreations++; publish();',
+    '        return originalCreateBufferSource.apply(this, args);',
+    '      };',
+    '    }',
     '  }',
     '  window.addEventListener("message", event => {',
     '    const message = event.data;',
@@ -1010,7 +1017,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           currentTime = 0; state = 'running'; sampleRate = 44100; destination = {};
           constructor() { activeContext = this; }
           createGain() { return new AudioNode(); } createOscillator() { return new AudioNode(); }
-          createBufferSource() { return new AudioNode(); } createBuffer(_channels, length) { return { getChannelData: () => new Float32Array(length) }; }
+          createBufferSource() { return new AudioNode(); } createBuffer(channels, length) { const bufs = Array.from({ length: Math.max(1, channels) }, () => new Float32Array(length)); return { numberOfChannels: bufs.length, length, sampleRate: this.sampleRate, duration: length / this.sampleRate, getChannelData: i => bufs[i] ?? bufs[0] }; }
           resume() { this.state = 'running'; return Promise.resolve(); } close() { this.state = 'closed'; return Promise.resolve(); }
         }
         Object.defineProperty(window, 'AudioContext', { configurable: true, value: TestAudioContext });
@@ -9922,7 +9929,7 @@ suite('Practice Mode host commands (Issue #93)', () => {
         createGain() { return new AudioNode(); }
         createOscillator() { return new AudioNode(); }
         createBufferSource() { return new AudioNode(); }
-        createBuffer(_channels, length) { return { getChannelData: () => new Float32Array(length) }; }
+        createBuffer(channels, length) { const bufs = Array.from({ length: Math.max(1, channels) }, () => new Float32Array(length)); return { numberOfChannels: bufs.length, length, sampleRate: this.sampleRate, duration: length / this.sampleRate, getChannelData: i => bufs[i] ?? bufs[0] }; }
         resume() { this.state = 'running'; return Promise.resolve(); }
         close() { this.state = 'closed'; return Promise.resolve(); }
       }
@@ -12944,10 +12951,13 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
           window.__learningAudioProbe = { starts: 0, suspends: 0 };
           class Param { value = 0; setValueAtTime() {} linearRampToValueAtTime() {} cancelScheduledValues() {} }
           class Context {
-            state = 'running'; currentTime = 0; destination = {};
+            state = 'running'; currentTime = 0; sampleRate = 48000; destination = {};
             createGain() { return { gain: new Param(), connect() {}, disconnect() {} }; }
             createOscillator() { return { frequency: new Param(), connect() {}, disconnect() {},
               start() { window.__learningAudioProbe.starts++; }, stop() {} }; }
+            createBufferSource() { return { buffer: null, onended: null, connect() {}, disconnect() {},
+              start() { window.__learningAudioProbe.starts++; }, stop() {} }; }
+            createBuffer(channels, length) { const bufs = Array.from({ length: Math.max(1, channels) }, () => new Float32Array(length)); return { numberOfChannels: bufs.length, length, sampleRate: this.sampleRate, duration: length / this.sampleRate, getChannelData: i => bufs[i] ?? bufs[0] }; }
             resume() { this.state = 'running'; return Promise.resolve(); }
             suspend() { this.state = 'suspended'; window.__learningAudioProbe.suspends++; return Promise.resolve(); }
             close() { this.state = 'closed'; return Promise.resolve(); }

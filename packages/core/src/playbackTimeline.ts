@@ -34,9 +34,38 @@ interface PlaybackEventBase {
 }
 
 export type PlaybackEvent =
-  | (PlaybackEventBase & { kind: 'pitched'; source: 'melody' | 'inline'; pitches: Pitch[]; releaseTailSeconds?: number })
-  | (PlaybackEventBase & { kind: 'rhythmAttack'; chord?: { name: string; label?: string }; stringAttack?: GuitarString; releaseTailSeconds?: number })
-  | (PlaybackEventBase & { kind: 'rhythmBrush' })
+  | (PlaybackEventBase & {
+    kind: 'pitched';
+    source: 'melody' | 'inline';
+    pitches: Pitch[];
+    releaseTailSeconds?: number;
+    accent?: boolean;
+    staccato?: boolean;
+    palmMute?: boolean;
+    letRing?: boolean;
+    vibrato?: boolean;
+    fermata?: boolean;
+    harmonic?: boolean;
+  })
+  | (PlaybackEventBase & {
+    kind: 'rhythmAttack';
+    chord?: { name: string; label?: string };
+    stringAttack?: GuitarString;
+    releaseTailSeconds?: number;
+    direction?: 'down' | 'up';
+    accent?: boolean;
+    arpeggio?: boolean;
+    palmMute?: boolean;
+    letRing?: boolean;
+    staccato?: boolean;
+    fermata?: boolean;
+  })
+  | (PlaybackEventBase & {
+    kind: 'rhythmBrush';
+    chord?: { name: string; label?: string };
+    direction?: 'down' | 'up';
+    accent?: boolean;
+  })
   | (PlaybackEventBase & { kind: 'rhythmMute' })
   | (PlaybackEventBase & { kind: 'rest'; source: 'melody' | 'rhythm' })
   | (PlaybackEventBase & { kind: 'metronome'; accent: boolean });
@@ -183,7 +212,19 @@ export function buildPlaybackTimeline(score: ParsedScore): PlaybackTimelineResul
           events.push({ ...base, kind: 'rest', source: 'melody' });
         } else {
           const pitches = eventPitches(note).map(pitch => ({ ...pitch }));
-          if (pitches.length > 0) events.push({ ...base, kind: 'pitched', source: 'melody', pitches });
+          if (pitches.length > 0) {
+            events.push({
+              ...base,
+              kind: 'pitched',
+              source: 'melody',
+              pitches,
+              ...(note.techniques?.staccato ? { staccato: true } : {}),
+              ...(note.techniques?.palmMute ? { palmMute: true } : {}),
+              ...(note.techniques?.letRing ? { letRing: true } : {}),
+              ...(note.techniques?.vibrato ? { vibrato: true } : {}),
+              ...(note.techniques?.fermata ? { fermata: true } : {})
+            });
+          }
         }
       }
       melodyBeat = fadd(melodyBeat, note.beats);
@@ -200,7 +241,15 @@ export function buildPlaybackTimeline(score: ParsedScore): PlaybackTimelineResul
         } else if (item.isRest) {
           rhythmEvent = { ...base, kind: 'rest', source: 'rhythm' };
         } else if (item.ghost) {
-          rhythmEvent = { ...base, kind: 'rhythmBrush' };
+          const chord = chordAtOrBefore(measure, rhythmBeat);
+          const direction = item.down ? 'down' : item.up ? 'up' : undefined;
+          rhythmEvent = {
+            ...base,
+            kind: 'rhythmBrush',
+            ...(chord ? { chord } : {}),
+            ...(direction ? { direction } : {}),
+            ...(item.accent ? { accent: true } : {})
+          };
         } else {
           const pitches = eventPitches(item).map(pitch => ({ ...pitch }));
           if (pitches.length > 0) {
@@ -209,14 +258,32 @@ export function buildPlaybackTimeline(score: ParsedScore): PlaybackTimelineResul
               kind: 'pitched',
               source: 'inline',
               pitches,
-              ...(hasNewAccompanimentTechniques ? { releaseTailSeconds: 0.08 } : {})
+              ...(hasNewAccompanimentTechniques ? { releaseTailSeconds: 0.08 } : {}),
+              ...(item.accent ? { accent: true } : {}),
+              ...(item.techniques?.staccato ? { staccato: true } : {}),
+              ...(item.techniques?.palmMute ? { palmMute: true } : {}),
+              ...(item.techniques?.letRing ? { letRing: true } : {}),
+              ...(item.techniques?.vibrato ? { vibrato: true } : {}),
+              ...(item.techniques?.fermata ? { fermata: true } : {})
             };
           } else {
             const chord = chordAtOrBefore(measure, rhythmBeat);
             const releaseTail = hasNewAccompanimentTechniques ? { releaseTailSeconds: 0.08 } : {};
-            rhythmEvent = chord
-              ? { ...base, kind: 'rhythmAttack', chord, ...releaseTail, ...(item.stringAttack === undefined ? {} : { stringAttack: item.stringAttack }) }
-              : { ...base, kind: 'rhythmAttack', ...releaseTail, ...(item.stringAttack === undefined ? {} : { stringAttack: item.stringAttack }) };
+            const direction = item.down ? 'down' : item.up ? 'up' : undefined;
+            rhythmEvent = {
+              ...base,
+              kind: 'rhythmAttack',
+              ...(chord ? { chord } : {}),
+              ...releaseTail,
+              ...(item.stringAttack === undefined ? {} : { stringAttack: item.stringAttack }),
+              ...(direction ? { direction } : {}),
+              ...(item.accent ? { accent: true } : {}),
+              ...(item.arpeggio ? { arpeggio: true } : {}),
+              ...(item.techniques?.palmMute ? { palmMute: true } : {}),
+              ...(item.techniques?.letRing ? { letRing: true } : {}),
+              ...(item.techniques?.staccato ? { staccato: true } : {}),
+              ...(item.techniques?.fermata ? { fermata: true } : {})
+            };
           }
         }
       }

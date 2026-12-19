@@ -35,6 +35,56 @@ export function chordToMidiNotes(name: string, capoSemitones: number): number[] 
   return [...new Set([bassMidi, ...upperNotes])];
 }
 
+export interface GuitarNoteVoicing {
+  readonly string: GuitarString;
+  readonly fret: number;
+  readonly midi: number;
+}
+
+/**
+ * Resolves exact physical guitar string/fret/MIDI positions for a chord attack or brush event
+ * using the score's chord definitions, tuning, and effective capo.
+ * Returns undefined when no guitar fingering is available (so callers may fall back to midiNotes).
+ */
+export function playbackEventGuitarNotes(
+  event: PlaybackEvent,
+  effectiveCapo: number,
+  chordDefinitions: readonly ChordDefinition[] = [],
+  tuning: Tuning = STANDARD_TUNING
+): GuitarNoteVoicing[] | undefined {
+  if ((event.kind !== 'rhythmAttack' && event.kind !== 'rhythmBrush') || !event.chord) return undefined;
+  const capo = Number.isInteger(effectiveCapo) && effectiveCapo >= 0 && effectiveCapo <= 12 ? effectiveCapo : 0;
+  let instrument;
+  try {
+    instrument = createInstrumentModel(tuning, capo);
+  } catch {
+    return undefined;
+  }
+  const resolved = resolveChordVoicing(chordKey(event.chord.name, event.chord.label), chordDefinitions, instrument);
+  if (event.kind === 'rhythmAttack' && event.stringAttack !== undefined) {
+    const fret = resolved?.voicing.frets[6 - event.stringAttack];
+    if (typeof fret !== 'number' || !Number.isInteger(fret)) return [];
+    try {
+      return [{ string: event.stringAttack, fret, midi: instrument.pitchAt(event.stringAttack, fret) }];
+    } catch {
+      return [];
+    }
+  }
+  if (!resolved) return undefined;
+  const notes: GuitarNoteVoicing[] = [];
+  for (let idx = 0; idx < 6; idx++) {
+    const fret = resolved.voicing.frets[idx];
+    if (typeof fret !== 'number' || !Number.isInteger(fret)) continue;
+    const stringNumber = (6 - idx) as GuitarString;
+    try {
+      notes.push({ string: stringNumber, fret, midi: instrument.pitchAt(stringNumber, fret) });
+    } catch {
+      // Skip strings exceeding the instrument fret ceiling with the active capo.
+    }
+  }
+  return notes.length > 0 ? notes : undefined;
+}
+
 /** Symbolic oscillator pitches for one timeline event; empty means this event has no pitched voice. */
 export function playbackEventMidiNotes(
   event: PlaybackEvent,

@@ -15,10 +15,11 @@ export function renderSurfaceShell(webview: vscode.Webview, extensionUri: vscode
   const assets = vscode.Uri.joinPath(extensionUri, 'media', 'ui');
   const script = webview.asWebviewUri(vscode.Uri.joinPath(assets, 'ui.js'));
   const style = webview.asWebviewUri(vscode.Uri.joinPath(assets, 'ui.css'));
+  const synthWasm = webview.asWebviewUri(vscode.Uri.joinPath(assets, 'guitar-phys.wasm'));
   const fonts = vscode.Uri.joinPath(extensionUri, 'media', 'fonts');
   const regularFont = webview.asWebviewUri(vscode.Uri.joinPath(fonts, 'NotoSansJP-Regular.ttf'));
   const boldFont = webview.asWebviewUri(vscode.Uri.joinPath(fonts, 'NotoSansJP-Bold.ttf'));
-  const csp = `default-src 'none'; img-src ${webview.cspSource} data:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}' ${webview.cspSource};`;
+  const csp = `default-src 'none'; img-src ${webview.cspSource} data:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}' ${webview.cspSource} 'wasm-unsafe-eval'; connect-src ${webview.cspSource};`;
   return `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="${csp}"><link rel="stylesheet" href="${style}"><style nonce="${nonce}">@font-face{font-family:NotoSansJP;src:url('${regularFont}')}@font-face{font-family:NotoSansJP;font-weight:700;src:url('${boldFont}')}body{font-family:NotoSansJP,system-ui,sans-serif}</style><title>GuitarDSL</title></head><body data-guitardsl-surface="${surface}"><div id="surface-root" data-surface="${surface}"></div><script nonce="${nonce}" src="${script}"></script><script nonce="${nonce}">
 (() => {
   const vscode = acquireVsCodeApi();
@@ -72,6 +73,7 @@ export function renderSurfaceShell(webview: vscode.Webview, extensionUri: vscode
       for (const listener of listeners) listener(message);
     }
   });
+  window.guitarDslSynthWasmUrl = ${JSON.stringify(synthWasm.toString())};
   window.guitarDslPostHostMessage = message => vscode.postMessage(message);
   const surfaceHandle = window.GuitarDslUI.mountSurface(document.getElementById('surface-root'), '${surface}', port);
   window.guitarDslSurfaceEpoch = surfaceHandle.surfaceEpoch;

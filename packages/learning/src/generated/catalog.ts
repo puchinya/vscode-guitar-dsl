@@ -117,7 +117,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "5b8002b86531d27107df8a53cc2ef611be4a8a8ab5d5e2f73fa6917baf2b833b"
+          "reviewedSourceSha256": "e704520c7ac7efa2b0aba9e3722590dcefb4a7be267178a5af192f14bb5f2298"
         },
         {
           "source": "extension",
@@ -314,7 +314,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "5b8002b86531d27107df8a53cc2ef611be4a8a8ab5d5e2f73fa6917baf2b833b"
+          "reviewedSourceSha256": "e704520c7ac7efa2b0aba9e3722590dcefb4a7be267178a5af192f14bb5f2298"
         }
       ]
     },
@@ -507,8 +507,8 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "en": "Score Preview"
       },
       "body": {
-        "ja": "**GuitarDSL: プレビューを横に開く** で、描画した楽譜をエディタの横に表示します。プレビューは編集と、アクティブな GuitarDSL エディタに追従します。高さ 48 px の再生行に再生・一時停止・停止・シーク・現在時間と全時間を表示します。その直下には高さ 44 px の楽譜設定行が常にあり、カポ・色付き弾きやすさ・初心者モードを直接操作できます。幅 840 CSS px 以上ではバレー方針、カポ選択方法、Inspector への導線も表示します。初心者モードの置き換え結果やカポ警告がある場合は、行内の詳細ボタンから確認できます。それより狭い幅では **その他** から同じ情報を確認できます。再生できない場合も、操作を無効にして理由を表示します。\n\n再生行の「通常 | 編集 | 練習」でPreviewの表示を切り替えます。幅600 CSS px未満では選択中モードを示すメニュー、600 px以上では3つのセグメントを表示します。**通常** は楽譜設定行まで、**編集** は選択対象に応じた下端固定ドックまでを表示し、既存InspectorをPreview対象文書の「変数」で開きます。**練習** は練習操作行と固定4小節ガイドを表示します。Practiceのコマンドも同じモードを切り替えます。編集ドックとPractice行・ガイドは同時に表示しません。練習へ戻っても再生は自動開始しません。未適用の編集草稿がある状態で編集を離れるときは確認を出し、キャンセルすると編集モードと草稿を保ちます。\n\n編集モードでは譜面を選択するとコード名・音符・リズム・TAB・歌詞などの編集欄がドックに現れます。コード名を変更し、コード・メロディ音符・リズム・TABのトークンを追加または削除できます。音符グループや小節内音符を編集し、TAB和音内のノートを追加・削除し、歌詞を編集できます。各操作は元のDSLテキストに一回の元に戻す編集として反映され、Previewのスクロール位置と選択を保てる場合は再描画後に復元します。対象位置が曖昧、または安全に変更できない場合は理由を表示してソース編集へ案内します。一時カポや初心者変換が有効な場合は編集に切り替えず、既存のInspector草稿と一時設定も変更しません。\n\n- **練習** では楽譜設定行の下に高さ42 pxの操作行と、演奏位置に追従する下端固定のCompactガイドを表示します。4つの同幅小節カードを横スクロールなしで並べ、メロディ・選択中の歌詞・奏法・コード名・コード図を表示します。幅480 CSS px以下では次のコード名と正方形の図を上段に置き、4カードを下段に並べます。幅481–600 pxでは幅96 px、601 px以上では幅112 pxの次コード欄を右側に表示します。歌詞は各小節1行で、同じ曲では最短のメロディ音価に合わせた共通サイズを使います。高密度時も歌詞ごとには縮小せず、セルに収まる先頭文字を表示し、全文と拍位置を各イベントに保持します。コード図は曲内で最も狭いコード区間に合わせた正方形サイズで表示します。コード名と図はコード区間の中央に揃え、奏法矢印は横一段、PM注記は矢印の下に置きます。メロディ音や歌詞が曲全体にない場合は、そのレーンを省きます。メロディ休符は記号を出さず空白にしますが、後続音のタイミングは維持します。\n- 再生中は現在の歌詞音節と記譜リズムの位置を強調し、音価の各継続位置に個別の印を表示します。自動4分・8分・16分グリッドは全曲共通で、手動分割はガイド表示だけを変えます。波線 `〜` は記譜音価または有効なタイの継続を表し、空振りではありません。次の小節ページへ移るときは、移動元と移動先のカードだけを次のテンポと再生速度に応じてフェードし、シークなどの直接ページ変更は即時に反映します。**メロディ** はその行だけ、**コード図** は図だけを表示切替できます。ガイド設定はこの Preview の一時表示で、DSL、音源、再生位置を変更しません。通常の楽譜には休符を表示します。\n- **再生設定** を開くと **カウントイン** と **メトロノーム** を操作できます。どちらも既定では OFF です。\n- **表示・出力** を開くと *1ページ*、*見開き*、*Web*、用紙サイズ（A4・A3・A5・B4・B5・Letter）、向き（*縦* / *横（見開き）*）、**📄 PDF保存** を操作できます。Web はページに分けず続けて表示し、手動の改ページ位置を点線で示します。\n- **? ヘルプ** からこのガイドを開きます。各パネルはクリックまたはキーボードで開閉でき、Escape で閉じて起動ボタンへ戻ります。\n- 再生音はシンプルな合成音です。カウントインは弱起から始まる楽譜でも、最初の小節と同じ拍子の 1 小節分を再生してから曲を始めます。",
-        "en": "**GuitarDSL: Open Preview to the Side** shows the rendered score next to the editor. The preview follows your edits and the active GuitarDSL editor. Its 48 px playback row keeps Play, Pause, Stop, seek, and elapsed/total time visible. A dedicated 44 px Score settings row sits directly below it at every width, with directly operable Capo, colored Playability, and Beginner controls. At 840 CSS px and wider it also shows barre policy, capo selection mode, and Inspector links; below that width, use **More** for those supplemental controls. When playback is unavailable, the controls remain visible with a reason.\n\nChoose **Normal | Edit | Practice** in the playback row to switch Preview modes. Below 600 CSS px, a native menu names the selected mode; at 600 px and wider, three segments appear. **Normal** shows the score through the settings row. **Edit** adds a fixed dock for the selected source element and opens the existing Inspector for the Preview document on **Variables**. **Practice** shows its controls and fixed four-measure guide. The edit dock and Practice row/guide are never shown together. The Practice command switches the same mode, and returning to Practice does not start playback. When leaving Edit with an unapplied form draft, Preview asks before discarding it; cancel keeps Edit and the draft.\n\nIn Edit mode, select a score element to show controls for its chord, note, rhythm, TAB, or lyric. You can change chord names; insert or delete chord, melody-note, rhythm, and TAB tokens; edit note groups and inline notes; add or remove notes inside TAB chords; and edit lyrics. Each action updates the GuitarDSL source in one undoable edit. Preview restores the score scroll position and selected source element after a rebuild when the source binding is still valid. When a source location is ambiguous or unsafe to change, Preview explains why and offers navigation to the editor. While a non-identity temporary Capo or Beginner transformation is active, Preview will not switch to Edit and existing Inspector drafts and temporary settings stay unchanged.\n\n- **Practice** shows its 42 px row below Score settings only while enabled; the fixed bottom Compact guide follows score time and keeps four equal-width measure cards visible without horizontal scrolling. At 480 CSS px and narrower, the next chord and square diagram appear above the cards; wider panels place them to the right. Each card shows melody, the selected lyric verse, techniques, chord names, and diagrams. Lyrics stay on one line per measure and use one songwide size based on the shortest melody note. The guide highlights the current lyric syllable and written rhythm slot during playback. Melody and chord diagrams can be toggled separately. The automatic 4/8/16 grid is songwide; a manual grid changes guide marks only. Empty melody or lyric lanes collapse only when that event type is absent from the whole song. The two measure banks crossfade according to the receiving tempo and playback speed; seeking and other direct page changes update immediately.\n- **Playback settings** opens a disclosure for **Count-in** and **Metronome**, both off by default.\n- **View & Export** opens a disclosure for *Single Page*, *Spread*, *Web*, paper size (A4, A3, A5, B4, B5, Letter), orientation (*Portrait* or *Landscape*), and **📄 Save PDF**. Web mode is one continuous page with manual page breaks shown as a dotted line.\n- **? Help** opens this guide. Disclosure panels can be opened by click or keyboard; press Escape to close and return to the trigger.\n- Playback uses a simple synthesized sound preview. Count-in plays one full measure before playback, including when the score starts with a pickup."
+        "ja": "**GuitarDSL: プレビューを横に開く** で、描画した楽譜をエディタの横に表示します。プレビューは編集と、アクティブな GuitarDSL エディタに追従します。高さ 48 px の再生行に再生・一時停止・停止・シーク・現在時間と全時間を表示します。その直下には高さ 44 px の楽譜設定行が常にあり、カポ・色付き弾きやすさ・初心者モードを直接操作できます。幅 840 CSS px 以上ではバレー方針、カポ選択方法、Inspector への導線も表示します。初心者モードの置き換え結果やカポ警告がある場合は、行内の詳細ボタンから確認できます。それより狭い幅では **その他** から同じ情報を確認できます。再生できない場合も、操作を無効にして理由を表示します。\n\n再生行の「通常 | 編集 | 練習」でPreviewの表示を切り替えます。幅600 CSS px未満では選択中モードを示すメニュー、600 px以上では3つのセグメントを表示します。**通常** は楽譜設定行まで、**編集** は選択対象に応じた下端固定ドックまでを表示し、既存InspectorをPreview対象文書の「変数」で開きます。**練習** は練習操作行と固定4小節ガイドを表示します。Practiceのコマンドも同じモードを切り替えます。編集ドックとPractice行・ガイドは同時に表示しません。練習へ戻っても再生は自動開始しません。未適用の編集草稿がある状態で編集を離れるときは確認を出し、キャンセルすると編集モードと草稿を保ちます。\n\n編集モードでは譜面を選択するとコード名・音符・リズム・TAB・歌詞などの編集欄がドックに現れます。コード名を変更し、コード・メロディ音符・リズム・TABのトークンを追加または削除できます。音符グループや小節内音符を編集し、TAB和音内のノートを追加・削除し、歌詞を編集できます。各操作は元のDSLテキストに一回の元に戻す編集として反映され、Previewのスクロール位置と選択を保てる場合は再描画後に復元します。対象位置が曖昧、または安全に変更できない場合は理由を表示してソース編集へ案内します。一時カポや初心者変換が有効な場合は編集に切り替えず、既存のInspector草稿と一時設定も変更しません。\n\n- **練習** では楽譜設定行の下に高さ42 pxの操作行と、演奏位置に追従する下端固定のCompactガイドを表示します。4つの同幅小節カードを横スクロールなしで並べ、メロディ・選択中の歌詞・奏法・コード名・コード図を表示します。幅480 CSS px以下では次のコード名と正方形の図を上段に置き、4カードを下段に並べます。幅481–600 pxでは幅96 px、601 px以上では幅112 pxの次コード欄を右側に表示します。歌詞は各小節1行で、同じ曲では最短のメロディ音価に合わせた共通サイズを使います。高密度時も歌詞ごとには縮小せず、セルに収まる先頭文字を表示し、全文と拍位置を各イベントに保持します。コード図は曲内で最も狭いコード区間に合わせた正方形サイズで表示します。コード名と図はコード区間の中央に揃え、奏法矢印は横一段、PM注記は矢印の下に置きます。メロディ音や歌詞が曲全体にない場合は、そのレーンを省きます。メロディ休符は記号を出さず空白にしますが、後続音のタイミングは維持します。\n- 再生中は現在の歌詞音節と記譜リズムの位置を強調し、音価の各継続位置に個別の印を表示します。自動4分・8分・16分グリッドは全曲共通で、手動分割はガイド表示だけを変えます。波線 `〜` は記譜音価または有効なタイの継続を表し、空振りではありません。次の小節ページへ移るときは、移動元と移動先のカードだけを次のテンポと再生速度に応じてフェードし、シークなどの直接ページ変更は即時に反映します。**メロディ** はその行だけ、**コード図** は図だけを表示切替できます。ガイド設定はこの Preview の一時表示で、DSL、音源、再生位置を変更しません。通常の楽譜には休符を表示します。\n- **再生設定** を開くと **カウントイン** と **メトロノーム** を操作できます。どちらも既定では OFF です。\n- **表示・出力** を開くと *1ページ*、*見開き*、*Web*、用紙サイズ（A4・A3・A5・B4・B5・Letter）、向き（*縦* / *横（見開き）*）、**📄 PDF保存** を操作できます。Web はページに分けず続けて表示し、手動の改ページ位置を点線で示します。\n- **? ヘルプ** からこのガイドを開きます。各パネルはクリックまたはキーボードで開閉でき、Escape で閉じて起動ボタンへ戻ります。\n- 再生音は物理モデリングによるアコースティックギター音源（メロディ・コード両対応）で鳴ります。カウントインは弱起から始まる楽譜でも、最初の小節と同じ拍子の 1 小節分を再生してから曲を始めます。",
+        "en": "**GuitarDSL: Open Preview to the Side** shows the rendered score next to the editor. The preview follows your edits and the active GuitarDSL editor. Its 48 px playback row keeps Play, Pause, Stop, seek, and elapsed/total time visible. A dedicated 44 px Score settings row sits directly below it at every width, with directly operable Capo, colored Playability, and Beginner controls. At 840 CSS px and wider it also shows barre policy, capo selection mode, and Inspector links; below that width, use **More** for those supplemental controls. When playback is unavailable, the controls remain visible with a reason.\n\nChoose **Normal | Edit | Practice** in the playback row to switch Preview modes. Below 600 CSS px, a native menu names the selected mode; at 600 px and wider, three segments appear. **Normal** shows the score through the settings row. **Edit** adds a fixed dock for the selected source element and opens the existing Inspector for the Preview document on **Variables**. **Practice** shows its controls and fixed four-measure guide. The edit dock and Practice row/guide are never shown together. The Practice command switches the same mode, and returning to Practice does not start playback. When leaving Edit with an unapplied form draft, Preview asks before discarding it; cancel keeps Edit and the draft.\n\nIn Edit mode, select a score element to show controls for its chord, note, rhythm, TAB, or lyric. You can change chord names; insert or delete chord, melody-note, rhythm, and TAB tokens; edit note groups and inline notes; add or remove notes inside TAB chords; and edit lyrics. Each action updates the GuitarDSL source in one undoable edit. Preview restores the score scroll position and selected source element after a rebuild when the source binding is still valid. When a source location is ambiguous or unsafe to change, Preview explains why and offers navigation to the editor. While a non-identity temporary Capo or Beginner transformation is active, Preview will not switch to Edit and existing Inspector drafts and temporary settings stay unchanged.\n\n- **Practice** shows its 42 px row below Score settings only while enabled; the fixed bottom Compact guide follows score time and keeps four equal-width measure cards visible without horizontal scrolling. At 480 CSS px and narrower, the next chord and square diagram appear above the cards; wider panels place them to the right. Each card shows melody, the selected lyric verse, techniques, chord names, and diagrams. Lyrics stay on one line per measure and use one songwide size based on the shortest melody note. The guide highlights the current lyric syllable and written rhythm slot during playback. Melody and chord diagrams can be toggled separately. The automatic 4/8/16 grid is songwide; a manual grid changes guide marks only. Empty melody or lyric lanes collapse only when that event type is absent from the whole song. The two measure banks crossfade according to the receiving tempo and playback speed; seeking and other direct page changes update immediately.\n- **Playback settings** opens a disclosure for **Count-in** and **Metronome**, both off by default.\n- **View & Export** opens a disclosure for *Single Page*, *Spread*, *Web*, paper size (A4, A3, A5, B4, B5, Letter), orientation (*Portrait* or *Landscape*), and **📄 Save PDF**. Web mode is one continuous page with manual page breaks shown as a dotted line.\n- **? Help** opens this guide. Disclosure panels can be opened by click or keyboard; press Escape to close and return to the trigger.\n- Playback uses a physical-modeling acoustic guitar synthesizer for both melody and chord accompaniment. Count-in plays one full measure before playback, including when the score starts with a pickup."
       },
       "keywords": {
         "ja": [
@@ -531,7 +531,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "5b8002b86531d27107df8a53cc2ef611be4a8a8ab5d5e2f73fa6917baf2b833b"
+          "reviewedSourceSha256": "e704520c7ac7efa2b0aba9e3722590dcefb4a7be267178a5af192f14bb5f2298"
         },
         {
           "source": "syntax",
@@ -574,7 +574,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "5b8002b86531d27107df8a53cc2ef611be4a8a8ab5d5e2f73fa6917baf2b833b"
+          "reviewedSourceSha256": "e704520c7ac7efa2b0aba9e3722590dcefb4a7be267178a5af192f14bb5f2298"
         }
       ]
     },
@@ -612,7 +612,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "5b8002b86531d27107df8a53cc2ef611be4a8a8ab5d5e2f73fa6917baf2b833b"
+          "reviewedSourceSha256": "e704520c7ac7efa2b0aba9e3722590dcefb4a7be267178a5af192f14bb5f2298"
         }
       ]
     },
@@ -650,7 +650,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "5b8002b86531d27107df8a53cc2ef611be4a8a8ab5d5e2f73fa6917baf2b833b"
+          "reviewedSourceSha256": "e704520c7ac7efa2b0aba9e3722590dcefb4a7be267178a5af192f14bb5f2298"
         }
       ]
     },
@@ -752,7 +752,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "5b8002b86531d27107df8a53cc2ef611be4a8a8ab5d5e2f73fa6917baf2b833b"
+          "reviewedSourceSha256": "e704520c7ac7efa2b0aba9e3722590dcefb4a7be267178a5af192f14bb5f2298"
         }
       ]
     },
@@ -785,7 +785,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "5b8002b86531d27107df8a53cc2ef611be4a8a8ab5d5e2f73fa6917baf2b833b"
+          "reviewedSourceSha256": "e704520c7ac7efa2b0aba9e3722590dcefb4a7be267178a5af192f14bb5f2298"
         }
       ]
     },
@@ -1671,7 +1671,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "5b8002b86531d27107df8a53cc2ef611be4a8a8ab5d5e2f73fa6917baf2b833b"
+          "reviewedSourceSha256": "e704520c7ac7efa2b0aba9e3722590dcefb4a7be267178a5af192f14bb5f2298"
         }
       ]
     },

@@ -94,7 +94,7 @@ In Edit mode, select a score element to show controls for its chord, note, rhyth
 - **Playback settings** opens a disclosure for **Count-in** and **Metronome**, both off by default.
 - **View & Export** opens a disclosure for *Single Page*, *Spread*, *Web*, paper size (A4, A3, A5, B4, B5, Letter), orientation (*Portrait* or *Landscape*), and **📄 Save PDF**. Web mode is one continuous page with manual page breaks shown as a dotted line.
 - **? Help** opens this guide. Disclosure panels can be opened by click or keyboard; press Escape to close and return to the trigger.
-- Playback uses a simple synthesized sound preview. Count-in plays one full measure before playback, including when the score starts with a pickup.
+- Playback uses a physical-modeling acoustic guitar synthesizer for both melody and chord accompaniment. Count-in plays one full measure before playback, including when the score starts with a pickup.
 
 ### Chord Progression Suggestions and Audition
 <!-- help-sources: extension:3 extension:4 -->
