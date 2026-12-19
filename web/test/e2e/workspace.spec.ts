@@ -2900,8 +2900,9 @@ test('Issue #217 stops tutorial audio before opening Learning Center and preserv
   await page.locator('#menu-help-trigger').click();
   await page.getByRole('menuitem',{name:'Tutorial',exact:true}).click();
   const tutorial=page.locator('.tutorial-panel');
-  await tutorial.getByRole('button',{name:'Play',exact:true}).first().click();
-  await expect(tutorial.getByRole('button',{name:'Stop',exact:true})).toHaveCount(2);
+  const workedScore=tutorial.getByRole('region',{name:'First Score Worked Score',exact:true});
+  await workedScore.getByRole('button',{name:'Play',exact:true}).click();
+  await expect(workedScore.getByRole('button',{name:'Stop',exact:true})).toHaveCount(2);
   await page.evaluate(()=>{(window as Window & {__guitarDslFailAudioSuspend?:boolean}).__guitarDslFailAudioSuspend=true;});
   await page.locator('#help-button').click();
   await expect(page.getByText('Could not stop playback.',{exact:true})).toBeVisible({timeout:8000});
@@ -2939,8 +2940,9 @@ test('Issue #217 blocks tutorial playback while Learning Center recents are load
   await page.locator('#help-button').click();
   await expect.poll(()=>page.evaluate(()=>(window as Window & {__learningReadStarted?:boolean}).__learningReadStarted)).toBe(true);
   await expect(tutorial).toBeVisible();
-  await tutorial.getByRole('button',{name:'Play',exact:true}).first().click();
-  await expect(tutorial.getByRole('button',{name:'Stop',exact:true})).toHaveCount(1);
+  const workedScore=tutorial.getByRole('region',{name:'First Score Worked Score',exact:true});
+  await workedScore.getByRole('button',{name:'Play',exact:true}).click();
+  await expect(workedScore.getByRole('button',{name:'Stop',exact:true})).toHaveCount(1);
   expect(await page.evaluate(()=>(window as Window & {__audioStarts?:number}).__audioStarts)).toBe(0);
   await page.evaluate(()=>(window as Window & {__releaseLearningRead?:()=>void}).__releaseLearningRead?.());
   const center=page.getByRole('dialog',{name:'Learning Center'});
@@ -2991,8 +2993,9 @@ for (const close of ['escape','menu'] as const) test(`Issue #217 mobile ${close}
   await page.locator('#toggle-tutorial').click();
   const tutorial=page.locator('.tutorial-panel');
   await expect(tutorial).toBeVisible();
-  await tutorial.getByRole('button',{name:'Play',exact:true}).first().click();
-  await expect(tutorial.getByRole('button',{name:'Stop',exact:true})).toHaveCount(2);
+  const workedScore=tutorial.getByRole('region',{name:'First Score Worked Score',exact:true});
+  await workedScore.getByRole('button',{name:'Play',exact:true}).click();
+  await expect(workedScore.getByRole('button',{name:'Stop',exact:true})).toHaveCount(2);
   await page.evaluate(()=>{(window as Window & {__guitarDslHoldAudioSuspend?:boolean}).__guitarDslHoldAudioSuspend=true;});
   if (close==='escape') await page.keyboard.press('Escape');
   else {
@@ -3005,7 +3008,7 @@ for (const close of ['escape','menu'] as const) test(`Issue #217 mobile ${close}
   await expect(tutorial).toBeHidden();
   await page.locator('#toggle-tutorial').click();
   await expect(tutorial).toBeVisible();
-  await expect(tutorial.getByRole('button',{name:'Play',exact:true}).first()).toBeVisible();
+  await expect(workedScore.getByRole('button',{name:'Play',exact:true})).toBeVisible();
 });
 
 test('serves all legal routes as static bilingual pages with a no-script English fallback', async ({ page }) => {
