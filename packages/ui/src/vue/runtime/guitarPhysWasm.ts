@@ -7,6 +7,7 @@ export const SORAOTO_ABI_VERSION = 0x00010000;
 export const SORAOTO_OK = 0;
 
 const SORAOTO_CONTROL_CONFIGURE = 2;
+const SORAOTO_CONTROL_GET_PARAMETER_SNAPSHOT = 4;
 const SORAOTO_CONTROL_LOAD_FACTORY_PRESET = 10;
 
 const SORAOTO_EVENT_NOTE_ON = 1;
@@ -63,8 +64,20 @@ export const enum GuitarFactoryPreset {
   SteelBrightPick = 3
 }
 
+export const enum GuitarPhysTuningPreset {
+  Standard = 0,
+  DropD = 1,
+  Dadgad = 2,
+  OpenG = 3,
+  OpenD = 4
+}
+
 export const enum GuitarParamId {
   MasterGain = 1,
+  GuitarModel = 2,
+  StringMode = 3,
+  TuningPreset = 4,
+  Capo = 5,
   PickPosition = 6,
   PickHardness = 7,
   PickNoise = 8,
@@ -86,6 +99,43 @@ export const enum GuitarParamId {
   MicBlend = 24,
   VibratoRate = 25,
   VibratoDepth = 26
+}
+
+export interface ResolvedGuitarPhysTuning {
+  readonly preset: GuitarPhysTuningPreset;
+  readonly isCustom: boolean;
+}
+
+const PRESET_OPEN_MIDI: ReadonlyArray<{ readonly preset: GuitarPhysTuningPreset; readonly name: string; readonly openMidi: readonly number[] }> = [
+  { preset: GuitarPhysTuningPreset.Standard, name: 'standard', openMidi: [40, 45, 50, 55, 59, 64] },
+  { preset: GuitarPhysTuningPreset.DropD, name: 'drop d', openMidi: [38, 45, 50, 55, 59, 64] },
+  { preset: GuitarPhysTuningPreset.Dadgad, name: 'dadgad', openMidi: [38, 45, 50, 55, 57, 62] },
+  { preset: GuitarPhysTuningPreset.OpenG, name: 'open g', openMidi: [38, 43, 50, 55, 59, 62] },
+  { preset: GuitarPhysTuningPreset.OpenD, name: 'open d', openMidi: [38, 45, 50, 54, 57, 62] }
+];
+
+/**
+ * Maps a GuitarDSL tuning descriptor (preset name and/or 6-string open MIDI array `[s6..s1]`)
+ * onto `guitar-phys` v0.0.1's `TuningPreset` enum. Non-preset custom tunings are explicitly
+ * flagged with `isCustom: true` so the engine does not silently resonate in an unrelated tuning.
+ */
+export function resolveGuitarPhysTuningPreset(
+  tuning?: { readonly preset?: string; readonly openMidi?: readonly number[] }
+): ResolvedGuitarPhysTuning {
+  if (!tuning) return { preset: GuitarPhysTuningPreset.Standard, isCustom: false };
+  if (typeof tuning.preset === 'string') {
+    const normalized = tuning.preset.trim().replace(/\s+/g, ' ').toLowerCase();
+    const byName = PRESET_OPEN_MIDI.find(entry => entry.name === normalized);
+    if (byName) return { preset: byName.preset, isCustom: false };
+  }
+  if (Array.isArray(tuning.openMidi) && tuning.openMidi.length === 6) {
+    const byPitches = PRESET_OPEN_MIDI.find(entry =>
+      entry.openMidi.every((midi, index) => tuning.openMidi![index] === midi)
+    );
+    if (byPitches) return { preset: byPitches.preset, isCustom: false };
+    return { preset: GuitarPhysTuningPreset.Standard, isCustom: true };
+  }
+  return { preset: GuitarPhysTuningPreset.Standard, isCustom: false };
 }
 
 export type GuitarParamSpec = {
@@ -193,7 +243,28 @@ function encodePresetRequest(presetId: GuitarFactoryPreset): Uint8Array {
   return concatBytes(cborHead(5, 1), cborText('preset_id'), cborHead(0, presetId));
 }
 
-function paramPlainToNormalized(id: GuitarParamId, plain: number): number {
+export function paramPlainToNormalized(id: GuitarParamId, plain: number): number {
+  // Enum / Int parameters in guitar-phys-wasm decode via floor(norm * count); use bucket centers.
+  switch (id) {
+    case GuitarParamId.GuitarModel: {
+      const idx = Math.max(0, Math.min(2, Math.round(plain)));
+      return (idx + 0.5) / 3;
+    }
+    case GuitarParamId.StringMode: {
+      const idx = Math.max(0, Math.min(1, Math.round(plain)));
+      return (idx + 0.5) / 2;
+    }
+    case GuitarParamId.TuningPreset: {
+      const idx = Math.max(0, Math.min(4, Math.round(plain)));
+      return (idx + 0.5) / 5;
+    }
+    case GuitarParamId.Capo: {
+      const idx = Math.max(0, Math.min(12, Math.round(plain)));
+      return (idx + 0.5) / 13;
+    }
+    default:
+      break;
+  }
   let min = 0;
   let max = 1;
   switch (id) {
@@ -220,6 +291,64 @@ function paramPlainToNormalized(id: GuitarParamId, plain: number): number {
   }
   const normalized = (plain - min) / (max - min);
   return Number.isFinite(normalized) ? Math.max(0, Math.min(1, normalized)) : 0;
+}
+
+/** Decode the canonical CBOR parameter snapshot emitted by `soraoto_plugin_control(4)`. */
+function decodeParameterSnapshotCbor(bytes: Uint8Array): Map<number, number> {
+  const result = new Map<number, number>();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let pos = 0;
+  const decoder = new TextDecoder();
+
+  const readUint = (ai: number): number => {
+    if (ai < 24) return ai;
+    if (ai === 24) return bytes[pos++]!;
+    if (ai === 25) { const v = view.getUint16(pos, false); pos += 2; return v; }
+    if (ai === 26) { const v = view.getUint32(pos, false); pos += 4; return v; }
+    throw new Error(`Unsupported CBOR uint ai=${ai}`);
+  };
+  const readValue = (): unknown => {
+    const head = bytes[pos++]!;
+    const major = head >> 5;
+    const ai = head & 0x1f;
+    if (major === 0) return readUint(ai);
+    if (major === 3) {
+      const len = readUint(ai);
+      const text = decoder.decode(bytes.subarray(pos, pos + len));
+      pos += len;
+      return text;
+    }
+    if (major === 4) {
+      const len = readUint(ai);
+      const arr: unknown[] = [];
+      for (let i = 0; i < len; i++) arr.push(readValue());
+      return arr;
+    }
+    if (major === 5) {
+      const len = readUint(ai);
+      const obj: Record<string, unknown> = {};
+      for (let i = 0; i < len; i++) {
+        const key = String(readValue());
+        obj[key] = readValue();
+      }
+      return obj;
+    }
+    if (head === 0xfb) {
+      const val = view.getFloat64(pos, false);
+      pos += 8;
+      return val;
+    }
+    if (head === 0xf6) return null;
+    throw new Error(`Unsupported CBOR head=0x${head.toString(16)}`);
+  };
+
+  const root = readValue() as { values?: Array<{ parameter_id?: number; value?: { normalized?: number } }> };
+  for (const entry of root?.values ?? []) {
+    if (typeof entry?.parameter_id === 'number' && typeof entry?.value?.normalized === 'number') {
+      result.set(entry.parameter_id, entry.value.normalized);
+    }
+  }
+  return result;
 }
 
 let cachedModule: WebAssembly.Module | undefined;
@@ -342,7 +471,7 @@ export class GuitarPhysInstance {
   private readonly outRPtr: number;
   private readonly evPtr: number;
   private readonly paramPtr: number;
-  private readonly initialParams: readonly GuitarParamSpec[];
+  private activeParams: GuitarParamSpec[];
   private disposed = false;
   private silent = true;
 
@@ -354,7 +483,7 @@ export class GuitarPhysInstance {
   ) {
     const instance = new WebAssembly.Instance(module, {});
     this.ex = instance.exports as unknown as GuitarPhysExports;
-    this.initialParams = initialParams;
+    this.activeParams = [...initialParams];
 
     if ((this.ex.soraoto_plugin_abi_version() >>> 0) !== SORAOTO_ABI_VERSION) {
       throw new Error('Incompatible guitar-phys ABI version');
@@ -406,7 +535,7 @@ export class GuitarPhysInstance {
     dv.setUint32(this.outBusPtr + 8, this.chTablePtr, true);
     dv.setUint32(this.outBusPtr + 12, 0, true);
 
-    this.applyInitialParams();
+    this.applyActiveParams();
   }
 
   get isSilent(): boolean {
@@ -487,13 +616,51 @@ export class GuitarPhysInstance {
     return allSilent;
   }
 
+  /** Update stored parameters and apply them immediately via a 0-frame process block. */
+  setParameters(params: readonly GuitarParamSpec[]): void {
+    if (this.disposed) return;
+    const merged = new Map<GuitarParamId, number>();
+    for (const spec of this.activeParams) merged.set(spec.id, spec.plainValue);
+    for (const spec of params) merged.set(spec.id, spec.plainValue);
+    this.activeParams = Array.from(merged, ([id, plainValue]) => ({ id, plainValue }));
+    this.applyActiveParams();
+  }
+
+  /** Query the WASM engine's current normalized parameter snapshot via ABI control opcode 4. */
+  readParameterSnapshot(): ReadonlyMap<number, number> {
+    if (this.disposed) return new Map();
+    this.ex.soraoto_plugin_stop_processing();
+    try {
+      const nullPtr = this.ex.soraoto_alloc(1, 8) >>> 0;
+      if (!nullPtr) throw new Error('Failed to allocate snapshot request');
+      this.mem()[nullPtr] = 0xf6;
+      const need = this.ex.soraoto_plugin_control(SORAOTO_CONTROL_GET_PARAMETER_SNAPSHOT, nullPtr, 1, 0, 0);
+      if (need <= 0) {
+        this.ex.soraoto_free(nullPtr, 1, 8);
+        throw new Error(`Parameter snapshot size query failed: ${need}`);
+      }
+      const resPtr = this.ex.soraoto_alloc(need, 8) >>> 0;
+      if (!resPtr) {
+        this.ex.soraoto_free(nullPtr, 1, 8);
+        throw new Error('Failed to allocate snapshot response');
+      }
+      const written = this.ex.soraoto_plugin_control(SORAOTO_CONTROL_GET_PARAMETER_SNAPSHOT, nullPtr, 1, resPtr, need);
+      const copy = written > 0 ? this.mem().slice(resPtr, resPtr + written) : new Uint8Array(0);
+      this.ex.soraoto_free(resPtr, need, 8);
+      this.ex.soraoto_free(nullPtr, 1, 8);
+      return decodeParameterSnapshotCbor(copy);
+    } finally {
+      this.ex.soraoto_plugin_start_processing();
+    }
+  }
+
   /** Reset internal string waveguides, body convolver, and room tail cleanly. */
   reset(): void {
     if (this.disposed) return;
     this.ex.soraoto_plugin_stop_processing();
     this.ex.soraoto_plugin_reset();
     this.ex.soraoto_plugin_start_processing();
-    this.applyInitialParams();
+    this.applyActiveParams();
     this.silent = true;
   }
 
@@ -516,13 +683,13 @@ export class GuitarPhysInstance {
     return new DataView(this.ex.memory.buffer);
   }
 
-  private applyInitialParams(): void {
-    if (this.initialParams.length === 0) return;
-    const count = Math.min(MAX_PARAMS_PER_BLOCK, this.initialParams.length);
+  private applyActiveParams(): void {
+    if (this.activeParams.length === 0) return;
+    const count = Math.min(MAX_PARAMS_PER_BLOCK, this.activeParams.length);
     const mem = this.mem();
     const dv = this.dv();
     for (let i = 0; i < count; i++) {
-      const spec = this.initialParams[i]!;
+      const spec = this.activeParams[i]!;
       const base = this.paramPtr + i * PARAM_SIZE;
       mem.fill(0, base, base + PARAM_SIZE);
       dv.setUint32(base, spec.id, true);

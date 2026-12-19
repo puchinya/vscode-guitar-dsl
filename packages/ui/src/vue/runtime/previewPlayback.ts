@@ -1,6 +1,11 @@
 import type { PlaybackHtmlData } from '../../previewHtml';
 import type { PlaybackControlState } from './playback';
-import { GuitarPhysDuoRenderer } from './guitarPhysAudio';
+import {
+  DEFAULT_GUITAR_CHUNK_FRAMES,
+  GuitarPhysDuoRenderer,
+  PRE_EVENT_LEAD_SECONDS,
+  type GuitarPhysInstrumentConfig
+} from './guitarPhysAudio';
 import { hasGuitarPhysWasmSource, loadGuitarPhysWasmModule } from './guitarPhysWasm';
 
 type PlaybackEvent = PlaybackHtmlData['events'][number];
@@ -18,8 +23,9 @@ type ScheduledNode = {
 
 const MASTER_GAIN_LEVEL = 0.85;
 const CLICK_VOLUME = 0.15;
-const LOOKAHEAD_SECONDS = 0.14;
-const GUITAR_CHUNK_FRAMES = 2048;
+const RENDER_LOOKAHEAD_SECONDS = 0.14;
+const EVENT_LOOKAHEAD_SECONDS = RENDER_LOOKAHEAD_SECONDS + PRE_EVENT_LEAD_SECONDS;
+const GUITAR_CHUNK_FRAMES = DEFAULT_GUITAR_CHUNK_FRAMES;
 
 /** One lazy AudioContext and one scheduler for a mounted Preview surface. */
 export class PreviewPlaybackController {
@@ -451,9 +457,15 @@ export class PreviewPlaybackController {
     if (wasmPromise) {
       const module = await wasmPromise;
       if (!this.isCurrentPlayIntent(playIntent, timeline, context)) return undefined;
+      const instrument: GuitarPhysInstrumentConfig = {
+        tuning: timeline.tuning,
+        capo: timeline.capo
+      };
       if (!this.synth || this.synth.sampleRate !== context.sampleRate) {
         this.synth?.dispose();
-        this.synth = new GuitarPhysDuoRenderer(module, context.sampleRate || 48000, GUITAR_CHUNK_FRAMES);
+        this.synth = new GuitarPhysDuoRenderer(module, context.sampleRate || 48000, GUITAR_CHUNK_FRAMES, instrument);
+      } else {
+        this.synth.configureInstrument(instrument);
       }
     }
     if (!this.isCurrentPlayIntent(playIntent, timeline, context)) return undefined;
@@ -633,7 +645,8 @@ export class PreviewPlaybackController {
       this.transport = 'playing';
     }
     const now = context.currentTime;
-    const horizon = now + LOOKAHEAD_SECONDS;
+    const renderHorizon = now + RENDER_LOOKAHEAD_SECONDS;
+    const eventHorizon = now + EVENT_LOOKAHEAD_SECONDS;
     if (this.synth && this.synth.nextChunkAudioTime < now - 0.1) {
       this.synth.startStream(now);
     }
@@ -646,15 +659,16 @@ export class PreviewPlaybackController {
       this.scheduleLoopTieRestarts(context, audioCursor, loopStart!);
       this.tieRestartPending = false;
     }
-    while (audioCursor < horizon) {
+    while (audioCursor < eventHorizon) {
       const scoreBoundary = looping ? loopEnd! : Number(this.data.durationSeconds) || 0;
       if (scoreCursor >= scoreBoundary) {
         if (!looping) break;
+        this.synth?.scheduleLoopBoundary(audioCursor);
         scoreCursor = loopStart!;
         this.scheduleLoopTieRestarts(context, audioCursor, scoreCursor);
       }
       const scoreEnd = Math.min(scoreBoundary,
-        scoreCursor + (horizon - audioCursor) * this.speed);
+        scoreCursor + (eventHorizon - audioCursor) * this.speed);
       if (scoreEnd <= scoreCursor) break;
       for (const event of this.data.events) {
         if (event.timeSeconds < scoreCursor || event.timeSeconds >= scoreEnd) continue;
@@ -664,6 +678,7 @@ export class PreviewPlaybackController {
       audioCursor += (scoreEnd - scoreCursor) / this.speed;
       scoreCursor = scoreEnd;
       if (looping && scoreCursor >= loopEnd!) {
+        this.synth?.scheduleLoopBoundary(audioCursor);
         scoreCursor = loopStart!;
         this.scheduleLoopTieRestarts(context, audioCursor, scoreCursor);
       } else if (!looping && scoreCursor >= (Number(this.data.durationSeconds) || 0)) break;
@@ -672,10 +687,27 @@ export class PreviewPlaybackController {
     this.cursorScoreTime = scoreCursor;
 
     if (this.synth) {
-      while (this.synth.nextChunkAudioTime < horizon) {
+      const totalDuration = Number(this.data.durationSeconds) || 0;
+      const reachedScoreEnd = !looping && scoreCursor >= totalDuration;
+      const scoreEndAudioTime = this.anchorAudioTime + Math.max(0, totalDuration - this.anchorScoreTime) / this.speed;
+      const safeRenderUntil = reachedScoreEnd
+        ? Math.min(renderHorizon, scoreEndAudioTime)
+        : Math.min(renderHorizon, audioCursor - PRE_EVENT_LEAD_SECONDS);
+
+      while (this.synth.nextChunkEndAudioTime <= safeRenderUntil + 1e-6) {
         const chunk = this.synth.renderNextChunk();
         if (!chunk.silent) {
           this.scheduleGuitarChunk(context, chunk.startAudioTime, chunk.left, chunk.right);
+        }
+      }
+
+      if (reachedScoreEnd && safeRenderUntil >= scoreEndAudioTime - 1e-6 && this.synth.nextChunkAudioTime < scoreEndAudioTime - 1e-6) {
+        const remainingFrames = Math.ceil((scoreEndAudioTime - this.synth.nextChunkAudioTime) * this.synth.sampleRate);
+        if (remainingFrames > 0) {
+          const chunk = this.synth.renderNextChunk(remainingFrames);
+          if (!chunk.silent) {
+            this.scheduleGuitarChunk(context, chunk.startAudioTime, chunk.left, chunk.right);
+          }
         }
       }
     }

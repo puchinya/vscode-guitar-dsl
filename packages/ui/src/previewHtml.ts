@@ -127,6 +127,8 @@ export interface PlaybackHtmlData {
   countInDurationSeconds: number;
   countInClicks: { timeSeconds: number; accent: boolean }[];
   labels: Record<string, string>;
+  tuning?: { readonly preset?: string; readonly openMidi: readonly number[] };
+  capo?: number;
   error?: string;
   progressionAudioLeaseId?: string;
   requireProgressionAudioLeaseSync?: boolean;
@@ -208,13 +210,17 @@ export type ProgressionAuditionMode = 'chord' | 'bars' | 'melody' | 'song';
 
 export interface ProgressionAuditionPlaybackData {
   readonly durationSeconds: number;
+  readonly tuning?: { readonly preset?: string; readonly openMidi: readonly number[] };
+  readonly capo?: number;
   readonly events: readonly {
-    readonly kind: 'pitched' | 'rhythmAttack';
+    readonly kind: 'pitched' | 'rhythmAttack' | 'rhythmBrush' | 'rhythmMute';
     readonly source?: 'melody' | 'inline' | 'rhythm';
     readonly timeSeconds: number;
     readonly durationSeconds: number;
     readonly midiNotes: readonly number[];
     readonly guitarNotes?: readonly GuitarNoteVoicing[];
+    readonly stringAttack?: number;
+    readonly releaseTailSeconds?: number;
     readonly chordName?: string;
     readonly direction?: 'down' | 'up';
     readonly accent?: boolean;
@@ -5269,7 +5275,12 @@ function buildPlaybackHtmlData(score: ParsedScore, msgs: Messages): PlaybackHtml
     practiceGuide,
     countInDurationSeconds,
     countInClicks,
-    labels
+    labels,
+    tuning: {
+      ...(score.tuning.preset === undefined ? {} : { preset: score.tuning.preset }),
+      openMidi: [...score.tuning.openMidi]
+    },
+    capo: effectiveCapo
   };
 }
 
@@ -5340,10 +5351,11 @@ export function buildProgressionAuditionPlaybackData(
   }
 
   const occurrenceTempoByIndex = new Map(playback.occurrences.map(item => [item.occurrenceIndex, item.tempoBpm]));
-  const auditionEvents = events.filter(
-    (event): event is Extract<PlaybackHtmlEvent, { kind: 'pitched' | 'rhythmAttack' }> =>
-      (event.kind === 'pitched' || event.kind === 'rhythmAttack') && event.midiNotes.length > 0
-  )
+  type AuditionSourceEvent = Extract<PlaybackHtmlEvent, { kind: 'pitched' | 'rhythmAttack' | 'rhythmBrush' | 'rhythmMute' }>;
+  const auditionEvents = events.filter((event): event is AuditionSourceEvent => {
+    if (event.kind === 'rhythmBrush' || event.kind === 'rhythmMute') return true;
+    return (event.kind === 'pitched' || event.kind === 'rhythmAttack') && event.midiNotes.length > 0;
+  })
     .map(event => ({
       kind: event.kind,
       ...(event.kind === 'pitched' ? { source: event.source } : {}),
@@ -5351,25 +5363,36 @@ export function buildProgressionAuditionPlaybackData(
       durationSeconds: event.durationSeconds,
       midiNotes: event.midiNotes,
       ...(event.guitarNotes !== undefined ? { guitarNotes: event.guitarNotes } : {}),
-      ...(event.kind === 'rhythmAttack' && event.chord ? { chordName: event.chord.name } : {}),
-      ...(event.kind === 'rhythmAttack' && event.direction ? { direction: event.direction } : {}),
-      ...(event.accent ? { accent: true } : {}),
+      ...(event.kind === 'rhythmAttack' && event.stringAttack !== undefined ? { stringAttack: event.stringAttack } : {}),
+      ...((event.kind === 'rhythmAttack' || event.kind === 'pitched') && event.releaseTailSeconds !== undefined
+        ? { releaseTailSeconds: event.releaseTailSeconds } : {}),
+      ...((event.kind === 'rhythmAttack' || event.kind === 'rhythmBrush') && event.chord
+        ? { chordName: event.chord.name } : {}),
+      ...((event.kind === 'rhythmAttack' || event.kind === 'rhythmBrush') && event.direction
+        ? { direction: event.direction } : {}),
+      ...((event.kind === 'rhythmAttack' || event.kind === 'rhythmBrush' || event.kind === 'pitched') && event.accent
+        ? { accent: true } : {}),
       ...(event.kind === 'rhythmAttack' && event.arpeggio ? { arpeggio: true } : {}),
-      ...(event.palmMute ? { palmMute: true } : {}),
-      ...(event.letRing ? { letRing: true } : {}),
-      ...(event.staccato ? { staccato: true } : {}),
-      ...(event.fermata ? { fermata: true } : {}),
+      ...((event.kind === 'rhythmAttack' || event.kind === 'pitched') && event.palmMute ? { palmMute: true } : {}),
+      ...((event.kind === 'rhythmAttack' || event.kind === 'pitched') && event.letRing ? { letRing: true } : {}),
+      ...((event.kind === 'rhythmAttack' || event.kind === 'pitched') && event.staccato ? { staccato: true } : {}),
+      ...((event.kind === 'rhythmAttack' || event.kind === 'pitched') && event.fermata ? { fermata: true } : {}),
       ...(event.kind === 'pitched' && event.vibrato ? { vibrato: true } : {}),
       ...(event.kind === 'pitched' && event.harmonic ? { harmonic: true } : {}),
       ...(occurrenceTempoByIndex.has(event.occurrenceIndex) ? { tempoBpm: occurrenceTempoByIndex.get(event.occurrenceIndex) } : {})
     }));
-  if (auditionEvents.length === 0) {
+  const hasAudibleEvent = auditionEvents.some(event =>
+    event.kind === 'rhythmBrush' || ((event.kind === 'pitched' || event.kind === 'rhythmAttack') && event.midiNotes.length > 0)
+  );
+  if (!hasAudibleEvent) {
     return { ok: false, code: 'audioUnavailable', message: msgs.uiProgressionAudioUnavailable };
   }
   return {
     ok: true,
     data: {
       durationSeconds,
+      ...(playback.tuning ? { tuning: playback.tuning } : {}),
+      ...(playback.capo !== undefined ? { capo: playback.capo } : {}),
       events: auditionEvents
     }
   };

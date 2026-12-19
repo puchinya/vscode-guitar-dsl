@@ -6,10 +6,20 @@ import {
   GuitarFactoryPreset,
   GuitarParamId,
   GuitarPhysInstance,
+  GuitarPhysTuningPreset,
   GuitarPickDirection,
+  resolveGuitarPhysTuningPreset,
   type GuitarParamSpec,
   type GuitarPhysRealtimeEvent
 } from './guitarPhysWasm';
+
+export interface GuitarPhysInstrumentConfig {
+  readonly tuning?: {
+    readonly preset?: string;
+    readonly openMidi?: readonly number[];
+  };
+  readonly capo?: number;
+}
 
 export interface GuitarPhysEventInput {
   readonly kind: 'pitched' | 'rhythmAttack' | 'rhythmBrush' | 'rhythmMute' | 'rest' | 'metronome';
@@ -34,18 +44,33 @@ export interface GuitarPhysEventInput {
   readonly tempoBpm?: number;
 }
 
+/**
+ * Maximum lead time by which a scheduled attack can emit an earlier sub-event
+ * (max `chordChangeLiftSec` = 48 ms, `CC_PICK_POSITION` = 3 ms, plus margin).
+ * No PCM chunk ending at `T` may be rendered until all timeline events up to
+ * `T + PRE_EVENT_LEAD_SECONDS` have been scheduled (or the timeline has ended).
+ */
+export const PRE_EVENT_LEAD_SECONDS = 0.055;
+
+/** Default stereo PCM chunk length (1024 samples = 21.33 ms @ 48 kHz, exact multiple of 128-frame quantum). */
+export const DEFAULT_GUITAR_CHUNK_FRAMES = 1024;
+
+const RHYTHM_BASE_SYMPATHETIC_LEVEL = 0.40;
+
 const RHYTHM_INITIAL_PARAMS: readonly GuitarParamSpec[] = [
   { id: GuitarParamId.PickPosition, plainValue: 0.24 },
   { id: GuitarParamId.PickHardness, plainValue: 0.48 },
   { id: GuitarParamId.PickNoise, plainValue: 0.14 },
   { id: GuitarParamId.SqueakLevel, plainValue: 0.08 },
-  { id: GuitarParamId.SympatheticLevel, plainValue: 0.40 },
+  { id: GuitarParamId.SympatheticLevel, plainValue: RHYTHM_BASE_SYMPATHETIC_LEVEL },
   { id: GuitarParamId.BodyAirResonance, plainValue: 0.70 },
   { id: GuitarParamId.BodyBrightness, plainValue: 0.56 },
   { id: GuitarParamId.StereoWidth, plainValue: 0.56 }
 ];
 
 const MELODY_INITIAL_PARAMS: readonly GuitarParamSpec[] = [
+  { id: GuitarParamId.TuningPreset, plainValue: GuitarPhysTuningPreset.Standard },
+  { id: GuitarParamId.Capo, plainValue: 0 },
   { id: GuitarParamId.FingerMix, plainValue: 0.44 },
   { id: GuitarParamId.PickPosition, plainValue: 0.19 },
   { id: GuitarParamId.PickHardness, plainValue: 0.56 },
@@ -103,7 +128,7 @@ interface PlannedStrumHit {
   readonly string?: number;
   readonly fret?: number;
   readonly midi: number;
-  readonly voicingKey: number; // 0..5 for string 6..1, or -1 for fallback pitch
+  readonly voicingKey: number;
   readonly offsetSec: number;
   readonly velocity: number;
   readonly direction: GuitarPickDirection;
@@ -114,10 +139,6 @@ interface StrumPlan {
   readonly pickPositionDelta: number;
 }
 
-/**
- * Port of `guitar-phys-core::strum::plan_strum` for natural acoustic chord strumming
- * (down/up wrist curve, tempo/velocity scaling, arpeggio/fermata rolls, and subtle humanization).
- */
 function planGuitarStrum(
   notes: readonly GuitarNoteVoicing[],
   options: {
@@ -131,12 +152,10 @@ function planGuitarStrum(
   },
   rng: DeterministicRng
 ): StrumPlan {
-  // Notes come ordered string 6 (bass) -> string 1 (treble)
   const ordered = options.down
     ? [...notes].sort((a, b) => b.string - a.string)
     : [...notes].sort((a, b) => a.string - b.string);
 
-  // Upstrokes naturally target the top treble strings unless arpeggiated/fermata
   const selected = !options.down && !options.isArp && !options.isFermata && !options.isBrush && ordered.length > 4
     ? ordered.slice(0, 4)
     : ordered;
@@ -163,7 +182,6 @@ function planGuitarStrum(
     const velScale = 1 + velSpeed * (0.72 - effVel) * 0.45;
     totalSweepSec = clamp(baseSpan * tempoScale * velScale, 0.010, 0.058);
   }
-  // Never let the strum spread exceed 45% of the stroke duration for fast 16th-note patterns
   if (options.durationSec > 0) {
     totalSweepSec = Math.min(totalSweepSec, Math.max(0.004, options.durationSec * 0.45));
   }
@@ -203,10 +221,6 @@ function planGuitarStrum(
   return { hits, pickPositionDelta };
 }
 
-/**
- * Choose an idiomatic acoustic guitar `(string 1..6, fret 0..17)` for a melody MIDI pitch,
- * matching `guitar-phys-cli`'s `pick_melody_position` while extending gracefully to bass notes.
- */
 function pickMelodyPosition(
   midi: number,
   prevFret: number,
@@ -238,7 +252,6 @@ function pickMelodyPosition(
   }
 
   if (bestString === undefined) {
-    // Allow frets up to 22 on string 1 for high notes, or let WASM allocator handle out-of-range pitches.
     const highFret = Math.round(midi) - STANDARD_OPEN_MIDI_BY_STRING[0];
     if (highFret >= 0 && highFret <= 22 && !usedStrings.has(1)) {
       return { string: 1, fret: highFret };
@@ -252,7 +265,13 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 interface QueuedEvent {
   readonly sampleIndex: number;
+  readonly epoch: number;
   readonly event: DistributiveOmit<GuitarPhysRealtimeEvent, 'sampleOffset'>;
+}
+
+interface LoopBoundary {
+  readonly sampleIndex: number;
+  readonly nextEpoch: number;
 }
 
 /**
@@ -261,19 +280,23 @@ interface QueuedEvent {
  */
 export class GuitarPhysDuoRenderer {
   readonly sampleRate: number;
+  readonly chunkFrames: number;
   private readonly rhythm: GuitarPhysInstance;
   private readonly melody: GuitarPhysInstance;
   private readonly rng = new DeterministicRng(0x5A179C21);
   private readonly rhythmQueue: QueuedEvent[] = [];
   private readonly melodyQueue: QueuedEvent[] = [];
+  private readonly loopBoundaries: LoopBoundary[] = [];
   private readonly scratchRhyL: Float32Array;
   private readonly scratchRhyR: Float32Array;
   private readonly scratchMelL: Float32Array;
   private readonly scratchMelR: Float32Array;
-  private readonly chunkFrames: number;
 
   private streamOriginAudioTime = 0;
   private nextRenderSample = 0;
+  private scheduleEpoch = 0;
+  private scheduleEpochStartSample = 0;
+  private renderEpoch = 0;
   private nextEventId = 1;
   private prevChordSignature = '';
   private prevRhythmFrets: Array<number | null> = [null, null, null, null, null, null];
@@ -282,8 +305,16 @@ export class GuitarPhysDuoRenderer {
   private prevMelString = 2;
   private melPickAlt = false;
   private disposed = false;
+  private instrumentTuningPreset: GuitarPhysTuningPreset = GuitarPhysTuningPreset.Standard;
+  private instrumentIsCustomTuning = false;
+  private instrumentCapo = 0;
 
-  constructor(module: WebAssembly.Module, sampleRate: number, chunkFrames = 2048) {
+  constructor(
+    module: WebAssembly.Module,
+    sampleRate: number,
+    chunkFrames = DEFAULT_GUITAR_CHUNK_FRAMES,
+    instrument?: GuitarPhysInstrumentConfig
+  ) {
     this.sampleRate = Math.max(8000, Math.min(192000, Number.isFinite(sampleRate) ? sampleRate : 48000));
     this.chunkFrames = chunkFrames;
     this.rhythm = new GuitarPhysInstance(module, this.sampleRate, GuitarFactoryPreset.SteelDreadnought, RHYTHM_INITIAL_PARAMS);
@@ -292,6 +323,45 @@ export class GuitarPhysDuoRenderer {
     this.scratchRhyR = new Float32Array(chunkFrames);
     this.scratchMelL = new Float32Array(chunkFrames);
     this.scratchMelR = new Float32Array(chunkFrames);
+    if (instrument) this.configureInstrument(instrument);
+  }
+
+  /**
+   * Configure the rhythm guitar's physical open-string tuning preset and capo (`0..12`).
+   * The melody guitar intentionally remains in Standard / Capo 0 (sounding pitch, non-capo-shifted).
+   * For arbitrary custom tunings outside `guitar-phys` v0.0.1's 5 presets, sympathetic open-string
+   * resonance is set to 0 so unplucked strings never resonate in an unrelated tuning.
+   */
+  configureInstrument(instrument?: GuitarPhysInstrumentConfig): void {
+    if (this.disposed) return;
+    const resolved = resolveGuitarPhysTuningPreset(instrument?.tuning);
+    const rawCapo = Number(instrument?.capo);
+    const capo = Number.isInteger(rawCapo) && rawCapo >= 0 && rawCapo <= 12 ? rawCapo : 0;
+    this.instrumentTuningPreset = resolved.preset;
+    this.instrumentIsCustomTuning = resolved.isCustom;
+    this.instrumentCapo = capo;
+    this.rhythm.setParameters([
+      { id: GuitarParamId.TuningPreset, plainValue: resolved.preset },
+      { id: GuitarParamId.Capo, plainValue: capo },
+      { id: GuitarParamId.SympatheticLevel, plainValue: resolved.isCustom ? 0.0 : RHYTHM_BASE_SYMPATHETIC_LEVEL }
+    ]);
+  }
+
+  get configuredInstrument(): { readonly tuningPreset: GuitarPhysTuningPreset; readonly isCustomTuning: boolean; readonly capo: number } {
+    return {
+      tuningPreset: this.instrumentTuningPreset,
+      isCustomTuning: this.instrumentIsCustomTuning,
+      capo: this.instrumentCapo
+    };
+  }
+
+  /** Inspect live WASM parameter snapshots (for verification tests). */
+  readRhythmParameterSnapshot(): ReadonlyMap<number, number> {
+    return this.rhythm.readParameterSnapshot();
+  }
+
+  readMelodyParameterSnapshot(): ReadonlyMap<number, number> {
+    return this.melody.readParameterSnapshot();
   }
 
   /** Reset synthesis state and establish the audio-clock origin for the next stream. */
@@ -299,30 +369,56 @@ export class GuitarPhysDuoRenderer {
     this.resetState();
     this.streamOriginAudioTime = originAudioTime;
     this.nextRenderSample = 0;
+    this.scheduleEpoch = 0;
+    this.scheduleEpochStartSample = 0;
+    this.renderEpoch = 0;
   }
 
-  /** Reset all queued events and string waveguides immediately. */
+  /** Reset all queued events, loop barriers, and string waveguides immediately. */
   resetState(): void {
     this.rhythmQueue.length = 0;
     this.melodyQueue.length = 0;
+    this.loopBoundaries.length = 0;
     this.rhythm.reset();
     this.melody.reset();
     this.rng.reset(0x5A179C21);
+    this.scheduleEpoch = 0;
+    this.scheduleEpochStartSample = 0;
+    this.renderEpoch = 0;
     this.nextEventId = 1;
-    this.prevChordSignature = '';
-    this.prevRhythmFrets = [null, null, null, null, null, null];
-    this.activeRhythmIds = [undefined, undefined, undefined, undefined, undefined, undefined];
-    this.prevMelFret = 5;
-    this.prevMelString = 2;
-    this.melPickAlt = false;
+    this.resetPhraseTracking();
+  }
+
+  /**
+   * Schedule a sample-exact hard cut at Loop B (`boundaryAudioTime`).
+   * At that exact sample, all ringing waveguide/body/room tails and stale events from the
+   * previous loop iteration are cleared before any Loop A events of the next iteration execute.
+   */
+  scheduleLoopBoundary(boundaryAudioTime: number): void {
+    if (this.disposed) return;
+    const rawSample = Math.round((boundaryAudioTime - this.streamOriginAudioTime) * this.sampleRate);
+    const boundarySample = Math.max(this.nextRenderSample, this.scheduleEpochStartSample, rawSample);
+    const nextEpoch = this.scheduleEpoch + 1;
+    this.loopBoundaries.push({ sampleIndex: boundarySample, nextEpoch });
+    this.scheduleEpoch = nextEpoch;
+    this.scheduleEpochStartSample = boundarySample;
+    this.resetPhraseTracking();
+  }
+
+  get chunkDurationSeconds(): number {
+    return this.chunkFrames / this.sampleRate;
   }
 
   get nextChunkAudioTime(): number {
     return this.streamOriginAudioTime + this.nextRenderSample / this.sampleRate;
   }
 
+  get nextChunkEndAudioTime(): number {
+    return this.streamOriginAudioTime + (this.nextRenderSample + this.chunkFrames) / this.sampleRate;
+  }
+
   get hasPendingWork(): boolean {
-    return this.rhythmQueue.length > 0 || this.melodyQueue.length > 0
+    return this.rhythmQueue.length > 0 || this.melodyQueue.length > 0 || this.loopBoundaries.length > 0
       || !this.rhythm.isSilent || !this.melody.isSilent;
   }
 
@@ -343,21 +439,12 @@ export class GuitarPhysDuoRenderer {
 
     if (event.kind === 'rhythmMute') {
       const sample = this.toSample(audioWhen);
-      this.rhythmQueue.push({
-        sampleIndex: sample,
-        event: { kind: 'controller', controllerId: CC_DAMPER, value: 1.0 }
-      });
-      this.rhythmQueue.push({
-        sampleIndex: sample + 1,
-        event: { kind: 'controller', controllerId: CC_DAMPER, value: 0.0 }
-      });
+      this.pushRhythmEvent(sample, { kind: 'controller', controllerId: CC_DAMPER, value: 1.0 });
+      this.pushRhythmEvent(sample + 1, { kind: 'controller', controllerId: CC_DAMPER, value: 0.0 });
       for (let i = 0; i < 6; i++) {
         const activeId = this.activeRhythmIds[i];
         if (activeId !== undefined) {
-          this.rhythmQueue.push({
-            sampleIndex: sample,
-            event: { kind: 'noteOff', eventId: activeId, releaseVelocity: 0.85 }
-          });
+          this.pushRhythmEvent(sample, { kind: 'noteOff', eventId: activeId, releaseVelocity: 0.85 });
           this.activeRhythmIds[i] = undefined;
         }
       }
@@ -368,12 +455,12 @@ export class GuitarPhysDuoRenderer {
       const brushNotes: GuitarNoteVoicing[] = event.guitarNotes && event.guitarNotes.length > 0
         ? [...event.guitarNotes]
         : [
-          { string: 6, fret: 0, midi: 40 },
-          { string: 5, fret: 0, midi: 45 },
-          { string: 4, fret: 0, midi: 50 },
-          { string: 3, fret: 0, midi: 55 },
-          { string: 2, fret: 0, midi: 59 },
-          { string: 1, fret: 0, midi: 64 }
+          { string: 6, fret: 0, midi: 40 + this.instrumentCapo },
+          { string: 5, fret: 0, midi: 45 + this.instrumentCapo },
+          { string: 4, fret: 0, midi: 50 + this.instrumentCapo },
+          { string: 3, fret: 0, midi: 55 + this.instrumentCapo },
+          { string: 2, fret: 0, midi: 59 + this.instrumentCapo },
+          { string: 1, fret: 0, midi: 64 + this.instrumentCapo }
         ];
       const plan = planGuitarStrum(brushNotes, {
         down: event.direction !== 'up',
@@ -386,20 +473,17 @@ export class GuitarPhysDuoRenderer {
       }, this.rng);
 
       for (const hit of plan.hits) {
-        const hitTime = Math.min(audioWhen + hit.offsetSec, Math.max(audioWhen, endTimeLimit - 0.005));
+        const hitTime = Math.min(audioWhen + hit.offsetSec, Math.max(audioWhen, endTimeLimit - 0.002));
         const eventId = this.nextEventId++;
-        this.rhythmQueue.push({
-          sampleIndex: this.toSample(hitTime),
-          event: {
-            kind: 'noteOn',
-            eventId,
-            pitchSemitones: hit.midi,
-            velocity: hit.velocity,
-            articulation: GuitarArticulation.Brush,
-            string: hit.string,
-            fret: hit.fret,
-            pickDirection: hit.direction
-          }
+        this.pushRhythmEvent(this.toSample(hitTime), {
+          kind: 'noteOn',
+          eventId,
+          pitchSemitones: hit.midi,
+          velocity: hit.velocity,
+          articulation: GuitarArticulation.Brush,
+          string: hit.string,
+          fret: hit.fret,
+          pickDirection: hit.direction
         });
       }
       return;
@@ -422,54 +506,92 @@ export class GuitarPhysDuoRenderer {
   }
 
   /**
-   * Render the next stereo chunk of `chunkFrames` samples.
-   * Advances `nextRenderSample` by `chunkFrames`.
+   * Render the next stereo chunk (up to `frameCount`, default `chunkFrames`).
+   * Honors sample-exact loop boundaries inside the chunk by micro-fading the tail, resetting
+   * both WASM engines, discarding stale events from the ended epoch, and continuing cleanly.
    */
-  renderNextChunk(): {
+  renderNextChunk(frameCount = this.chunkFrames): {
     readonly startAudioTime: number;
     readonly left: Float32Array;
     readonly right: Float32Array;
     readonly silent: boolean;
   } {
+    const frames = Math.max(1, Math.min(this.chunkFrames, Math.trunc(frameCount)));
     const startSample = this.nextRenderSample;
-    const endSample = startSample + this.chunkFrames;
+    const endSample = startSample + frames;
     const startAudioTime = this.streamOriginAudioTime + startSample / this.sampleRate;
     this.nextRenderSample = endSample;
 
-    const rhyEvents = this.drainEventsForWindow(this.rhythmQueue, startSample, endSample);
-    const melEvents = this.drainEventsForWindow(this.melodyQueue, startSample, endSample);
+    const left = new Float32Array(frames);
+    const right = new Float32Array(frames);
 
-    const rhySilent = this.rhythm.renderFrames(this.chunkFrames, rhyEvents, this.scratchRhyL, this.scratchRhyR, 0);
-    const melSilent = this.melody.renderFrames(this.chunkFrames, melEvents, this.scratchMelL, this.scratchMelR, 0);
+    let cursorSample = startSample;
+    let maxPeak = 0;
 
-    const left = new Float32Array(this.chunkFrames);
-    const right = new Float32Array(this.chunkFrames);
-    if (rhySilent && melSilent) {
-      return { startAudioTime, left, right, silent: true };
-    }
+    while (cursorSample < endSample) {
+      // Apply any boundary at exact cursorSample before rendering this sub-segment
+      while (this.loopBoundaries.length > 0 && this.loopBoundaries[0]!.sampleIndex <= cursorSample) {
+        const boundary = this.loopBoundaries.shift()!;
+        this.applyLoopBoundaryReset(boundary.nextEpoch);
+      }
 
-    // Studio acoustic guitar duo stereo mix (matching guitar-phys-cli song_guitardsl.rs):
-    // Rhythm subtly left (-20%), Melody subtly right (+18%), clean soft ceiling.
-    let peak = 0;
-    for (let i = 0; i < this.chunkFrames; i++) {
-      const l = this.scratchRhyL[i]! * 0.86 + this.scratchMelL[i]! * 0.80;
-      const r = this.scratchRhyR[i]! * 0.72 + this.scratchMelR[i]! * 0.96;
-      left[i] = l;
-      right[i] = r;
-      const absL = Math.abs(l);
-      const absR = Math.abs(r);
-      if (absL > peak) peak = absL;
-      if (absR > peak) peak = absR;
-    }
+      const nextBoundary = this.loopBoundaries[0];
+      const segEnd = nextBoundary && nextBoundary.sampleIndex < endSample
+        ? nextBoundary.sampleIndex
+        : endSample;
+      const segFrames = segEnd - cursorSample;
+      const outOffset = cursorSample - startSample;
 
-    if (peak > 0.94) {
-      for (let i = 0; i < this.chunkFrames; i++) {
-        left[i] = Math.tanh(left[i]! * 1.05) * 0.94;
-        right[i] = Math.tanh(right[i]! * 1.05) * 0.94;
+      if (segFrames > 0) {
+        const rhyEvents = this.drainEventsForWindow(this.rhythmQueue, cursorSample, segEnd, this.renderEpoch);
+        const melEvents = this.drainEventsForWindow(this.melodyQueue, cursorSample, segEnd, this.renderEpoch);
+
+        const rhySilent = this.rhythm.renderFrames(segFrames, rhyEvents, this.scratchRhyL, this.scratchRhyR, 0);
+        const melSilent = this.melody.renderFrames(segFrames, melEvents, this.scratchMelL, this.scratchMelR, 0);
+
+        if (!rhySilent || !melSilent) {
+          let segPeak = 0;
+          for (let i = 0; i < segFrames; i++) {
+            const l = this.scratchRhyL[i]! * 0.86 + this.scratchMelL[i]! * 0.80;
+            const r = this.scratchRhyR[i]! * 0.72 + this.scratchMelR[i]! * 0.96;
+            left[outOffset + i] = l;
+            right[outOffset + i] = r;
+            const absL = Math.abs(l);
+            const absR = Math.abs(r);
+            if (absL > segPeak) segPeak = absL;
+            if (absR > segPeak) segPeak = absR;
+          }
+          if (segPeak > 0.94) {
+            for (let i = 0; i < segFrames; i++) {
+              left[outOffset + i] = Math.tanh(left[outOffset + i]! * 1.05) * 0.94;
+              right[outOffset + i] = Math.tanh(right[outOffset + i]! * 1.05) * 0.94;
+            }
+            segPeak = 0.94;
+          }
+          if (segPeak > maxPeak) maxPeak = segPeak;
+        }
+
+        // If this segment ends at a hard loop boundary, apply a click-free micro-fade to 0
+        // over the final <= 64 samples (~1.3 ms) so cutting ringing tails never pops.
+        if (nextBoundary && segEnd === nextBoundary.sampleIndex) {
+          const fadeSamples = Math.min(64, segFrames);
+          const fadeStart = outOffset + segFrames - fadeSamples;
+          for (let i = 0; i < fadeSamples; i++) {
+            const gain = fadeSamples <= 1 ? 0 : (fadeSamples - 1 - i) / (fadeSamples - 1);
+            left[fadeStart + i] = left[fadeStart + i]! * gain;
+            right[fadeStart + i] = right[fadeStart + i]! * gain;
+          }
+        }
+      }
+
+      cursorSample = segEnd;
+      while (this.loopBoundaries.length > 0 && this.loopBoundaries[0]!.sampleIndex <= cursorSample) {
+        const boundary = this.loopBoundaries.shift()!;
+        this.applyLoopBoundaryReset(boundary.nextEpoch);
       }
     }
 
-    return { startAudioTime, left, right, silent: peak < 1e-6 };
+    return { startAudioTime, left, right, silent: maxPeak < 1e-6 };
   }
 
   dispose(): void {
@@ -477,8 +599,43 @@ export class GuitarPhysDuoRenderer {
     this.disposed = true;
     this.rhythmQueue.length = 0;
     this.melodyQueue.length = 0;
+    this.loopBoundaries.length = 0;
     this.rhythm.dispose();
     this.melody.dispose();
+  }
+
+  private resetPhraseTracking(): void {
+    this.prevChordSignature = '';
+    this.prevRhythmFrets = [null, null, null, null, null, null];
+    this.activeRhythmIds = [undefined, undefined, undefined, undefined, undefined, undefined];
+    this.prevMelFret = 5;
+    this.prevMelString = 2;
+    this.melPickAlt = false;
+  }
+
+  private applyLoopBoundaryReset(nextEpoch: number): void {
+    this.discardEventsBeforeEpoch(this.rhythmQueue, nextEpoch);
+    this.discardEventsBeforeEpoch(this.melodyQueue, nextEpoch);
+    this.rhythm.reset();
+    this.melody.reset();
+    this.renderEpoch = nextEpoch;
+  }
+
+  private discardEventsBeforeEpoch(queue: QueuedEvent[], minEpoch: number): void {
+    let writeIdx = 0;
+    for (let i = 0; i < queue.length; i++) {
+      const entry = queue[i]!;
+      if (entry.epoch >= minEpoch) queue[writeIdx++] = entry;
+    }
+    queue.length = writeIdx;
+  }
+
+  private pushRhythmEvent(sampleIndex: number, event: DistributiveOmit<GuitarPhysRealtimeEvent, 'sampleOffset'>): void {
+    this.rhythmQueue.push({ sampleIndex, epoch: this.scheduleEpoch, event });
+  }
+
+  private pushMelodyEvent(sampleIndex: number, event: DistributiveOmit<GuitarPhysRealtimeEvent, 'sampleOffset'>): void {
+    this.melodyQueue.push({ sampleIndex, epoch: this.scheduleEpoch, event });
   }
 
   private scheduleRhythmAttack(
@@ -521,26 +678,24 @@ export class GuitarPhysDuoRenderer {
       if (midi === undefined) return;
       const eventId = this.nextEventId++;
       const startSample = this.toSample(audioWhen);
-      this.rhythmQueue.push({
-        sampleIndex: startSample,
-        event: {
-          kind: 'noteOn',
-          eventId,
-          pitchSemitones: midi,
-          velocity: clamp(baseVel + 0.04, 0.25, 0.96),
-          articulation,
-          string: target?.string ?? event.stringAttack,
-          fret: target?.fret,
-          pickDirection: isDown ? GuitarPickDirection.Down : GuitarPickDirection.Up
-        }
+      this.pushRhythmEvent(startSample, {
+        kind: 'noteOn',
+        eventId,
+        pitchSemitones: midi,
+        velocity: clamp(baseVel + 0.04, 0.25, 0.96),
+        articulation,
+        string: target?.string ?? event.stringAttack,
+        fret: target?.fret,
+        pickDirection: isDown ? GuitarPickDirection.Down : GuitarPickDirection.Up
       });
       const idx = 6 - (target?.string ?? event.stringAttack);
       if (idx >= 0 && idx < 6) this.activeRhythmIds[idx] = eventId;
       const releaseTime = this.rhythmReleaseTime(audioWhen, duration, event, endTimeLimit);
       if (releaseTime !== undefined) {
-        this.rhythmQueue.push({
-          sampleIndex: Math.max(startSample + 1, this.toSample(releaseTime)),
-          event: { kind: 'noteOff', eventId, releaseVelocity: 0.45 }
+        this.pushRhythmEvent(Math.max(startSample + 1, this.toSample(releaseTime)), {
+          kind: 'noteOff',
+          eventId,
+          releaseVelocity: 0.45
         });
       }
       return;
@@ -559,10 +714,7 @@ export class GuitarPhysDuoRenderer {
         for (let idx = 0; idx < 6; idx++) {
           const oldId = this.activeRhythmIds[idx];
           if (oldId !== undefined && (nextFrets[idx] === null || nextFrets[idx] !== this.prevRhythmFrets[idx])) {
-            this.rhythmQueue.push({
-              sampleIndex: releaseSample,
-              event: { kind: 'noteOff', eventId: oldId, releaseVelocity: 0.45 }
-            });
+            this.pushRhythmEvent(releaseSample, { kind: 'noteOff', eventId: oldId, releaseVelocity: 0.45 });
             this.activeRhythmIds[idx] = undefined;
           }
         }
@@ -582,44 +734,42 @@ export class GuitarPhysDuoRenderer {
 
       const effPickPos = clamp(0.24 + plan.pickPositionDelta, 0.05, 0.50);
       const normPickPos = clamp((effPickPos - 0.05) / 0.45, 0, 1);
-      this.rhythmQueue.push({
-        sampleIndex: this.toSample(audioWhen - 0.003),
-        event: { kind: 'controller', controllerId: CC_PICK_POSITION, value: normPickPos }
+      this.pushRhythmEvent(this.toSample(audioWhen - 0.003), {
+        kind: 'controller',
+        controllerId: CC_PICK_POSITION,
+        value: normPickPos
       });
 
       const releaseTime = this.rhythmReleaseTime(audioWhen, duration, event, endTimeLimit);
       for (const hit of plan.hits) {
-        const hitTime = Math.min(audioWhen + hit.offsetSec, Math.max(audioWhen, endTimeLimit - 0.004));
+        const hitTime = Math.min(audioWhen + hit.offsetSec, Math.max(audioWhen, endTimeLimit - 0.002));
         const startSample = this.toSample(hitTime);
         const eventId = this.nextEventId++;
-        this.rhythmQueue.push({
-          sampleIndex: startSample,
-          event: {
-            kind: 'noteOn',
-            eventId,
-            pitchSemitones: hit.midi,
-            velocity: hit.velocity,
-            articulation,
-            string: hit.string,
-            fret: hit.fret,
-            pickDirection: hit.direction
-          }
+        this.pushRhythmEvent(startSample, {
+          kind: 'noteOn',
+          eventId,
+          pitchSemitones: hit.midi,
+          velocity: hit.velocity,
+          articulation,
+          string: hit.string,
+          fret: hit.fret,
+          pickDirection: hit.direction
         });
         if (hit.voicingKey >= 0 && hit.voicingKey < 6) {
           this.activeRhythmIds[hit.voicingKey] = eventId;
         }
         if (releaseTime !== undefined) {
-          this.rhythmQueue.push({
-            sampleIndex: Math.max(startSample + 1, this.toSample(releaseTime)),
-            event: { kind: 'noteOff', eventId, releaseVelocity: 0.45 }
+          this.pushRhythmEvent(Math.max(startSample + 1, this.toSample(releaseTime)), {
+            kind: 'noteOff',
+            eventId,
+            releaseVelocity: 0.45
           });
         }
       }
       return;
     }
 
-    // Fallback when a chord has symbolic midiNotes but no standard 6-string fingering:
-    // spread voices naturally and let guitar-phys StringAllocator assign physical strings.
+    // Fallback when a chord has symbolic midiNotes but no standard 6-string fingering
     const sorted = isDown
       ? [...midiNotes].sort((a, b) => a - b)
       : [...midiNotes].sort((a, b) => b - a);
@@ -629,24 +779,22 @@ export class GuitarPhysDuoRenderer {
 
     for (let i = 0; i < sorted.length; i++) {
       const midi = sorted[i]!;
-      const hitTime = Math.min(audioWhen + (i / denom) * spread, Math.max(audioWhen, endTimeLimit - 0.004));
+      const hitTime = Math.min(audioWhen + (i / denom) * spread, Math.max(audioWhen, endTimeLimit - 0.002));
       const startSample = this.toSample(hitTime);
       const eventId = this.nextEventId++;
-      this.rhythmQueue.push({
-        sampleIndex: startSample,
-        event: {
-          kind: 'noteOn',
-          eventId,
-          pitchSemitones: midi,
-          velocity: clamp(baseVel * (1 - 0.08 * (i / denom)), 0.20, 0.96),
-          articulation,
-          pickDirection: isDown ? GuitarPickDirection.Down : GuitarPickDirection.Up
-        }
+      this.pushRhythmEvent(startSample, {
+        kind: 'noteOn',
+        eventId,
+        pitchSemitones: midi,
+        velocity: clamp(baseVel * (1 - 0.08 * (i / denom)), 0.20, 0.96),
+        articulation,
+        pickDirection: isDown ? GuitarPickDirection.Down : GuitarPickDirection.Up
       });
       if (releaseTime !== undefined) {
-        this.rhythmQueue.push({
-          sampleIndex: Math.max(startSample + 1, this.toSample(releaseTime)),
-          event: { kind: 'noteOff', eventId, releaseVelocity: 0.45 }
+        this.pushRhythmEvent(Math.max(startSample + 1, this.toSample(releaseTime)), {
+          kind: 'noteOff',
+          eventId,
+          releaseVelocity: 0.45
         });
       }
     }
@@ -666,9 +814,8 @@ export class GuitarPhysDuoRenderer {
       return Math.min(audioWhen + duration + (tail > 0 ? tail : 0.06), endTimeLimit);
     }
     if (event.fermata || event.letRing || event.arpeggio) {
-      return undefined; // Let acoustic body & strings decay naturally until next chord/mute
+      return undefined;
     }
-    // Natural acoustic sustain slightly past nominal beat unless clipped by next chord lift
     return audioWhen + duration + (tail > 0 ? tail : 0.08);
   }
 
@@ -697,23 +844,21 @@ export class GuitarPhysDuoRenderer {
       if (pos.string !== undefined) usedStrings.add(pos.string);
       const startSample = this.toSample(audioWhen);
       const eventId = this.nextEventId++;
-      this.rhythmQueue.push({
-        sampleIndex: startSample,
-        event: {
-          kind: 'noteOn',
-          eventId,
-          pitchSemitones: midi,
-          velocity: event.accent ? 0.86 : 0.74,
-          articulation,
-          string: pos.string,
-          fret: pos.fret,
-          pickDirection: GuitarPickDirection.Down
-        }
+      this.pushRhythmEvent(startSample, {
+        kind: 'noteOn',
+        eventId,
+        pitchSemitones: midi,
+        velocity: event.accent ? 0.86 : 0.74,
+        articulation,
+        string: pos.string,
+        fret: pos.fret,
+        pickDirection: GuitarPickDirection.Down
       });
       if (pos.string !== undefined) this.activeRhythmIds[6 - pos.string] = eventId;
-      this.rhythmQueue.push({
-        sampleIndex: Math.max(startSample + 1, this.toSample(releaseTime)),
-        event: { kind: 'noteOff', eventId, releaseVelocity: 0.45 }
+      this.pushRhythmEvent(Math.max(startSample + 1, this.toSample(releaseTime)), {
+        kind: 'noteOff',
+        eventId,
+        releaseVelocity: 0.45
       });
     }
   }
@@ -761,37 +906,36 @@ export class GuitarPhysDuoRenderer {
       const startSample = this.toSample(audioWhen);
       const eventId = this.nextEventId++;
 
-      this.melodyQueue.push({
-        sampleIndex: startSample,
-        event: {
-          kind: 'noteOn',
-          eventId,
-          pitchSemitones: midi,
-          velocity,
-          articulation,
-          string: pos.string,
-          fret: pos.fret,
-          pickDirection: direction
-        }
+      this.pushMelodyEvent(startSample, {
+        kind: 'noteOn',
+        eventId,
+        pitchSemitones: midi,
+        velocity,
+        articulation,
+        string: pos.string,
+        fret: pos.fret,
+        pickDirection: direction
       });
 
-      this.melodyQueue.push({
-        sampleIndex: Math.max(startSample + 1, this.toSample(releaseTime)),
-        event: { kind: 'noteOff', eventId, releaseVelocity: 0.42 }
+      this.pushMelodyEvent(Math.max(startSample + 1, this.toSample(releaseTime)), {
+        kind: 'noteOff',
+        eventId,
+        releaseVelocity: 0.42
       });
 
-      // Gentle singing vibrato on sustained melody notes
       if ((event.vibrato || duration >= 0.36) && !event.staccato) {
         const vibStart = audioWhen + Math.min(0.13, duration * 0.30);
         const vibEnd = Math.min(audioWhen + duration * 0.85, releaseTime - 0.02);
         if (vibEnd > vibStart + 0.04) {
-          this.melodyQueue.push({
-            sampleIndex: this.toSample(vibStart),
-            event: { kind: 'vibrato', eventId, depthNorm: event.vibrato ? 0.62 : 0.40 }
+          this.pushMelodyEvent(this.toSample(vibStart), {
+            kind: 'vibrato',
+            eventId,
+            depthNorm: event.vibrato ? 0.62 : 0.40
           });
-          this.melodyQueue.push({
-            sampleIndex: this.toSample(vibEnd),
-            event: { kind: 'vibrato', eventId, depthNorm: 0.0 }
+          this.pushMelodyEvent(this.toSample(vibEnd), {
+            kind: 'vibrato',
+            eventId,
+            depthNorm: 0.0
           });
         }
       }
@@ -800,16 +944,21 @@ export class GuitarPhysDuoRenderer {
 
   private toSample(audioTime: number): number {
     const raw = Math.round((audioTime - this.streamOriginAudioTime) * this.sampleRate);
-    return Math.max(this.nextRenderSample, raw);
+    return Math.max(this.nextRenderSample, this.scheduleEpochStartSample, raw);
   }
 
-  private drainEventsForWindow(queue: QueuedEvent[], startSample: number, endSample: number): GuitarPhysRealtimeEvent[] {
+  private drainEventsForWindow(
+    queue: QueuedEvent[],
+    startSample: number,
+    endSample: number,
+    epoch: number
+  ): GuitarPhysRealtimeEvent[] {
     if (queue.length === 0) return [];
     const matched: GuitarPhysRealtimeEvent[] = [];
     let writeIdx = 0;
     for (let i = 0; i < queue.length; i++) {
       const entry = queue[i]!;
-      if (entry.sampleIndex < endSample) {
+      if (entry.epoch === epoch && entry.sampleIndex < endSample) {
         const sampleOffset = Math.max(0, Math.min(endSample - startSample - 1, entry.sampleIndex - startSample));
         matched.push({ ...entry.event, sampleOffset } as GuitarPhysRealtimeEvent);
       } else {
@@ -831,7 +980,11 @@ export interface ScheduledAudioChunk {
 
 /**
  * Shared streaming audition player for Inspector progression audition (both VS Code and Web SPA).
- * Uses the exact same `GuitarPhysDuoRenderer` and stereo `AudioBufferSourceNode` chunking as Preview.
+ *
+ * Ownership contract:
+ * - Natural completion does NOT pre-stop or clear `activeChunks` before invoking `onComplete`.
+ * - The caller (`stopWebAuditionAudio` / `stopLocalAudio`) is the sole owner of calling `stop()`
+ *   so natural end, manual Stop, and competing Stop share one fade-out & ACK rule.
  */
 export class GuitarPhysAuditionPlayer {
   private renderer: GuitarPhysDuoRenderer | undefined;
@@ -844,6 +997,7 @@ export class GuitarPhysAuditionPlayer {
   private speed = 1;
   private durationSeconds = 0;
   private running = false;
+  private runToken = 0;
 
   start(
     context: AudioContext,
@@ -852,12 +1006,16 @@ export class GuitarPhysAuditionPlayer {
     events: readonly GuitarPhysEventInput[],
     durationSeconds: number,
     speedMultiplier: number,
-    onComplete: () => void
+    onComplete: () => void,
+    instrument?: GuitarPhysInstrumentConfig
   ): void {
-    this.stop(context);
-    if (!this.renderer || this.renderer.sampleRate !== context.sampleRate) {
+    this.stop(context, 0);
+    const sampleRate = context.sampleRate || 48000;
+    if (!this.renderer || this.renderer.sampleRate !== sampleRate) {
       this.renderer?.dispose();
-      this.renderer = new GuitarPhysDuoRenderer(module, context.sampleRate, 2048);
+      this.renderer = new GuitarPhysDuoRenderer(module, sampleRate, DEFAULT_GUITAR_CHUNK_FRAMES, instrument);
+    } else {
+      this.renderer.configureInstrument(instrument);
     }
     this.events = [...events].sort((a, b) => a.timeSeconds - b.timeSeconds);
     this.nextEventIndex = 0;
@@ -865,46 +1023,74 @@ export class GuitarPhysAuditionPlayer {
     this.durationSeconds = Math.max(0.05, Number(durationSeconds) || 0.5);
     this.audioStart = context.currentTime + 0.04;
     this.running = true;
+    const myRunToken = ++this.runToken;
 
     this.renderer.startStream(this.audioStart);
     const pump = (): void => {
-      if (!this.running || !this.renderer) return;
+      if (!this.running || !this.renderer || myRunToken !== this.runToken) return;
       const now = context.currentTime;
-      const horizon = now + 0.18;
+      const renderHorizon = now + 0.16;
+      const eventHorizon = renderHorizon + PRE_EVENT_LEAD_SECONDS;
       const endAudioTime = this.audioStart + this.durationSeconds / this.speed;
+      const tailEndAudioTime = endAudioTime + 0.35;
+
       if (this.renderer.nextChunkAudioTime < now - 0.1) {
         this.renderer.startStream(now);
       }
 
+      // 1. Schedule all events up to `eventHorizon` so chord-change lifts never lag behind PCM chunks.
       while (this.nextEventIndex < this.events.length) {
         const ev = this.events[this.nextEventIndex]!;
         const when = this.audioStart + Math.max(0, Number(ev.timeSeconds) || 0) / this.speed;
-        if (when >= horizon) break;
+        if (when >= eventHorizon) break;
         this.nextEventIndex++;
-        this.renderer.scheduleEvent(ev, when, this.speed, ev.tempoBpm ?? 120, endAudioTime + 0.35);
+        this.renderer.scheduleEvent(ev, when, this.speed, ev.tempoBpm ?? 120, tailEndAudioTime);
       }
 
-      const maxRenderTime = Math.min(horizon, endAudioTime + 0.35);
-      while (this.renderer.nextChunkAudioTime < maxRenderTime) {
+      // 2. Only render chunks whose END time lies safely within the event-committed window.
+      const allEventsScheduled = this.nextEventIndex >= this.events.length;
+      const safeRenderUntil = Math.min(
+        tailEndAudioTime,
+        allEventsScheduled ? renderHorizon : Math.min(renderHorizon, eventHorizon - PRE_EVENT_LEAD_SECONDS)
+      );
+
+      while (this.renderer.nextChunkEndAudioTime <= safeRenderUntil + 1e-6) {
         const chunk = this.renderer.renderNextChunk();
-        if (chunk.silent) continue;
-        this.scheduleChunk(context, destination, chunk.startAudioTime, chunk.left, chunk.right);
+        if (!chunk.silent) {
+          this.scheduleChunk(context, destination, chunk.startAudioTime, chunk.left, chunk.right);
+        }
+      }
+
+      // Render final partial chunk cleanly up to tailEndAudioTime once all events are scheduled.
+      if (allEventsScheduled && safeRenderUntil >= tailEndAudioTime - 1e-6 && this.renderer.nextChunkAudioTime < tailEndAudioTime - 1e-6) {
+        const remainingFrames = Math.ceil((tailEndAudioTime - this.renderer.nextChunkAudioTime) * this.renderer.sampleRate);
+        if (remainingFrames > 0) {
+          const chunk = this.renderer.renderNextChunk(remainingFrames);
+          if (!chunk.silent) {
+            this.scheduleChunk(context, destination, chunk.startAudioTime, chunk.left, chunk.right);
+          }
+        }
       }
     };
 
     pump();
     this.scheduler = setInterval(pump, 25);
     this.completionTimer = setTimeout(() => {
-      if (!this.running) return;
-      this.stop(context);
+      if (!this.running || myRunToken !== this.runToken) return;
+      this.completionTimer = undefined;
       onComplete();
     }, Math.max(1, this.durationSeconds * 1000 / this.speed + 250));
   }
 
-  /** Fade out active chunks smoothly and clear timers/WASM state. Returns true if audio was playing. */
+  /**
+   * Fade out active/queued chunks smoothly and clear timers/WASM state.
+   * Returns `true` if any chunk was still audible or scheduled to sound (so the caller waits for fade-out before ACK).
+   */
   stop(context?: AudioContext, fadeSeconds = 0.02): boolean {
-    const hadChunks = this.activeChunks.size > 0;
+    const now = context?.currentTime ?? 0;
+    let hadAudibleChunks = false;
     this.running = false;
+    this.runToken++;
     if (this.scheduler !== undefined) {
       clearInterval(this.scheduler);
       this.scheduler = undefined;
@@ -913,9 +1099,11 @@ export class GuitarPhysAuditionPlayer {
       clearTimeout(this.completionTimer);
       this.completionTimer = undefined;
     }
-    const now = context?.currentTime ?? 0;
     for (const chunk of [...this.activeChunks]) {
       if (chunk.cancelAt !== undefined) continue;
+      if (chunk.endAudioTime > now || chunk.startAudioTime >= now) {
+        hadAudibleChunks = true;
+      }
       const fadeEnd = chunk.startAudioTime >= now ? now : Math.min(now + fadeSeconds, chunk.endAudioTime);
       chunk.cancelAt = fadeEnd;
       try {
@@ -931,7 +1119,7 @@ export class GuitarPhysAuditionPlayer {
     }
     this.activeChunks.clear();
     this.renderer?.resetState();
-    return hadChunks;
+    return hadAudibleChunks;
   }
 
   dispose(context?: AudioContext): void {
@@ -947,14 +1135,15 @@ export class GuitarPhysAuditionPlayer {
     left: Float32Array,
     right: Float32Array
   ): void {
-    const chunkDuration = left.length / context.sampleRate;
+    const sampleRate = context.sampleRate || 48000;
+    const chunkDuration = left.length / sampleRate;
     const now = context.currentTime;
     const lateOffset = now - when;
     if (lateOffset >= chunkDuration) return;
 
-    const buffer = context.createBuffer(2, left.length, context.sampleRate);
+    const buffer = context.createBuffer(2, left.length, sampleRate);
     buffer.getChannelData(0).set(left);
-    buffer.getChannelData(1).set(right);
+    if (buffer.numberOfChannels > 1) buffer.getChannelData(1).set(right);
     const source = context.createBufferSource();
     const gain = context.createGain();
     gain.gain.value = 1;

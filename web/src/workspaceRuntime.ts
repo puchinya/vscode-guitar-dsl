@@ -3169,9 +3169,11 @@ async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Pro
     if (activeWebAudioRun !== run || context.state !== 'running' || progressionAudioLease.activeLeaseId !== message.leaseId) {
       return false;
     }
-    const events: GuitarPhysEventInput[] = message.playback.events.filter(event =>
-      Boolean(event && Array.isArray(event.midiNotes) && event.midiNotes.length > 0)
-    );
+    const events: GuitarPhysEventInput[] = message.playback.events.filter(event => {
+      if (!event) return false;
+      if (event.kind === 'rhythmBrush' || event.kind === 'rhythmMute') return true;
+      return Array.isArray(event.midiNotes) && event.midiNotes.length > 0;
+    });
     auditionPlayer.start(
       context,
       auditionMasterGain,
@@ -3179,7 +3181,8 @@ async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Pro
       events,
       message.playback.durationSeconds,
       speed,
-      () => stopWebAuditionAudio(message.leaseId, message.requestId)
+      () => stopWebAuditionAudio(message.leaseId, message.requestId),
+      { tuning: message.playback.tuning, capo: message.playback.capo }
     );
   } catch {
     auditionPlayer.stop(auditionAudioContext, 0);
