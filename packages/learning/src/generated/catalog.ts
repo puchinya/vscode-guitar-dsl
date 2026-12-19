@@ -2009,40 +2009,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "first-score-example",
-            "first-score-starter",
-            "first-score-solution"
+            "first-score-starter"
           ],
-          "exercise": {
-            "starterExampleId": "first-score-starter",
-            "solutionExampleId": "first-score-solution",
-            "hint": {
-              "ja": "`artist:` は小節行より前に追加し、2小節目は最初の小節の閉じ線から始めます。",
-              "en": "Put `artist:` before the music and start the second bar at the first bar’s closing barline."
-            },
-            "explanation": {
-              "ja": "ヘッダーの2行が曲名と作者名を決めます。`| C | G |` では中央の小節線を両隣の小節が共有します。",
-              "en": "The two headers set the title and credit. The middle barline in `| C | G |` belongs to both adjacent bars."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "title",
-                "value": "Morning Pier"
-              },
-              {
-                "kind": "score-property",
-                "key": "artist",
-                "value": "Study Ensemble"
-              },
-              {
-                "kind": "measure-count",
-                "count": 2
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n譜面の先頭に `title: 曲名` と `artist: 作者名` を1行ずつ置きます。曲名の既定値は `Guitar Rhythm Score`、作者名の既定値は空欄です。`#` で始めるコメント行は譜面に出ません。`| C | G |` は小節線で区切った2小節です。\n\n## 譜面で確認\n\n完成例の譜面で、上部の曲名と作者名、本文の2小節を探しましょう。1つの小節を増やすときは、末尾の小節線の後ろにコード名と閉じる小節線を足します。\n\n## 編集課題\n\n曲名を `Morning Pier`、作者名を `Study Ensemble` と明示し、スコアを合計2小節にしてください。",
             "en": "## Syntax\n\nAt the top of the score, write `title: name` and `artist: credit` on separate lines. The default title is `Guitar Rhythm Score`, and the default credit is blank. A line starting with `#` is a comment and stays out of the printed score. In `| C | G |`, the barlines delimit two bars.\n\n## Read the score\n\nFind the title and credit at the top of the worked score and count the two bars below. To extend the line by a bar, add a chord name and a closing barline after the current final barline.\n\n## Editing task\n\nExplicitly set the title to `Morning Pier` and the artist to `Study Ensemble`, and give the score exactly two bars."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "`artist:` は小節行より前に追加し、2小節目は最初の小節の閉じ線から始めます。",
+            "en": "Put `artist:` before the music and start the second bar at the first bar’s closing barline."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "first-score-solution"
+          ],
+          "body": {
+            "ja": "ヘッダーの2行が曲名と作者名を決めます。`| C | G |` では中央の小節線を両隣の小節が共有します。",
+            "en": "The two headers set the title and credit. The middle barline in `| C | G |` belongs to both adjacent bars."
           }
         }
       ]
@@ -2095,46 +2092,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "chord-progressions-example",
-            "chord-progressions-starter",
-            "chord-progressions-solution"
+            "chord-progressions-starter"
           ],
-          "exercise": {
-            "starterExampleId": "chord-progressions-starter",
-            "solutionExampleId": "chord-progressions-solution",
-            "hint": {
-              "ja": "C の長さを3拍にすると、次の G/B は4拍目から始まります。",
-              "en": "Give C three beats so G/B enters on beat four."
-            },
-            "explanation": {
-              "ja": "`C:3 G/B:1` は開始位置が0拍と3拍です。`C/2. G/B/4` も同じ位置を指定します。",
-              "en": "`C:3 G/B:1` starts the chords zero and three beats into the bar. `C/2. G/B/4` places them at the same points."
-            },
-            "checks": [
-              {
-                "kind": "chord-sequence",
-                "measure": 1,
-                "chords": [
-                  {
-                    "name": "C",
-                    "beat": {
-                      "n": 0,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "name": "G/B",
-                    "beat": {
-                      "n": 3,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`G/B` は G を基にベース音を B にするコードです。`C:3 G/B:1` の `:3` と `:1` は4分音符を1とする長さです。`G/B/4` と書くこともでき、`/B` はベース音、`/4` は音価を表します。コードセルとリズムセルを並べると1小節として扱われます。\n\n## 譜面で確認\n\n作例の D は2拍、A/C♯ は3拍目からです。コード名と4本のリズム符を対応させ、試聴で小節の中央の変化を聴きましょう。\n\n## 編集課題\n\n最初の小節のコードを、1拍目の C と4拍目の G/B の2つだけにしてください。",
             "en": "## Syntax\n\n`G/B` is a G chord with B in the bass. In `C:3 G/B:1`, the numbers after the colons count quarter-note beats. You can also write `G/B/4`. The `/B` sets the bass and `/4` sets the note value. A chord cell followed by a rhythm cell makes one bar.\n\n## Read the score\n\nIn the worked score, D lasts two beats and A/C-sharp starts on beat three. Match the chord labels to the four rhythm slashes and listen for the change halfway through the bar.\n\n## Editing task\n\nIn bar 1, use exactly two chord changes, C starting on beat one and G/B starting on beat four."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "C の長さを3拍にすると、次の G/B は4拍目から始まります。",
+            "en": "Give C three beats so G/B enters on beat four."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "chord-progressions-solution"
+          ],
+          "body": {
+            "ja": "`C:3 G/B:1` は開始位置が0拍と3拍です。`C/2. G/B/4` も同じ位置を指定します。",
+            "en": "`C:3 G/B:1` starts the chords zero and three beats into the bar. `C/2. G/B/4` places them at the same points."
           }
         }
       ]
@@ -2194,46 +2182,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "score-structure-example",
-            "score-structure-starter",
-            "score-structure-solution"
+            "score-structure-starter"
           ],
-          "exercise": {
-            "starterExampleId": "score-structure-starter",
-            "solutionExampleId": "score-structure-solution",
-            "hint": {
-              "ja": "4つの設定のうち拍子は出発点でも3/4です。残りのヘッダーの値を合わせましょう。",
-              "en": "The starter already sets 3/4. Change the other three header values to match the task."
-            },
-            "explanation": {
-              "ja": "`key: D`、`time: 3/4`、`bpm: 96`、`capo: 2` で始まる譜面です。小節には4分音符が3つ入ります。",
-              "en": "The score begins with `key: D`, `time: 3/4`, `bpm: 96`, and `capo: 2`. Three quarter notes fill each bar."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "key",
-                "value": "D"
-              },
-              {
-                "kind": "score-property",
-                "key": "time",
-                "value": "3/4"
-              },
-              {
-                "kind": "score-property",
-                "key": "bpm",
-                "value": "96"
-              },
-              {
-                "kind": "score-property",
-                "key": "capo",
-                "value": "2"
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`[Opening]` のように見出しを独立行に置きます。先頭の `key: D` は実音の調、`time: 3/4` は1小節の長さ、`bpm: 96` はテンポ、`capo: 2` は物理カポのフレットです。省略時は C、4/4、90、0 です。曲の調とカポ付きギターで押さえるフォーム名を区別しましょう。\n\n## 譜面で確認\n\n見出しごとの先頭小節、3/4の拍子記号、上部の調・テンポ・カポ表示を確認します。作例ではカポ2で F フォームが G に聞こえます。\n\n## 編集課題\n\n調 D、拍子 3/4、テンポ 96、カポ 2 をヘッダーに明示してください。",
             "en": "## Syntax\n\nPut a section marker such as `[Opening]` on its own line. At the top, `key: D` sets the sounding key, `time: 3/4` sets the bar length, `bpm: 96` sets the tempo, and `capo: 2` sets the physical fret. The defaults are C, 4/4, 90, and 0. Keep the sounding key and the chord shapes you finger with a capo distinct.\n\n## Read the score\n\nFind the two section labels, the 3/4 time signature, and the key, tempo, and capo in the header. With capo 2, the F shape in the worked score sounds as G.\n\n## Editing task\n\nExplicitly set key D, meter 3/4, tempo 96, and capo 2 in the header."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "4つの設定のうち拍子は出発点でも3/4です。残りのヘッダーの値を合わせましょう。",
+            "en": "The starter already sets 3/4. Change the other three header values to match the task."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "score-structure-solution"
+          ],
+          "body": {
+            "ja": "`key: D`、`time: 3/4`、`bpm: 96`、`capo: 2` で始まる譜面です。小節には4分音符が3つ入ります。",
+            "en": "The score begins with `key: D`, `time: 3/4`, `bpm: 96`, and `capo: 2`. Three quarter notes fill each bar."
           }
         }
       ]
@@ -2276,62 +2255,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "stroke-basics-example",
-            "stroke-basics-starter",
-            "stroke-basics-solution"
+            "stroke-basics-starter"
           ],
-          "exercise": {
-            "starterExampleId": "stroke-basics-starter",
-            "solutionExampleId": "stroke-basics-solution",
-            "hint": {
-              "ja": "2番目だけ `.u` にして、4つとも音価は `4` を維持します。",
-              "en": "Change only the second stroke to `.u` and keep all four note values at `4`."
-            },
-            "explanation": {
-              "ja": "`4.d 4.u 4.d 4.d` は合計4拍です。2番目にはアップの記号が出ます。",
-              "en": "`4.d 4.u 4.d 4.d` adds up to four beats. The second note carries the upstroke mark."
-            },
-            "checks": [
-              {
-                "kind": "measure-count",
-                "count": 1
-              },
-              {
-                "kind": "rhythm-directions",
-                "measure": 0,
-                "directions": [
-                  "down",
-                  "up",
-                  "down",
-                  "down"
-                ]
-              },
-              {
-                "kind": "rhythm-lengths",
-                "measure": 1,
-                "beats": [
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\nリズム符の後ろに `.d` を付けるとダウン、`.u` を付けるとアップです。`4.d` は1拍、`8.u` は半拍です。4/4の1小節には4分音符4つ、または8分音符8つが入ります。\n\n## 譜面で確認\n\n4分音符だけの例と8分音符の例を並べて、方向記号と連桁を見比べましょう。試聴では同じテンポでも8分音符の小節のアタックが細かくなります。\n\n## 編集課題\n\n1小節の4分音符4つを、ダウン・アップ・ダウン・ダウンの順にしてください。",
             "en": "## Syntax\n\nAfter a rhythm value, `.d` marks a downstroke and `.u` marks an upstroke. `4.d` lasts one beat and `8.u` lasts half a beat. In 4/4, four quarter notes or eight eighth notes fill a bar.\n\n## Read the score\n\nCompare the stroke symbols and beams in the quarter-note and eighth-note examples. During playback, the eighth-note bar has more frequent attacks at the same tempo.\n\n## Editing task\n\nMake one bar of four quarter notes with the directions down, up, down, down."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "2番目だけ `.u` にして、4つとも音価は `4` を維持します。",
+            "en": "Change only the second stroke to `.u` and keep all four note values at `4`."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "stroke-basics-solution"
+          ],
+          "body": {
+            "ja": "`4.d 4.u 4.d 4.d` は合計4拍です。2番目にはアップの記号が出ます。",
+            "en": "`4.d 4.u 4.d 4.d` adds up to four beats. The second note carries the upstroke mark."
           }
         }
       ]
@@ -2374,78 +2328,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "rhythm-values-example",
-            "rhythm-values-starter",
-            "rhythm-values-solution"
+            "rhythm-values-starter"
           ],
-          "exercise": {
-            "starterExampleId": "rhythm-values-starter",
-            "solutionExampleId": "rhythm-values-solution",
-            "hint": {
-              "ja": "最初の2イベントで2拍になります。次の16分2つと8分1つで1拍、最後に `8t` を3回置きます。",
-              "en": "The first two events take two beats. Two sixteenths and an eighth take the third beat. Finish with three `8t` notes."
-            },
-            "explanation": {
-              "ja": "`4+8.d r8 16.d 16.u 8.d 8t.d 8t.u 8t.d` は2+1+1の4拍になります。",
-              "en": "`4+8.d r8 16.d 16.u 8.d 8t.d 8t.u 8t.d` fills the bar in groups of two, one, and one beats."
-            },
-            "checks": [
-              {
-                "kind": "rhythm-lengths",
-                "measure": 1,
-                "beats": [
-                  {
-                    "n": 3,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 4
-                  },
-                  {
-                    "n": 1,
-                    "d": 4
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 3
-                  },
-                  {
-                    "n": 1,
-                    "d": 3
-                  },
-                  {
-                    "n": 1,
-                    "d": 3
-                  }
-                ]
-              },
-              {
-                "kind": "rhythm-directions",
-                "measure": 0,
-                "directions": [
-                  "down",
-                  "rest",
-                  "down",
-                  "up",
-                  "down",
-                  "down",
-                  "up",
-                  "down"
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`16` は4分の1拍、`r8` は半拍の休符です。リズムではドットが修飾子の区切りなので、付点4分相当を `4+8` と書きます。`8t` は3つで1拍です。`.t` は次の同じコードのリズム符に接続し、継続側に方向記号を付けません。\n\n## 譜面で確認\n\n完成例の第1小節では、タイで結ばれた付点相当の音価、休符、最後の3連符を探します。第2小節では `.t` の次の拍で新しいストロークが鳴らないことを確認します。\n\n## 編集課題\n\n第1小節を、付点相当の下向き1.5拍、8分休符、16分の下・上、8分の下、8分3連符の下・上・下の順にしてください。",
             "en": "## Syntax\n\n`16` lasts a quarter of a beat and `r8` is a half-beat rest. Because a dot separates rhythm modifiers, use `4+8` for a dotted-quarter length. Three `8t` triplets take one beat. `.t` ties to the next rhythm note on the same chord. Leave the direction off the continuation.\n\n## Read the score\n\nIn bar 1 of the worked score, find the tied symbols for the dotted length, the rest, and the final triplet. In bar 2, listen for the held sound across `.t` with no new stroke on the following beat.\n\n## Editing task\n\nIn bar 1, write a 1.5-beat downstroke, an eighth rest, down and up sixteenths, a down eighth, and three eighth-note triplets down, up, down."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "最初の2イベントで2拍になります。次の16分2つと8分1つで1拍、最後に `8t` を3回置きます。",
+            "en": "The first two events take two beats. Two sixteenths and an eighth take the third beat. Finish with three `8t` notes."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "rhythm-values-solution"
+          ],
+          "body": {
+            "ja": "`4+8.d r8 16.d 16.u 8.d 8t.d 8t.u 8t.d` は2+1+1の4拍になります。",
+            "en": "`4+8.d r8 16.d 16.u 8.d 8t.d 8t.u 8t.d` fills the bar in groups of two, one, and one beats."
           }
         }
       ]
@@ -2488,58 +2401,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "strumming-techniques-example",
-            "strumming-techniques-starter",
-            "strumming-techniques-solution"
+            "strumming-techniques-starter"
           ],
-          "exercise": {
-            "starterExampleId": "strumming-techniques-starter",
-            "solutionExampleId": "strumming-techniques-solution",
-            "hint": {
-              "ja": "2番目と4番目の方向を `.u` に変えます。`4.d.g` の `.g` は方向の後ろに置いたままにできます。",
-              "en": "Change the second and fourth directions to `.u`. Keep `.g` after the direction on the second note."
-            },
-            "explanation": {
-              "ja": "`4.d.a 4.u.g 4.d 4.u` は交互の方向になります。1拍目と2拍目に異なる音の性格が加わります。",
-              "en": "`4.d.a 4.u.g 4.d 4.u` alternates directions. The first and second beats take on different sounds."
-            },
-            "checks": [
-              {
-                "kind": "rhythm-lengths",
-                "measure": 1,
-                "beats": [
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  }
-                ]
-              },
-              {
-                "kind": "rhythm-directions",
-                "measure": 0,
-                "directions": [
-                  "down",
-                  "up",
-                  "down",
-                  "up"
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`4.d.a` はアクセント付きダウン、`4.u.g` はゴーストのアップです。`.ghost` は `.g` の別表記です。ゴーストではコードの代わりに短い打音が鳴ります。休符にはアクセントやゴーストを付けられません。\n\n## 譜面で確認\n\n完成例の1拍目にアクセント、2拍目にゴーストを探し、2拍目の響きを3拍目の通常のダウンと比較しましょう。\n\n## 編集課題\n\n1小節目を4分音符4つのダウン・アップ・ダウン・アップにしてください。出発点の奏法記号を保つと完成例と比較できます。",
             "en": "## Syntax\n\n`4.d.a` is an accented downstroke and `4.u.g` is an upstroke with a ghost attack. `.ghost` is an alias for `.g`. A ghost plays a short percussive sound in place of the chord. Rests cannot carry accent or ghost modifiers.\n\n## Read the score\n\nFind the accent on beat one and the ghost on beat two. Listen for how beat two differs from the plain downstroke on beat three.\n\n## Editing task\n\nIn bar 1, use four quarter notes with the directions down, up, down, up. Keep the supplied techniques if you want to compare the sound with the worked score."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "2番目と4番目の方向を `.u` に変えます。`4.d.g` の `.g` は方向の後ろに置いたままにできます。",
+            "en": "Change the second and fourth directions to `.u`. Keep `.g` after the direction on the second note."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "strumming-techniques-solution"
+          ],
+          "body": {
+            "ja": "`4.d.a 4.u.g 4.d 4.u` は交互の方向になります。1拍目と2拍目に異なる音の性格が加わります。",
+            "en": "`4.d.a 4.u.g 4.d 4.u` alternates directions. The first and second beats take on different sounds."
           }
         }
       ]
@@ -2587,100 +2479,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "reusable-patterns-example",
-            "reusable-patterns-starter",
+            "reusable-patterns-starter"
+          ],
+          "body": {
+            "ja": "## 書式\n\n`let ripple = ...` で1行の定義を書き、小節の中で `$ripple` として参照します。名前は大文字と小文字を区別します。展開後に小節の長さを検証します。定義自体は小節や演奏イベントを作りません。\n\n## 譜面で確認\n\n作例の Em と G の小節を見比べます。コードは異なりますが、`$skip` の定義から展開された5つのリズム符とストローク方向は同じです。\n\n## 編集課題\n\n1・2小節目の両方を、4分の下、8分の下・上、4分の下・上の順にしてください。共通の定義を1箇所編集すると両方に反映できます。",
+            "en": "## Syntax\n\nWrite `let ripple = ...` on its own line and use `$ripple` in a bar to insert the pattern. Names are case-sensitive. The bar length is checked after expansion. The definition itself creates no bars or playback events.\n\n## Read the score\n\nCompare the Em and G bars in the worked score. The chords differ, but both bars expand `$skip` into the same five rhythm symbols and directions.\n\n## Editing task\n\nMake bars 1 and 2 use a down quarter, down and up eighths, then down and up quarters. A single change to the shared definition updates both bars."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "左右の小節が参照する `ripple` の定義に、5つのトークンを書きます。",
+            "en": "Give the `ripple` definition the five tokens. Both bars already refer to it."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "reusable-patterns-solution"
           ],
-          "exercise": {
-            "starterExampleId": "reusable-patterns-starter",
-            "solutionExampleId": "reusable-patterns-solution",
-            "hint": {
-              "ja": "左右の小節が参照する `ripple` の定義に、5つのトークンを書きます。",
-              "en": "Give the `ripple` definition the five tokens. Both bars already refer to it."
-            },
-            "explanation": {
-              "ja": "`let ripple = 4.d 8.d 8.u 4.d 4.u` を両小節が展開します。展開後の並びが同じ等価な記述も合格します。",
-              "en": "Both bars expand `let ripple = 4.d 8.d 8.u 4.d 4.u`. An equivalent expanded rhythm also satisfies the checks."
-            },
-            "checks": [
-              {
-                "kind": "rhythm-lengths",
-                "measure": 1,
-                "beats": [
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  }
-                ]
-              },
-              {
-                "kind": "rhythm-lengths",
-                "measure": 2,
-                "beats": [
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  }
-                ]
-              },
-              {
-                "kind": "rhythm-directions",
-                "measure": 0,
-                "directions": [
-                  "down",
-                  "down",
-                  "up",
-                  "down",
-                  "up"
-                ]
-              },
-              {
-                "kind": "rhythm-directions",
-                "measure": 1,
-                "directions": [
-                  "down",
-                  "down",
-                  "up",
-                  "down",
-                  "up"
-                ]
-              }
-            ]
-          },
           "body": {
-            "ja": "## 書式\n\n`let ripple = ...` で1行の定義を書き、小節の中で `$ripple` として参照します。名前は大文字と小文字を区別します。展開後に小節の長さを検証します。定義自体は小節や演奏イベントを作りません。\n\n## 譜面で確認\n\n完成例の Am と F の小節を見比べます。コードは異なりますが、5つのリズム符とストローク方向は同じです。\n\n## 編集課題\n\n1・2小節目の両方を、4分の下、8分の下・上、4分の下・上の順にしてください。共通の定義を1箇所編集すると両方に反映できます。",
-            "en": "## Syntax\n\nWrite `let ripple = ...` on its own line and use `$ripple` in a bar to insert the pattern. Names are case-sensitive. The bar length is checked after expansion. The definition itself creates no bars or playback events.\n\n## Read the score\n\nCompare the Am and F bars in the worked score. The chords differ, but the five rhythm symbols and their directions match.\n\n## Editing task\n\nMake bars 1 and 2 use a down quarter, down and up eighths, then down and up quarters. A single change to the shared definition updates both bars."
+            "ja": "`let ripple = 4.d 8.d 8.u 4.d 4.u` を両小節が展開します。同じ並びを小節に直接書いても、譜面と演奏は同じです。",
+            "en": "Both bars expand `let ripple = 4.d 8.d 8.u 4.d 4.u`. Writing the same sequence directly in each bar gives the same score and playback."
           }
         }
       ]
@@ -2724,40 +2553,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "chord-diagrams-example",
-            "chord-diagrams-starter",
-            "chord-diagrams-solution"
+            "chord-diagrams-starter"
           ],
-          "exercise": {
-            "starterExampleId": "chord-diagrams-starter",
-            "solutionExampleId": "chord-diagrams-solution",
-            "hint": {
-              "ja": "`chord C@high` の定義はすでにあります。小節側のラベルを切り替えましょう。",
-              "en": "`chord C@high` already exists. Change the label in the bar."
-            },
-            "explanation": {
-              "ja": "`| C@high |` で、3フレットにセーハを持つ `high` の定義が選ばれます。",
-              "en": "`| C@high |` selects the `high` shape with its barre at fret three."
-            },
-            "checks": [
-              {
-                "kind": "chord-sequence",
-                "measure": 1,
-                "chords": [
-                  {
-                    "name": "C",
-                    "label": "high",
-                    "beat": {
-                      "n": 0,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`chord C@open = x32010 fingers:-32-1-` は C の押さえ方に `open` というラベルを付けます。6弦から1弦の順にミュート `x`、開放 `0`、相対フレットを指定します。`fingers:` も6文字で、`-` は指番号なし、`1`〜`4` は指、`T` は親指です。小節では `C@open` のように選びます。\n\n## 譜面で確認\n\nG の開放フォームとセーハを見比べ、図の指番号と譜面のコード名の横に付く `open`、`barre` のラベルを探しましょう。\n\n## 編集課題\n\n最初の小節のコードを1拍目の `C@high` だけにしてください。",
             "en": "## Syntax\n\n`chord C@open = x32010 fingers:-32-1-` defines a C fingering labeled `open`. List the strings from six to one, with `x` for mute, `0` for open, and a number for a relative fret. `fingers:` also takes six characters. Use `-` for no finger, `1` through `4` for fingers, or `T` for thumb. In a bar, select the shape with `C@open`.\n\n## Read the score\n\nCompare the open and barre G shapes. Find the fingering numbers in the diagrams and the `open` and `barre` labels next to the chord names.\n\n## Editing task\n\nIn the first bar, use only `C@high`, starting on beat one."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "`chord C@high` の定義はすでにあります。小節側のラベルを切り替えましょう。",
+            "en": "`chord C@high` already exists. Change the label in the bar."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "chord-diagrams-solution"
+          ],
+          "body": {
+            "ja": "`| C@high |` で、3フレットにセーハを持つ `high` の定義が選ばれます。",
+            "en": "`| C@high |` selects the `high` shape with its barre at fret three."
           }
         }
       ]
@@ -2805,84 +2631,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "melody-basics-example",
-            "melody-basics-starter",
-            "melody-basics-solution"
+            "melody-basics-starter"
           ],
-          "exercise": {
-            "starterExampleId": "melody-basics-starter",
-            "solutionExampleId": "melody-basics-solution",
-            "hint": {
-              "ja": "`e4/4` で始めます。オクターブを変えるところには数字を明記しましょう。",
-              "en": "Start with `e4/4`. Write an octave number whenever the octave changes."
-            },
-            "explanation": {
-              "ja": "`e4/4 g c5 g4` の2番目は E4 からオクターブ4を継承し、4番目は `g4` で指定し直します。",
-              "en": "In `e4/4 g c5 g4`, the second note inherits octave four and the fourth specifies octave four again."
-            },
-            "checks": [
-              {
-                "kind": "melody-sequence",
-                "measure": 1,
-                "notes": [
-                  {
-                    "pitches": [
-                      {
-                        "step": "e",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "g",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "c",
-                        "alter": 0,
-                        "octave": 5
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "g",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`mel: | e4/4 g |` の最初の音符は音名 `e`、オクターブ `4`、4分音符 `/4` です。音名は小文字で書きます。同じ行の次の音符でオクターブや音価を省略すると直前の値を引き継ぎます。各行の第1音にはオクターブと音価を書きます。\n\n## 譜面で確認\n\n作例の3番目の音がオクターブ5へ上がり、4番目の音は `a4` でオクターブ4へ戻ります。符頭位置と試聴の上がり下がりを照らし合わせましょう。\n\n## 編集課題\n\n第1小節のメロディを E4、G4、C5、G4 の順に、すべて4分音符で入力してください。",
             "en": "## Syntax\n\nIn `mel: | e4/4 g |`, the first note has pitch name `e`, octave `4`, and quarter-note value `/4`. Use lowercase pitch names. Later notes inherit an omitted octave or duration from the previous note on the same line. Give the first note of each line both values.\n\n## Read the score\n\nThe third note rises to octave five, and `a4` returns to octave four. Compare the positions of the noteheads with the rise and fall you hear.\n\n## Editing task\n\nIn bar 1, enter E4, G4, C5, and G4 as quarter notes."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "`e4/4` で始めます。オクターブを変えるところには数字を明記しましょう。",
+            "en": "Start with `e4/4`. Write an octave number whenever the octave changes."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "melody-basics-solution"
+          ],
+          "body": {
+            "ja": "`e4/4 g c5 g4` の2番目は E4 からオクターブ4を継承し、4番目は `g4` で指定し直します。",
+            "en": "In `e4/4 g c5 g4`, the second note inherits octave four and the fourth specifies octave four again."
           }
         }
       ]
@@ -2931,84 +2710,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "melody-techniques-example",
-            "melody-techniques-starter",
+            "melody-techniques-starter"
+          ],
+          "body": {
+            "ja": "## 書式\n\n`f#4` は F♯4、`bb3` は B♭3 です。調号でF♯になる場合も、DSLには実際に鳴る音を `f#4` と書きます。`~` を末尾に付けると次の同音へタイでつながります。`{staccato}` のような奏法ブロックは音価の後、タイの前です。\n\n## 譜面で確認\n\n冒頭の2音をつなぐ弧と、3音目のスタッカート点を探しましょう。同じ記号は演習の出発点にもあります。Dの調号にC♯が含まれるため、C♯の符頭の前にシャープが毎回出るわけではありません。\n\n## 編集課題\n\n最初の小節を F♯4、F♯4、G4、A4 の4分音符列にしてください。",
+            "en": "## Syntax\n\n`f#4` is F-sharp 4 and `bb3` is B-flat 3. Write the sounding pitch `f#4` even when F-sharp is in the key signature. A trailing `~` ties to the following note of the same pitch. Put a technique block such as `{staccato}` after the duration and before any tie.\n\n## Read the score\n\nFind the tie joining the first two notes and the staccato dot on the third. Both marks also appear in the exercise starter. D major includes C-sharp in the key signature, so the score need not draw a fresh sharp next to each C-sharp.\n\n## Editing task\n\nMake bar 1 a quarter-note sequence of F-sharp 4, F-sharp 4, G4, and A4."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "最初の2音の `f` と `4` の間に `#` を入れます。",
+            "en": "Insert `#` between `f` and `4` in both opening notes."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "melody-techniques-solution"
           ],
-          "exercise": {
-            "starterExampleId": "melody-techniques-starter",
-            "solutionExampleId": "melody-techniques-solution",
-            "hint": {
-              "ja": "最初の2音の `f` と `4` の間に `#` を入れます。",
-              "en": "Insert `#` between `f` and `4` in both opening notes."
-            },
-            "explanation": {
-              "ja": "`f#4/4~ f#4/4 g4/4{staccato} a4/4` では冒頭の同音がタイで結ばれ、次の G にスタッカートが付きます。",
-              "en": "In `f#4/4~ f#4/4 g4/4{staccato} a4/4`, the tie joins the first two pitches and the staccato belongs to G."
-            },
-            "checks": [
-              {
-                "kind": "melody-sequence",
-                "measure": 1,
-                "notes": [
-                  {
-                    "pitches": [
-                      {
-                        "step": "f",
-                        "alter": 1,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "f",
-                        "alter": 1,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "g",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "a",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
-            "ja": "## 書式\n\n`f#4` は F♯4、`bb3` は B♭3 です。調号でF♯になる場合も、DSLには実際に鳴る音を `f#4` と書きます。`~` を末尾に付けると次の同音へタイでつながります。`{staccato}` のような奏法ブロックは音価の後、タイの前です。\n\n## 譜面で確認\n\n冒頭の2音をつなぐ弧と、3音目のスタッカート点を探しましょう。Dの調号にC♯が含まれるため、最初の音の前に個別のシャープを毎回書く必要は譜面上にありません。\n\n## 編集課題\n\n最初の小節を F♯4、F♯4、G4、A4 の4分音符列にしてください。出発点のタイとスタッカートを保つと記号を比較できます。",
-            "en": "## Syntax\n\n`f#4` is F-sharp 4 and `bb3` is B-flat 3. Write the sounding pitch `f#4` even when F-sharp is in the key signature. A trailing `~` ties to the following note of the same pitch. Put a technique block such as `{staccato}` after the duration and before any tie.\n\n## Read the score\n\nFind the tie joining the first two notes and the staccato dot on the third. D major includes C-sharp in the key signature, so the score need not draw a fresh sharp next to each C-sharp.\n\n## Editing task\n\nMake bar 1 a quarter-note sequence of F-sharp 4, F-sharp 4, G4, and A4. Keep the supplied tie and staccato to compare the markings."
+            "ja": "`f#4/4~ f#4/4 g4/4{staccato} a4/4` では冒頭の同音がタイで結ばれ、次の G にスタッカートが付きます。",
+            "en": "In `f#4/4~ f#4/4 g4/4{staccato} a4/4`, the tie joins the first two pitches and the staccato belongs to G."
           }
         }
       ]
@@ -3062,71 +2794,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "score-lyrics-example",
-            "score-lyrics-starter",
-            "score-lyrics-solution"
+            "score-lyrics-starter"
           ],
-          "exercise": {
-            "starterExampleId": "score-lyrics-starter",
-            "solutionExampleId": "score-lyrics-solution",
-            "hint": {
-              "ja": "`lyr:` の3音節に対し、`mel:` に3音を用意します。最後の音だけ2分音符です。",
-              "en": "Give `mel:` three notes for the three `lyr:` syllables. Only the last note lasts two beats."
-            },
-            "explanation": {
-              "ja": "`e4/4 g4/4 c5/2` は3つの音節に対応し、最後の「る」が2拍の音符に載ります。",
-              "en": "`e4/4 g4/4 c5/2` gives each syllable a note and places ru on the final two-beat note."
-            },
-            "checks": [
-              {
-                "kind": "melody-sequence",
-                "measure": 1,
-                "notes": [
-                  {
-                    "pitches": [
-                      {
-                        "step": "e",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "g",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "c",
-                        "alter": 0,
-                        "octave": 5
-                      }
-                    ],
-                    "beats": {
-                      "n": 2,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\nメロディのない小節では `l:\"うみへ\"` を小節内に書くと、文字列全体が小節の下に出ます。メロディの直後には `lyr: ひ か る` と書き、空白区切りの音節を1音ずつ割り当てます。休符と装飾音符は音節の枠を取りません。\n\n## 譜面で確認\n\n第1小節では「ひ」「か」「る」が別々の符頭の下、第2小節では「うみへ」が小節の下にまとまります。音節が足りなかったり余ったりすると警告になるので、音符と音節の数を確認します。\n\n## 編集課題\n\n第1小節の歌詞が載る3音を、4分の E4、4分の G4、2分の C5 にしてください。",
             "en": "## Syntax\n\nIn a bar without melody, put `l:\"うみへ\"` inside the bar to place the whole phrase below it. Immediately after a melody line, use `lyr: ひ か る` to assign the space-separated syllables to successive notes. Rests and grace notes take no syllable slots.\n\n## Read the score\n\nIn bar 1, the Japanese syllables hi, ka, and ru sit below separate noteheads. In bar 2, umi e appears together below the measure. A syllable count that differs from the note slots produces a warning.\n\n## Editing task\n\nSet the three notes carrying the lyrics in bar 1 to E4 quarter, G4 quarter, and C5 half."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "`lyr:` の3音節に対し、`mel:` に3音を用意します。最後の音だけ2分音符です。",
+            "en": "Give `mel:` three notes for the three `lyr:` syllables. Only the last note lasts two beats."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "score-lyrics-solution"
+          ],
+          "body": {
+            "ja": "`e4/4 g4/4 c5/2` は3つの音節に対応し、最後の「る」が2拍の音符に載ります。",
+            "en": "`e4/4 g4/4 c5/2` gives each syllable a note and places ru on the final two-beat note."
           }
         }
       ]
@@ -3185,76 +2883,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "lead-sheet-example",
-            "lead-sheet-starter",
+            "lead-sheet-starter"
+          ],
+          "body": {
+            "ja": "## 書式\n\n`show_rhythm: false` はメロディがある段のリズム譜表を省きます。`true` が既定値で、`on` と `off` も使えます。メロディがある段の中でメロディがない小節には拍ごとのスラッシュが出ます。段全体にメロディがなければ通常のリズム譜表が出ます。\n\n## 譜面で確認\n\n作例の `rhythm: off` は `show_rhythm: false` と同じです。第1段では G の小節にメロディがあり、隣の Em の小節には同じ譜表に拍ごとのスラッシュが並びます。C と D が並ぶ第2段にはメロディがないので、通常のリズム譜表が出ます。演習の出発点では、メロディとリズムが別々の譜表に出ます。\n\n## 編集課題\n\nリズム譜表を隠す設定を明示し、第1小節のメロディを A4とC5の4分音符、A4の2分音符の順にしてください。",
+            "en": "## Syntax\n\n`show_rhythm: false` hides the rhythm staff in a system containing melody. The default is `true`, and `on` and `off` also work. A bar without melody in a melodic system gets beat slashes. A whole system without melody keeps its usual rhythm staff.\n\n## Read the score\n\nThe worked score uses `rhythm: off`, an alias for `show_rhythm: false`. In the first system, the G bar has melody and the Em bar shows beat slashes on the same staff. The second system, with C and D, has no melody and uses the regular rhythm staff. In the exercise starter, melody and rhythm appear on separate staves.\n\n## Editing task\n\nExplicitly hide the rhythm staff and keep bar 1 as A4 and C5 quarter notes followed by an A4 half note."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "ヘッダーの `show_rhythm` を切り替えます。出発点の `mel:` は指定済みです。",
+            "en": "Change the `show_rhythm` header. The starter already contains the requested melody."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "lead-sheet-solution"
           ],
-          "exercise": {
-            "starterExampleId": "lead-sheet-starter",
-            "solutionExampleId": "lead-sheet-solution",
-            "hint": {
-              "ja": "ヘッダーの `show_rhythm` を切り替えます。出発点の `mel:` は指定済みです。",
-              "en": "Change the `show_rhythm` header. The starter already contains the requested melody."
-            },
-            "explanation": {
-              "ja": "`show_rhythm: false` でメロディとコードが残り、設定変更前と同じ `a4/4 c5/4 a4/2` を読めます。",
-              "en": "With `show_rhythm: false`, the chord symbol and the same `a4/4 c5/4 a4/2` melody remain visible."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "show_rhythm",
-                "value": "false"
-              },
-              {
-                "kind": "melody-sequence",
-                "measure": 1,
-                "notes": [
-                  {
-                    "pitches": [
-                      {
-                        "step": "a",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "c",
-                        "alter": 0,
-                        "octave": 5
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "a",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 2,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
-            "ja": "## 書式\n\n`show_rhythm: false` はメロディがある段のリズム譜表を省きます。`true` が既定値で、`on` と `off` も使えます。メロディがある段の中でメロディがない小節には拍ごとのスラッシュが出ます。段全体にメロディがなければ通常のリズム譜表が出ます。\n\n## 譜面で確認\n\n作例のヘッダー `rhythm: off` は `show_rhythm: false` と同じです。譜面にはコード名とメロディが表示されます。演習の出発点の譜面ではリズム譜表も見えます。\n\n## 編集課題\n\nリズム譜表を隠す設定を明示し、第1小節のメロディを A4とC5の4分音符、A4の2分音符の順にしてください。",
-            "en": "## Syntax\n\n`show_rhythm: false` hides the rhythm staff in a system containing melody. The default is `true`, and `on` and `off` also work. A bar without melody in a melodic system gets beat slashes. A whole system without melody keeps its usual rhythm staff.\n\n## Read the score\n\nThe worked score uses `rhythm: off`, an alias for `show_rhythm: false`. Its chord label and melody remain visible. Compare it with the separate rhythm staff in the exercise starter.\n\n## Editing task\n\nExplicitly hide the rhythm staff and keep bar 1 as A4 and C5 quarter notes followed by an A4 half note."
+            "ja": "`show_rhythm: false` でメロディとコードが残り、設定変更前と同じ `a4/4 c5/4 a4/2` を読めます。",
+            "en": "With `show_rhythm: false`, the chord symbol and the same `a4/4 c5/4 a4/2` melody remain visible."
           }
         }
       ]
@@ -3302,81 +2961,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "tab-basics-example",
-            "tab-basics-starter",
-            "tab-basics-solution"
+            "tab-basics-starter"
           ],
-          "exercise": {
-            "starterExampleId": "tab-basics-starter",
-            "solutionExampleId": "tab-basics-solution",
-            "hint": {
-              "ja": "最初の音を `6f0/4` と書けば、残りは同じ音価を継承できます。",
-              "en": "Write the first position as `6f0/4`. The rest can inherit that duration."
-            },
-            "explanation": {
-              "ja": "`6f0/4 6f3 5f0 5f2` は1拍ずつ進み、途中で弦を6から5に変えます。",
-              "en": "`6f0/4 6f3 5f0 5f2` advances one beat at a time and moves from string six to string five halfway through."
-            },
-            "checks": [
-              {
-                "kind": "tab-sequence",
-                "measure": 1,
-                "voice": 1,
-                "beats": [
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 0
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 3
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 5,
-                        "fret": 0
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 5,
-                        "fret": 2
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`tab: | 6f0/4 ... |` では、`6` が弦、`f0` が開放位置、`/4` が4分音符です。1弦が最も細い弦、6弦が最も太い弦です。各TAB行の最初のイベントで音価を指定し、後続は必要なときだけ変えます。上の `| N.C. |` がTABを割り当てる小節を用意します。\n\n## 譜面で確認\n\nTABの下側にある6弦と、その上の5弦を探しましょう。作例では `0 2` が6弦、`0 3` が5弦に並びます。\n\n## 編集課題\n\n最初の小節に6弦0、6弦3、5弦0、5弦2を、すべて4分音符で書いてください。",
             "en": "## Syntax\n\nIn `tab: | 6f0/4 ... |`, `6` is the string, `f0` is the open position, and `/4` is a quarter note. String one is the thinnest and string six is the thickest. Give the first event on each TAB line a duration, then change it only as needed. The preceding `| N.C. |` supplies the score bar for the TAB.\n\n## Read the score\n\nFind string six near the bottom and string five just above it. The worked score shows `0 2` on string six and `0 3` on string five.\n\n## Editing task\n\nIn bar 1, enter string 6 fret 0, string 6 fret 3, string 5 fret 0, and string 5 fret 2 as quarter notes."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "最初の音を `6f0/4` と書けば、残りは同じ音価を継承できます。",
+            "en": "Write the first position as `6f0/4`. The rest can inherit that duration."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "tab-basics-solution"
+          ],
+          "body": {
+            "ja": "`6f0/4 6f3 5f0 5f2` は1拍ずつ進み、途中で弦を6から5に変えます。",
+            "en": "`6f0/4 6f3 5f0 5f2` advances one beat at a time and moves from string six to string five halfway through."
           }
         }
       ]
@@ -3425,108 +3040,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "tab-chords-arpeggios-example",
-            "tab-chords-arpeggios-starter",
-            "tab-chords-arpeggios-solution"
+            "tab-chords-arpeggios-starter"
           ],
-          "exercise": {
-            "starterExampleId": "tab-chords-arpeggios-starter",
-            "solutionExampleId": "tab-chords-arpeggios-solution",
-            "hint": {
-              "ja": "第1小節は出発点でできています。第2小節の最後の2音を入れ替えましょう。",
-              "en": "The starter already has the chord. Swap the last two notes of bar 2."
-            },
-            "explanation": {
-              "ja": "1つ目のセルは角括弧で同時に鳴らし、次のセルは `6f0/4 5f2 4f2 6f0` で1音ずつ進めます。",
-              "en": "Keep the bracketed whole note in the first cell, then move one note at a time with `6f0/4 5f2 4f2 6f0`."
-            },
-            "checks": [
-              {
-                "kind": "tab-sequence",
-                "measure": 1,
-                "voice": 1,
-                "beats": [
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 0
-                      },
-                      {
-                        "string": 5,
-                        "fret": 2
-                      },
-                      {
-                        "string": 4,
-                        "fret": 2
-                      }
-                    ],
-                    "beats": {
-                      "n": 4,
-                      "d": 1
-                    }
-                  }
-                ]
-              },
-              {
-                "kind": "tab-sequence",
-                "measure": 2,
-                "voice": 1,
-                "beats": [
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 0
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 5,
-                        "fret": 2
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 4,
-                        "fret": 2
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 0
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`[6f0,5f2,4f2]/1` は3弦を同時に鳴らす全音符です。角括弧の後ろにイベント全体の音価を書き、同じ弦は1つのコードに1回だけ使えます。音を順番に鳴らすなら、それぞれを空白で区切った独立イベントとして書きます。\n\n## 譜面で確認\n\n1小節目で数字が縦に並び、2小節目で同じ構成音が横にずれるのを確認しましょう。試聴でもまとまったアタックと順次のアタックを聞き比べられます。\n\n## 編集課題\n\n第1小節は6弦0・5弦2・4弦2の同時全音符、第2小節は6弦0、5弦2、4弦2、6弦0の順に4分音符で書いてください。",
             "en": "## Syntax\n\n`[6f0,5f2,4f2]/1` sounds three strings together for a whole note. Put one duration after the closing bracket and use each string at most once per chord. To play notes in succession, write each position as a separate event divided by spaces.\n\n## Read the score\n\nThe numbers line up vertically in bar 1 and spread horizontally in bar 2. Listen for one combined attack followed by the arpeggio’s separate attacks.\n\n## Editing task\n\nIn bar 1, use a whole-note chord on string 6 fret 0, string 5 fret 2, and string 4 fret 2. In bar 2, play those positions in that order, then return to string 6 fret 0, using quarter notes."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "第1小節は出発点でできています。第2小節の最後の2音を入れ替えましょう。",
+            "en": "The starter already has the chord. Swap the last two notes of bar 2."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "tab-chords-arpeggios-solution"
+          ],
+          "body": {
+            "ja": "1つ目のセルは角括弧で同時に鳴らし、次のセルは `6f0/4 5f2 4f2 6f0` で1音ずつ進めます。",
+            "en": "Keep the bracketed whole note in the first cell, then move one note at a time with `6f0/4 5f2 4f2 6f0`."
           }
         }
       ]
@@ -3569,81 +3113,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "tab-techniques-example",
-            "tab-techniques-starter",
-            "tab-techniques-solution"
+            "tab-techniques-starter"
           ],
-          "exercise": {
-            "starterExampleId": "tab-techniques-starter",
-            "solutionExampleId": "tab-techniques-solution",
-            "hint": {
-              "ja": "真ん中の2音を両方とも `2f7` にします。片側だけを変えると同じフレットというタイの条件に合いません。",
-              "en": "Change both middle notes to `2f7`. Changing only one breaks the tie’s matching-fret requirement."
-            },
-            "explanation": {
-              "ja": "`2f5{slide}/4 2f7~/4 2f7 2f8` は5から7へ移動し、次の7へ同じ音をタイで保持します。",
-              "en": "`2f5{slide}/4 2f7~/4 2f7 2f8` moves from 5 to 7, then holds fret 7 through the next beat."
-            },
-            "checks": [
-              {
-                "kind": "tab-sequence",
-                "measure": 1,
-                "voice": 1,
-                "beats": [
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 5
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 7
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 7
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 8
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`2f5{slide}/4` はノート単位のスライドです。この効果は後続の同じ弦の有音位置へつながります。`2f7~/4` のタイは `~` を位置と音価の間に書き、次の有音拍に同じ弦と相対フレットが必要です。拍単位の奏法は `!{...}` で指定し、例のスライドはノートに付けます。\n\n## 譜面で確認\n\n作例で3弦の2から4へ伸びる線と、4から同じ4へつながるタイを探します。スライドはポジションが移り、タイは同じポジションの音を保持します。\n\n## 編集課題\n\n第1小節を、2弦の5、7、7、8フレットの4分音符列にしてください。既存の奏法記号を保つと譜面上の接続も確認できます。",
             "en": "## Syntax\n\n`2f5{slide}/4` applies a slide to one note. The slide connects to a later sounding position on the same string. In `2f7~/4`, the tie goes between the position and duration, and the next sounding beat must contain the same string and relative fret. Beat effects use `!{...}`. This slide belongs to the note.\n\n## Read the score\n\nFind the line from fret 2 to 4 and the tie from fret 4 to fret 4 on string three. The slide moves between positions, while the tie sustains the same position.\n\n## Editing task\n\nIn bar 1, enter frets 5, 7, 7, and 8 on string two as quarter notes. Keep the techniques supplied in the starter to inspect both connections."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "真ん中の2音を両方とも `2f7` にします。片側だけを変えると同じフレットというタイの条件に合いません。",
+            "en": "Change both middle notes to `2f7`. Changing only one breaks the tie’s matching-fret requirement."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "tab-techniques-solution"
+          ],
+          "body": {
+            "ja": "`2f5{slide}/4 2f7~/4 2f7 2f8` は5から7へ移動し、次の7へ同じ音をタイで保持します。",
+            "en": "`2f5{slide}/4 2f7~/4 2f7 2f8` moves from 5 to 7, then holds fret 7 through the next beat."
           }
         }
       ]
@@ -3698,128 +3198,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "solo-guitar-example",
-            "solo-guitar-starter",
-            "solo-guitar-solution"
+            "solo-guitar-starter"
           ],
-          "exercise": {
-            "starterExampleId": "solo-guitar-starter",
-            "solutionExampleId": "solo-guitar-solution",
-            "hint": {
-              "ja": "出発点のメロディとTABは指定済みです。2つのヘッダーを変更します。",
-              "en": "The starter already has the required melody and TAB. Change the two headers."
-            },
-            "explanation": {
-              "ja": "Drop D とカポ2で、2弦の相対3・6フレットが E4・G4 になります。最初の音に6弦開放の E2 を重ねます。",
-              "en": "With Drop D and capo 2, relative frets three and six on string two sound E4 and G4. The first beat also includes E2 on the open sixth string."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "tuning",
-                "value": "Drop D"
-              },
-              {
-                "kind": "score-property",
-                "key": "capo",
-                "value": "2"
-              },
-              {
-                "kind": "melody-sequence",
-                "measure": 1,
-                "notes": [
-                  {
-                    "pitches": [
-                      {
-                        "step": "e",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "g",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "e",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 2,
-                      "d": 1
-                    }
-                  }
-                ]
-              },
-              {
-                "kind": "tab-sequence",
-                "measure": 1,
-                "voice": 1,
-                "beats": [
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 0
-                      },
-                      {
-                        "string": 2,
-                        "fret": 3
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 6
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 3
-                      }
-                    ],
-                    "beats": {
-                      "n": 2,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`tuning: Drop D` は6弦を D2 に下げるプリセットです。`capo: 2` では全弦が2半音上がります。TABの `6f0` はカポ位置の開放弦で、ここでは E2 が鳴ります。`mel:` の `e4` は実音指定なのでヘッダーを変えても E4 のままです。\n\n## 譜面で確認\n\n作例の冒頭では、1弦の開放位置の F♯4 と6弦の E2 を同時に鳴らします。2音目の E4 は2弦の相対3フレットです。メロディ譜表の符頭とTABの数字を対応させましょう。\n\n## 編集課題\n\n調弦を Drop D、カポを2と明示してください。メロディは E4・G4・E4 を4分・4分・2分、TABは6弦0と2弦3の同時4分音符、2弦6の4分音符、2弦3の2分音符です。",
             "en": "## Syntax\n\n`tuning: Drop D` lowers the sixth string to D2. `capo: 2` raises the sounding pitch of every string by two semitones. TAB `6f0` means open at the capo, which sounds E2 here. A `mel:` note such as `e4` specifies sounding pitch and remains E4 when the headers change.\n\n## Read the score\n\nAt the start of the worked score, the open first string sounds F-sharp 4 together with E2 on the sixth string. The next melody note, E4, falls at relative fret three on string two. Match the melody noteheads to the TAB positions.\n\n## Editing task\n\nExplicitly set Drop D and capo 2. Use E4, G4, E4 with quarter, quarter, and half durations for the melody. For TAB, use string 6 fret 0 with string 2 fret 3 as a quarter, string 2 fret 6 as a quarter, and string 2 fret 3 as a half."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "出発点のメロディとTABは指定済みです。2つのヘッダーを変更します。",
+            "en": "The starter already has the required melody and TAB. Change the two headers."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "solo-guitar-solution"
+          ],
+          "body": {
+            "ja": "Drop D とカポ2で、2弦の相対3・6フレットが E4・G4 になります。最初の音に6弦開放の E2 を重ねます。",
+            "en": "With Drop D and capo 2, relative frets three and six on string two sound E4 and G4. The first beat also includes E2 on the open sixth string."
           }
         }
       ]
@@ -3869,49 +3278,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           "exampleIds": [
             "repeats-play-order-example",
             "repeats-play-order-navigation",
-            "repeats-play-order-starter",
-            "repeats-play-order-solution"
+            "repeats-play-order-starter"
           ],
-          "exercise": {
-            "starterExampleId": "repeats-play-order-starter",
-            "solutionExampleId": "repeats-play-order-solution",
-            "hint": {
-              "ja": "1小節目に反復開始、3小節目に1番カッコと反復終わり、4小節目に2番カッコを置きます。",
-              "en": "Start the repeat at bar 1. Put the first ending and repeat end on bar 3, and the second ending on bar 4."
-            },
-            "explanation": {
-              "ja": "`|: C 1.d | % | [1.] Am :| [2.] F |` は、2回目に1番カッコを飛ばして4小節目へ進みます。",
-              "en": "`|: C 1.d | % | [1.] Am :| [2.] F |` skips the first ending on the second pass and takes bar 4 instead."
-            },
-            "checks": [
-              {
-                "kind": "play-order",
-                "occurrences": [
-                  {
-                    "measure": 1
-                  },
-                  {
-                    "measure": 2
-                  },
-                  {
-                    "measure": 3
-                  },
-                  {
-                    "measure": 1
-                  },
-                  {
-                    "measure": 2
-                  },
-                  {
-                    "measure": 4
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
             "ja": "## 書式\n\n`%` は直前の小節の内容を複製します。`|:` と `:|` は演奏が戻る区間で、通常は2回です。`[1.]` と `[2.]` は1回目と2回目の終わり方を指定します。別のナビゲーション作例では `D.C.` で冒頭へ戻り、戻った後に `Fine` の小節を演奏して終わります。 `%` のセルを独立した小節にするには、直前のセルに `1.d` のようなリズムを明示するか、`| % |` を独立行に置きます。\n\n## 譜面で確認\n\n完成例で書面の4小節が、試聴では 1、2、3、1、2、4 の順になります。`%` の小節も、書かれた位置の小節として演奏順に数えます。ナビゲーション作例では Fine が初回通過で止まらないことを確認しましょう。\n\n## 編集課題\n\n書かれた小節を1から数え、演奏順を 1、2、3、1、2、4 にしてください。",
             "en": "## Syntax\n\n`%` copies the previous bar’s musical content. `|:` and `:|` repeat a passage, normally twice. `[1.]` and `[2.]` mark first and second endings. In the separate navigation example, `D.C.` returns to the beginning and `Fine` ends playback after the return. To keep the simile as its own bar, give the preceding cell an explicit rhythm such as `1.d` or put `| % |` on a separate line.\n\n## Read the score\n\nThere are four written bars, but playback visits them in the order 1, 2, 3, 1, 2, 4. The `%` bar takes its musical content from the preceding bar and occupies its own place in that order. In the navigation score, listen for playback to continue on its first pass through Fine.\n\n## Editing task\n\nCounting the written bars from one, make the playback order 1, 2, 3, 1, 2, 4."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "1小節目に反復開始、3小節目に1番カッコと反復終わり、4小節目に2番カッコを置きます。",
+            "en": "Start the repeat at bar 1. Put the first ending and repeat end on bar 3, and the second ending on bar 4."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
+            "repeats-play-order-solution"
+          ],
+          "body": {
+            "ja": "`|: C 1.d | % | [1.] Am :| [2.] F |` は、2回目に1番カッコを飛ばして4小節目へ進みます。",
+            "en": "`|: C 1.d | % | [1.] Am :| [2.] F |` skips the first ending on the second pass and takes bar 4 instead."
           }
         }
       ]
@@ -3965,41 +3362,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "score-events-pickup-example",
-            "score-events-pickup-starter",
+            "score-events-pickup-starter"
+          ],
+          "body": {
+            "ja": "## 書式\n\n`pickup: 4` は冒頭だけを1拍にする指定です。弱起は0より大きく、冒頭の拍子の1小節より短くします。`@tempo: 112` は次の小節から有効で、`@dynamic: mf` はその小節への注記です。複数小節が1行にあると、イベントはその行の途中に置けません。\n\n## 譜面で確認\n\n作例の弱起は半拍です。テンポ表示と強弱記号がその次の小節の手前に出ます。試聴では冒頭が84 BPM、その次から112 BPMです。\n\n## 編集課題\n\n弱起を `4` と明示し、最初の小節を4分音符のダウンストローク1つにしてください。",
+            "en": "## Syntax\n\n`pickup: 4` gives the opening bar a one-beat length. The pickup must be positive and shorter than a full bar in the opening meter. `@tempo: 112` applies from the next bar, and `@dynamic: mf` annotates that bar. Put the event before the whole line containing its target bar.\n\n## Read the score\n\nThe worked score begins with a half-beat pickup. The tempo and dynamic markings appear at the following bar. Playback starts at 84 BPM and then moves to 112 BPM.\n\n## Editing task\n\nExplicitly set the pickup to `4` and make the first bar a single quarter-note downstroke."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "`pickup:` の値と最初の小節の長さをそろえます。4分音符のダウンは `4.d` です。",
+            "en": "Match the opening bar to the `pickup:` value. Use `4.d` for a quarter-note downstroke."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "score-events-pickup-solution"
           ],
-          "exercise": {
-            "starterExampleId": "score-events-pickup-starter",
-            "solutionExampleId": "score-events-pickup-solution",
-            "hint": {
-              "ja": "`pickup:` の値と最初の小節のリズムの長さをセットで変更します。",
-              "en": "Change both `pickup:` and the duration in the first bar."
-            },
-            "explanation": {
-              "ja": "`pickup: 4` と `| G 4.d |` がそろうと冒頭は1拍です。既存のイベントは次の小節から適用されます。",
-              "en": "`pickup: 4` with `| G 4.d |` makes a one-beat opening bar. The score events still apply from the next bar."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "pickup",
-                "value": "4"
-              },
-              {
-                "kind": "rhythm-lengths",
-                "measure": 1,
-                "beats": [
-                  {
-                    "n": 1,
-                    "d": 1
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
-            "ja": "## 書式\n\n`pickup: 4` は冒頭だけを1拍にする指定です。弱起は0より大きく、冒頭の拍子の1小節より短くします。`@tempo: 112` は次の小節から有効で、`@dynamic: mf` はその小節への注記です。複数小節が1行にあると、イベントはその行の途中に置けません。\n\n## 譜面で確認\n\n作例の弱起は半拍です。テンポ表示と強弱記号がその次の小節の手前に出ます。試聴では冒頭が84 BPM、その次から112 BPMです。\n\n## 編集課題\n\n弱起を `4` と明示し、最初の小節を4分音符1つにしてください。",
-            "en": "## Syntax\n\n`pickup: 4` gives the opening bar a one-beat length. The pickup must be positive and shorter than a full bar in the opening meter. `@tempo: 112` applies from the next bar, and `@dynamic: mf` annotates that bar. Put the event before the whole line containing its target bar.\n\n## Read the score\n\nThe worked score begins with a half-beat pickup. The tempo and dynamic markings appear at the following bar. Playback starts at 84 BPM and then moves to 112 BPM.\n\n## Editing task\n\nExplicitly set the pickup to `4` and make the first bar one quarter note."
+            "ja": "`pickup: 4` と `| G 4.d |` がそろうと冒頭は1拍です。既存のイベントは次の小節から適用されます。",
+            "en": "`pickup: 4` with `| G 4.d |` makes a one-beat opening bar. The score events still apply from the next bar."
           }
         }
       ]
@@ -4052,42 +3445,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "section-arrangement-example",
-            "section-arrangement-starter",
+            "section-arrangement-starter"
+          ],
+          "body": {
+            "ja": "## 書式\n\nヘッダーの後、最初のセクションの前に `arrangement { ... }` を置き、1行ずつセクション名を書きます。`Verse(lyr=2)` は2番を選び、`Chorus x2` は2回演奏する指定です。回数の既定値は1で、歌詞番を省略すると利用可能な番を演奏出現順に選びます。編曲ブロックを使う楽譜に `|:` や `D.C.` を混ぜるとエラーです。\n\n## 譜面で確認\n\n作例の譜面には Verse、Chorus が1回ずつ、Verse の2行の歌詞も両方出ます。編曲ブロックで演奏順を Chorus、Verse、Chorus に指定しています。歌詞番の選択は演奏順のデータで、譜面上の歌詞の並びは維持されます。\n\n## 編集課題\n\n第1小節の歌詞2番、第2小節、第1小節の歌詞1番の順に演奏するようにしてください。出発点では第1小節が Verse、第2小節が Chorus です。編曲ブロックを編集し、譜面の小節は元の順に置いておきます。",
+            "en": "## Syntax\n\nAfter the headers and before the first section, write `arrangement { ... }` with one reference per line. `Verse(lyr=2)` chooses verse two, and `Chorus x2` plays the chorus twice. The default count is one. An omitted lyric verse cycles through available verses by occurrence. An arrangement cannot share a score with repeat or jump marks such as `|:` or `D.C.`.\n\n## Read the score\n\nThe score prints Verse and Chorus once each, with both lyric lines under Verse. The arrangement orders playback Chorus, Verse, Chorus. The selected verse is part of play order, while the printed lyrics keep their original order.\n\n## Editing task\n\nPlay written bar 1 with lyric verse two, then written bar 2, then written bar 1 with lyric verse one. In the starter, bar 1 is Verse and bar 2 is Chorus. Edit the arrangement block and leave the written bars in their original order."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "Verse と Chorus の本文はそのままにして、編曲ブロックの2つの `lyr=` を入れ替えます。",
+            "en": "Swap the two `lyr=` values in the arrangement block. Leave the written Verse and Chorus intact."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "section-arrangement-solution"
           ],
-          "exercise": {
-            "starterExampleId": "section-arrangement-starter",
-            "solutionExampleId": "section-arrangement-solution",
-            "hint": {
-              "ja": "Verse と Chorus の本文はそのままにして、編曲ブロックの2つの `lyr=` を入れ替えます。",
-              "en": "Swap the two `lyr=` values in the arrangement block. Leave the written Verse and Chorus intact."
-            },
-            "explanation": {
-              "ja": "`Verse(lyr=2)`、`Chorus`、`Verse(lyr=1)` の3行で、同じ Verse 小節に歌詞番の異なる2つの演奏出現ができます。",
-              "en": "The references `Verse(lyr=2)`, `Chorus`, and `Verse(lyr=1)` create two occurrences of the same Verse bar with different verse selections."
-            },
-            "checks": [
-              {
-                "kind": "play-order",
-                "occurrences": [
-                  {
-                    "measure": 1,
-                    "lyricVerse": 2
-                  },
-                  {
-                    "measure": 2
-                  },
-                  {
-                    "measure": 1,
-                    "lyricVerse": 1
-                  }
-                ]
-              }
-            ]
-          },
           "body": {
-            "ja": "## 書式\n\nヘッダーの後、最初のセクションの前に `arrangement { ... }` を置き、1行ずつセクション名を書きます。`Verse(lyr=2)` は2番を選び、`Chorus x2` は2回演奏する指定です。回数の既定値は1で、歌詞番を省略すると利用可能な番を演奏出現順に選びます。編曲ブロックを使う楽譜に `|:` や `D.C.` を混ぜるとエラーです。\n\n## 譜面で確認\n\n作例の譜面には Verse、Chorus が1回ずつ、Verse の2行の歌詞も両方出ます。編曲ブロックで演奏順を Chorus、Verse、Chorus に指定しています。歌詞番の選択は演奏順のデータで、譜面上の歌詞の並びは維持されます。\n\n## 編集課題\n\n演奏順を、Verseの2番、Chorus、Verseの1番にしてください。",
-            "en": "## Syntax\n\nAfter the headers and before the first section, write `arrangement { ... }` with one reference per line. `Verse(lyr=2)` chooses verse two, and `Chorus x2` plays the chorus twice. The default count is one. An omitted lyric verse cycles through available verses by occurrence. An arrangement cannot share a score with repeat or jump marks such as `|:` or `D.C.`.\n\n## Read the score\n\nThe score prints Verse and Chorus once each, with both lyric lines under Verse. The arrangement orders playback Chorus, Verse, Chorus. The selected verse is part of play order, while the printed lyrics keep their original order.\n\n## Editing task\n\nPlay Verse with lyric verse two, then Chorus, then Verse with lyric verse one."
+            "ja": "`Verse(lyr=2)`、`Chorus`、`Verse(lyr=1)` の3行で、同じ Verse 小節に歌詞番の異なる2つの演奏出現ができます。",
+            "en": "The references `Verse(lyr=2)`, `Chorus`, and `Verse(lyr=1)` create two occurrences of the same Verse bar with different verse selections."
           }
         }
       ]
@@ -4147,31 +3535,37 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
           },
           "exampleIds": [
             "layout-pdf-example",
-            "layout-pdf-starter",
+            "layout-pdf-starter"
+          ],
+          "body": {
+            "ja": "## 書式\n\n`measures_per_row: 2` は1段あたり2小節の指定です。値は1〜8で、既定値は4です。独立行の `pagebreak` または `---` は後ろの小節を次ページへ移します。連続表示とページ単位の出力で見え方を比較しましょう。\n\n## 譜面で確認\n\n作例を独立文書で開き、段に2小節ずつ並ぶことを確認します。Webはファイルメニューから「PDF をダウンロード」、VS Codeはコマンドパレットで「GuitarDSL: PDF出力 / 印刷」を選びます。PDFの第1ページに Start、第2ページに Return があり、2ページ目の先頭に曲名とページ番号が出ることを確認します。\n\n## 編集課題\n\n段あたりの小節数を `2` と明示してください。",
+            "en": "## Syntax\n\n`measures_per_row: 2` sets two bars per system. The allowed integers are 1 through 8, with a default of 4. A standalone `pagebreak` or `---` sends the following music to the next page. Compare the continuous view with the paginated result.\n\n## Read the score\n\nOpen the worked score as a separate document and check for two bars per system. In the Web app, choose Download PDF from the File menu. In VS Code, run GuitarDSL: Export PDF / Print from the Command Palette. Check that Start is on page one and Return starts page two with the running title and page number.\n\n## Editing task\n\nExplicitly set the number of bars per system to `2`."
+          }
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": [],
+          "body": {
+            "ja": "出発点の `measures_per_row: 4` を `2` に置き換えます。",
+            "en": "Replace `measures_per_row: 4` with `measures_per_row: 2` in the starter."
+          }
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "layout-pdf-solution"
           ],
-          "exercise": {
-            "starterExampleId": "layout-pdf-starter",
-            "solutionExampleId": "layout-pdf-solution",
-            "hint": {
-              "ja": "出発点の `measures_per_row: 4` を `2` に置き換えます。",
-              "en": "Replace `measures_per_row: 4` with `measures_per_row: 2` in the starter."
-            },
-            "explanation": {
-              "ja": "1段が2小節になり、 `pagebreak` の後ろにある Return はPDFの次ページから始まります。",
-              "en": "Two bars fit each system, and `pagebreak` starts Return on the next PDF page."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "measures_per_row",
-                "value": "2"
-              }
-            ]
-          },
           "body": {
-            "ja": "## 書式\n\n`measures_per_row: 2` は1段あたり2小節の指定です。値は1〜8で、既定値は4です。独立行の `pagebreak` または `---` は後ろの小節を次ページへ移します。連続表示とページ単位の出力で見え方を比較しましょう。\n\n## 譜面で確認\n\n作例を独立文書で開き、段に2小節ずつ並ぶことを確認します。Webはファイルメニューから「PDF をダウンロード」、VS Codeはコマンドパレットで「GuitarDSL: PDF出力 / 印刷」を選びます。PDFの第1ページに Start、第2ページに Return があり、2ページ目の先頭に曲名とページ番号が出ることを確認します。\n\n## 編集課題\n\n段あたりの小節数を `2` と明示してください。作例の改ページは保存したままPDFで確認できます。",
-            "en": "## Syntax\n\n`measures_per_row: 2` sets two bars per system. The allowed integers are 1 through 8, with a default of 4. A standalone `pagebreak` or `---` sends the following music to the next page. Compare the continuous view with the paginated result.\n\n## Read the score\n\nOpen the worked score as a separate document and check for two bars per system. In the Web app, choose Download PDF from the File menu. In VS Code, run GuitarDSL: Export PDF / Print from the Command Palette. Check that Start is on page one and Return starts page two with the running title and page number.\n\n## Editing task\n\nExplicitly set the number of bars per system to `2`. Keep the supplied page break to inspect the two pages in the PDF."
+            "ja": "1段が2小節になり、 `pagebreak` の後ろにある Return はPDFの次ページから始まります。",
+            "en": "Two bars fit each system, and `pagebreak` starts Return on the next PDF page."
           }
         }
       ]
@@ -5472,7 +4866,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "ja": "譜表表示を切り替える",
         "en": "Switch the staff layout"
       },
-      "source": "title: Pale Skyline\nrhythm: off\n| G |\nmel: | b4/4 d5/4 g4/2 |\n",
+      "source": "title: Pale Skyline\nrhythm: off\nmeasures_per_row: 2\n| G | Em |\nmel: | b4/4 d5/4 g4/2 |\n| C | D |\n",
       "specRefs": [
         {
           "source": "syntax",

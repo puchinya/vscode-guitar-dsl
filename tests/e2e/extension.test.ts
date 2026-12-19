@@ -12812,7 +12812,7 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
     assert.strictEqual(await matchesWorkbenchSnapshot(initial), true, 'tabs, groups, width, visibility, theme, Preview, and focus return to their initial state');
   });
 
-  test('Issue #218 opens all tutorial lessons and exercises each course in VS Code', async function () {
+  test('Issue #218 opens ungraded tutorial help and exports the worked score in VS Code', async function () {
     this.timeout(180_000);
     const locale = vscode.env.language.startsWith('ja') ? 'ja' : 'en';
     if (process.env.GUITARDSL_E2E_LOCALE) assert.strictEqual(locale, process.env.GUITARDSL_E2E_LOCALE);
@@ -12820,7 +12820,6 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
     const catalog = getLearningCatalog();
     const courses = catalog.courses.filter(course => course.id !== 'momiji-capstone');
     assert.deepStrictEqual(courses.map(course => course.lessonIds.length), [3, 5, 4, 4, 4]);
-    const exerciseLessons = new Set(['first-score', 'stroke-basics', 'lead-sheet', 'tab-basics', 'layout-pdf']);
     const waitFor = async (condition: () => Promise<boolean> | boolean, label: string) => {
       for (let attempt = 0; attempt < 100; attempt++) {
         if (await condition()) return;
@@ -12835,31 +12834,22 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
       if (!select.value) throw Error('Missing tutorial choice');
       select.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
-    const click = (label: string) => evaluateLearningWebview<void>(`(() => {
-      const button = [...document.querySelectorAll('.tutorial-panel button')].find(button => button.textContent.trim() === ${JSON.stringify(label)});
-      if (!button || button.disabled) throw Error('Missing or disabled tutorial action');
-      button.click();
-    })()`);
-    const textVisible = (selector: string, expected: string) => evaluateLearningWebview<boolean>(`[...document.querySelectorAll(${JSON.stringify(selector)})].some(element => element.textContent.trim() === ${JSON.stringify(expected)})`);
-    const checkLabel = local('判定', 'Check');
-    const checkEnabled = () => evaluateLearningWebview<boolean>(`[...document.querySelectorAll('.tutorial-panel button')].some(button => button.textContent.trim() === ${JSON.stringify(checkLabel)} && !button.disabled)`);
+    const textVisible = (selector: string, expected: string) => evaluateLearningWebview<boolean>(
+      `[...document.querySelectorAll(${JSON.stringify(selector)})].some(element => element.textContent.trim() === ${JSON.stringify(expected)})`);
     await withWorkbenchSnapshotRestored(async () => {
       await vscode.commands.executeCommand('guitardsl.openTutorial');
       await waitFor(async () => {
         try { return await evaluateLearningWebview<boolean>("!!document.querySelector('.tutorial-panel')"); }
         catch { return false; }
       }, 'Tutorial webview opens');
-      const timings: { lesson: string; automatedInteractionMs: number }[] = [];
       for (const course of courses) {
         await select(0, course.id);
         await waitFor(() => evaluateLearningWebview<boolean>(`document.querySelector('.tutorial-panel select').value === ${JSON.stringify(course.id)}`), course.id);
         for (const id of course.lessonIds) {
-          const startedAt = performance.now();
           const lesson = catalog.lessons.find(entry => entry.id === id)!;
-          const step = lesson.steps[0];
-          const exercise = step.exercise!;
+          const [intro, hint, solution] = lesson.steps;
           await select(1, id);
-          await waitFor(() => textVisible('.tutorial-step h3', step.title[locale]), id);
+          await waitFor(() => textVisible('.tutorial-step h3', intro.title[locale]), id);
           assert.ok(await evaluateLearningWebview<boolean>(`(() => {
             const selected = document.querySelectorAll('.tutorial-panel select')[1].selectedOptions[0];
             return selected.value === ${JSON.stringify(id)} && selected.textContent.trim().startsWith(${JSON.stringify(lesson.title[locale])});
@@ -12867,58 +12857,58 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
           assert.ok(await textVisible('.tutorial-panel > p', local(`目安 ${lesson.minutes} 分`, `About ${lesson.minutes} min`)), id);
           await waitFor(() => evaluateLearningWebview<boolean>("!!document.querySelector('.tutorial-step .learning-score svg')"), `${id} renders`);
           assert.ok(await textVisible('.tutorial-step h3', local('関連リファレンス', 'Related reference')), id);
-          if (!exerciseLessons.has(id)) continue;
-          const starter = catalog.examples.find(example => example.id === exercise.starterExampleId)!;
-          const solution = catalog.examples.find(example => example.id === exercise.solutionExampleId)!;
-          const previous = vscode.window.activeTextEditor?.document;
-          await click(local('演習を開始', 'Start exercise'));
-          await waitFor(() => {
-            const document = vscode.window.activeTextEditor?.document;
-            return !!document && document !== previous && document.isUntitled && document.getText() === starter.source;
-          }, `${id} opens an independent exercise`);
-          const document = vscode.window.activeTextEditor!.document;
-          await waitFor(checkEnabled, `${id} binds to the starter`);
-          await click(checkLabel);
-          await waitFor(() => textVisible('.tutorial-panel [role=status]', local('もう一度試してください', 'Try again')), `${id} starter fails`);
-          await click(local('ヒント', 'Hint'));
-          assert.ok(await textVisible('.tutorial-step p', exercise.hint[locale]), id);
-          const edit = new vscode.WorkspaceEdit();
-          edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), solution.source);
-          assert.ok(await vscode.workspace.applyEdit(edit), id);
-          await waitFor(checkEnabled, `${id} binds to the solution revision`);
-          await click(checkLabel);
-          await waitFor(() => textVisible('.tutorial-panel [role=status]', local('正解', 'Passed')), `${id} solution passes`);
-          await click(local('解答を表示', 'Show solution'));
-          assert.ok(await textVisible('.tutorial-step p', exercise.explanation[locale]), id);
-          timings.push({ lesson: id, automatedInteractionMs: Math.round(performance.now() - startedAt) });
-          if (id === 'layout-pdf') {
-            const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'guitardsl-218-pdf-'));
-            try {
-              const target = vscode.Uri.file(path.join(directory, 'layout.pdf'));
-              await vscode.commands.executeCommand('guitardsl.exportPdf', document.uri, target);
-              const pdf = await fs.readFile(target.fsPath, 'latin1');
-              assert.strictEqual(pdf.slice(0, 5), '%PDF-');
-              assert.strictEqual(Number(pdf.match(/\/Count\s+(\d+)/u)?.[1]), 2);
-            } finally {
-              await fs.rm(directory, { recursive: true, force: true });
-            }
-          }
+          assert.ok(!await textVisible('.tutorial-step button', local('判定', 'Check')), id);
+          await select(2, hint.id);
+          await waitFor(() => textVisible('.tutorial-step h3', hint.title[locale]), `${id} shows its hint`);
+          await select(2, solution.id);
+          await waitFor(() => textVisible('.tutorial-step h3', solution.title[locale]), `${id} shows its solution`);
         }
       }
+
+      const layout = catalog.lessons.find(lesson => lesson.id === 'layout-pdf')!;
+      await select(2, layout.steps[0].id);
+      const worked = catalog.examples.find(example => example.id === 'layout-pdf-example')!;
+      await waitFor(() => textVisible('.tutorial-step .learning-example h3', worked.title[locale]), 'Shows the PDF worked score');
+      const previous = vscode.window.activeTextEditor?.document;
+      await evaluateLearningWebview<void>(`(() => {
+        const example = [...document.querySelectorAll('.tutorial-step .learning-example')].find(
+          element => element.querySelector('h3')?.textContent.trim() === ${JSON.stringify(worked.title[locale])});
+        const button = [...example.querySelectorAll('button')].find(
+          element => element.textContent.trim() === ${JSON.stringify(local('例を開く', 'Open example'))});
+        button.click();
+      })()`);
+      await waitFor(() => {
+        const document = vscode.window.activeTextEditor?.document;
+        return !!document && document !== previous && document.isUntitled && document.getText() === worked.source;
+      }, 'Opens the PDF worked score in an independent editor');
+      const document = vscode.window.activeTextEditor!.document;
+      const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'guitardsl-218-pdf-'));
+      try {
+        const target = vscode.Uri.file(path.join(directory, 'layout.pdf'));
+        await vscode.commands.executeCommand('guitardsl.exportPdf', document.uri, target);
+        const pdf = await fs.readFile(target.fsPath, 'latin1');
+        assert.strictEqual(pdf.slice(0, 5), '%PDF-');
+        assert.strictEqual(Number(pdf.match(/\/Count\s+(\d+)/u)?.[1]), 2);
+      } finally {
+        await fs.rm(directory, { recursive: true, force: true });
+      }
+      await vscode.commands.executeCommand('guitardsl.openTutorial');
+      await waitFor(() => textVisible('.tutorial-step .learning-example h3', worked.title[locale]), 'Returns to the PDF lesson');
       if (process.env.GUITARDSL_E2E_CAPTURE_218 === '1') {
-        await vscode.commands.executeCommand('guitardsl.openTutorial');
-        await waitFor(() => textVisible('.tutorial-panel > p', local('目安 14 分', 'About 14 min')), 'Displays the PDF lesson for capture');
         await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');
         await captureWorkbenchScreenshot(`vscode-tutorial-${locale}.png`, 218, 1440);
       }
-      const firstLayoutReference = catalog.topics.find(topic => topic.id === 'language-page-breaks')!;
-      await click(firstLayoutReference.title[locale]);
-      await waitFor(() => textVisible('.learning-header h1', firstLayoutReference.title[locale]), 'Opens the shared reference');
-      console.log(`Issue #218 ${locale} course interaction times: ${JSON.stringify(timings)}`);
+      const reference = catalog.topics.find(topic => topic.id === layout.topicIds[0])!;
+      await evaluateLearningWebview<void>(`(() => {
+        const button = [...document.querySelectorAll('.tutorial-step button')].find(
+          element => element.textContent.trim() === ${JSON.stringify(reference.title[locale])});
+        button.click();
+      })()`);
+      await waitFor(() => textVisible('.learning-header h1', reference.title[locale]), 'Opens the shared reference');
     });
   });
 
-  test('Issue #217 tutorial binds an independent native editor and preserves documents on reset', async function () {
+  test('Issue #217 tutorial opens an independent native editor and preserves documents on reset', async function () {
     this.timeout(120000);
     await withWorkbenchSnapshotRestored(async () => {
       const original = await vscode.workspace.openTextDocument({language:'guitardsl',content:'title: Original\n\n| C |'});
@@ -12933,7 +12923,6 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
       };
       const click = async (label:string) => evaluateLearningWebview<void>(
         `(() => {const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===${JSON.stringify(label)}); if(!b) throw Error('Button missing'); b.click();})()`);
-      const persistence = require('../../extension').tutorialPersistenceProbe as { beforeWrite?: () => Promise<void> };
       try {
         await vscode.commands.executeCommand('guitardsl.openTutorial');
         assert.ok(await waitFor("!!document.querySelector('.tutorial-panel')"));
@@ -12954,7 +12943,12 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
             }
           } finally { await config.update('colorTheme',originalTheme,vscode.ConfigurationTarget.Global); }
         }
-        await click('Start exercise');
+        await evaluateLearningWebview<void>(`(() => {
+          const example = [...document.querySelectorAll('.tutorial-step .learning-example')].find(
+            element => element.querySelector('h3')?.textContent.trim() === 'Stroke Practice Starter');
+          const button = [...example.querySelectorAll('button')].find(element => element.textContent.trim() === 'Open example');
+          button.click();
+        })()`);
         for (let i=0;i<100 && (!vscode.window.activeTextEditor?.document.isUntitled || vscode.window.activeTextEditor.document===original);i++) await settle(50);
         const doc=vscode.window.activeTextEditor?.document;
         assert.ok(doc && doc !== original && doc.isUntitled);
@@ -12963,41 +12957,10 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
         const edit=new vscode.WorkspaceEdit();
         edit.replace(doc.uri,new vscode.Range(doc.positionAt(0),doc.positionAt(doc.getText().length)),solution);
         assert.ok(await vscode.workspace.applyEdit(edit));
-        assert.ok(await waitFor("!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Check')?.disabled"));
-        let started=false, rejectWrite!: (error: Error)=>void, releaseWrite!: ()=>void;
-        persistence.beforeWrite=()=>new Promise<void>((resolve,reject)=>{started=true; rejectWrite=reject; releaseWrite=resolve;});
-        await click('Check');
-        for (let i=0;i<100 && !started;i++) await settle(50);
-        assert.ok(started);
-        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]')"));
-        await showAndFocus(original);
-        assert.ok(await waitFor("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Check')?.disabled === true"));
-        rejectWrite(Error('test write failure'));
-        assert.ok(await waitFor("!!document.querySelector('.tutorial-panel [role=alert]')"));
-        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]')"));
-        await showAndFocus(doc);
-        assert.ok(await waitFor("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Check')?.disabled === false"));
-        started=false;
-        await click('Retry');
-        for (let i=0;i<100 && !started;i++) await settle(50);
-        assert.ok(started);
-        const change=new vscode.WorkspaceEdit();
-        change.insert(doc.uri, new vscode.Position(0,0), '\n');
-        assert.ok(await vscode.workspace.applyEdit(change));
-        await showAndFocus(original);
-        releaseWrite();
-        persistence.beforeWrite=undefined;
-        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]') && !Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Finish')?.disabled"));
-        await showAndFocus(doc);
-        assert.ok(await waitFor("!document.querySelector('.tutorial-panel [role=status]')"));
-        const restore=new vscode.WorkspaceEdit();
-        restore.delete(doc.uri,new vscode.Range(new vscode.Position(0,0),new vscode.Position(1,0)));
-        assert.ok(await vscode.workspace.applyEdit(restore));
         await click('Reset lesson'); await click('Confirm');
         assert.strictEqual(doc.getText(),solution);
         assert.strictEqual(original.version,originalVersion);
       } finally {
-        persistence.beforeWrite=undefined;
         const panel=vscode.window.tabGroups.all.flatMap(g=>g.tabs).find(t=>t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('guitardsl.learningCenter'));
         if(panel) await vscode.window.tabGroups.close(panel,true);
       }

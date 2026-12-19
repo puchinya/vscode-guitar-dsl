@@ -8,4 +8,4 @@ The worked score begins with a half-beat pickup. The tempo and dynamic markings 
 
 ## Editing task
 
-Explicitly set the pickup to `4` and make the first bar one quarter note.
+Explicitly set the pickup to `4` and make the first bar a single quarter-note downstroke.

@@ -8,4 +8,4 @@ The score prints Verse and Chorus once each, with both lyric lines under Verse. 
 
 ## Editing task
 
-Play Verse with lyric verse two, then Chorus, then Verse with lyric verse one.
+Play written bar 1 with lyric verse two, then written bar 2, then written bar 1 with lyric verse one. In the starter, bar 1 is Verse and bar 2 is Chorus. Edit the arrangement block and leave the written bars in their original order.

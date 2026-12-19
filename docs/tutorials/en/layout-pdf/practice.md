@@ -8,4 +8,4 @@ Open the worked score as a separate document and check for two bars per system. 
 
 ## Editing task
 
-Explicitly set the number of bars per system to `2`. Keep the supplied page break to inspect the two pages in the PDF.
+Explicitly set the number of bars per system to `2`.

@@ -158,37 +158,26 @@
           },
           "exampleIds": [
             "first-score-example",
-            "first-score-starter",
+            "first-score-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "first-score-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "first-score-starter",
-            "solutionExampleId": "first-score-solution",
-            "hint": {
-              "ja": "`artist:` は小節行より前に追加し、2小節目は最初の小節の閉じ線から始めます。",
-              "en": "Put `artist:` before the music and start the second bar at the first bar’s closing barline."
-            },
-            "explanation": {
-              "ja": "ヘッダーの2行が曲名と作者名を決めます。`| C | G |` では中央の小節線を両隣の小節が共有します。",
-              "en": "The two headers set the title and credit. The middle barline in `| C | G |` belongs to both adjacent bars."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "title",
-                "value": "Morning Pier"
-              },
-              {
-                "kind": "score-property",
-                "key": "artist",
-                "value": "Study Ensemble"
-              },
-              {
-                "kind": "measure-count",
-                "count": 2
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -240,43 +229,26 @@
           },
           "exampleIds": [
             "chord-progressions-example",
-            "chord-progressions-starter",
+            "chord-progressions-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "chord-progressions-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "chord-progressions-starter",
-            "solutionExampleId": "chord-progressions-solution",
-            "hint": {
-              "ja": "C の長さを3拍にすると、次の G/B は4拍目から始まります。",
-              "en": "Give C three beats so G/B enters on beat four."
-            },
-            "explanation": {
-              "ja": "`C:3 G/B:1` は開始位置が0拍と3拍です。`C/2. G/B/4` も同じ位置を指定します。",
-              "en": "`C:3 G/B:1` starts the chords zero and three beats into the bar. `C/2. G/B/4` places them at the same points."
-            },
-            "checks": [
-              {
-                "kind": "chord-sequence",
-                "measure": 1,
-                "chords": [
-                  {
-                    "name": "C",
-                    "beat": {
-                      "n": 0,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "name": "G/B",
-                    "beat": {
-                      "n": 3,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -335,43 +307,26 @@
           },
           "exampleIds": [
             "score-structure-example",
-            "score-structure-starter",
+            "score-structure-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "score-structure-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "score-structure-starter",
-            "solutionExampleId": "score-structure-solution",
-            "hint": {
-              "ja": "4つの設定のうち拍子は出発点でも3/4です。残りのヘッダーの値を合わせましょう。",
-              "en": "The starter already sets 3/4. Change the other three header values to match the task."
-            },
-            "explanation": {
-              "ja": "`key: D`、`time: 3/4`、`bpm: 96`、`capo: 2` で始まる譜面です。小節には4分音符が3つ入ります。",
-              "en": "The score begins with `key: D`, `time: 3/4`, `bpm: 96`, and `capo: 2`. Three quarter notes fill each bar."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "key",
-                "value": "D"
-              },
-              {
-                "kind": "score-property",
-                "key": "time",
-                "value": "3/4"
-              },
-              {
-                "kind": "score-property",
-                "key": "bpm",
-                "value": "96"
-              },
-              {
-                "kind": "score-property",
-                "key": "capo",
-                "value": "2"
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -413,59 +368,26 @@
           },
           "exampleIds": [
             "stroke-basics-example",
-            "stroke-basics-starter",
+            "stroke-basics-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "stroke-basics-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "stroke-basics-starter",
-            "solutionExampleId": "stroke-basics-solution",
-            "hint": {
-              "ja": "2番目だけ `.u` にして、4つとも音価は `4` を維持します。",
-              "en": "Change only the second stroke to `.u` and keep all four note values at `4`."
-            },
-            "explanation": {
-              "ja": "`4.d 4.u 4.d 4.d` は合計4拍です。2番目にはアップの記号が出ます。",
-              "en": "`4.d 4.u 4.d 4.d` adds up to four beats. The second note carries the upstroke mark."
-            },
-            "checks": [
-              {
-                "kind": "measure-count",
-                "count": 1
-              },
-              {
-                "kind": "rhythm-directions",
-                "measure": 0,
-                "directions": [
-                  "down",
-                  "up",
-                  "down",
-                  "down"
-                ]
-              },
-              {
-                "kind": "rhythm-lengths",
-                "measure": 1,
-                "beats": [
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -507,75 +429,26 @@
           },
           "exampleIds": [
             "rhythm-values-example",
-            "rhythm-values-starter",
+            "rhythm-values-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "rhythm-values-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "rhythm-values-starter",
-            "solutionExampleId": "rhythm-values-solution",
-            "hint": {
-              "ja": "最初の2イベントで2拍になります。次の16分2つと8分1つで1拍、最後に `8t` を3回置きます。",
-              "en": "The first two events take two beats. Two sixteenths and an eighth take the third beat. Finish with three `8t` notes."
-            },
-            "explanation": {
-              "ja": "`4+8.d r8 16.d 16.u 8.d 8t.d 8t.u 8t.d` は2+1+1の4拍になります。",
-              "en": "`4+8.d r8 16.d 16.u 8.d 8t.d 8t.u 8t.d` fills the bar in groups of two, one, and one beats."
-            },
-            "checks": [
-              {
-                "kind": "rhythm-lengths",
-                "measure": 1,
-                "beats": [
-                  {
-                    "n": 3,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 4
-                  },
-                  {
-                    "n": 1,
-                    "d": 4
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 3
-                  },
-                  {
-                    "n": 1,
-                    "d": 3
-                  },
-                  {
-                    "n": 1,
-                    "d": 3
-                  }
-                ]
-              },
-              {
-                "kind": "rhythm-directions",
-                "measure": 0,
-                "directions": [
-                  "down",
-                  "rest",
-                  "down",
-                  "up",
-                  "down",
-                  "down",
-                  "up",
-                  "down"
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -617,55 +490,26 @@
           },
           "exampleIds": [
             "strumming-techniques-example",
-            "strumming-techniques-starter",
+            "strumming-techniques-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "strumming-techniques-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "strumming-techniques-starter",
-            "solutionExampleId": "strumming-techniques-solution",
-            "hint": {
-              "ja": "2番目と4番目の方向を `.u` に変えます。`4.d.g` の `.g` は方向の後ろに置いたままにできます。",
-              "en": "Change the second and fourth directions to `.u`. Keep `.g` after the direction on the second note."
-            },
-            "explanation": {
-              "ja": "`4.d.a 4.u.g 4.d 4.u` は交互の方向になります。1拍目と2拍目に異なる音の性格が加わります。",
-              "en": "`4.d.a 4.u.g 4.d 4.u` alternates directions. The first and second beats take on different sounds."
-            },
-            "checks": [
-              {
-                "kind": "rhythm-lengths",
-                "measure": 1,
-                "beats": [
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  }
-                ]
-              },
-              {
-                "kind": "rhythm-directions",
-                "measure": 0,
-                "directions": [
-                  "down",
-                  "up",
-                  "down",
-                  "up"
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -712,97 +556,26 @@
           },
           "exampleIds": [
             "reusable-patterns-example",
-            "reusable-patterns-starter",
+            "reusable-patterns-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "reusable-patterns-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "reusable-patterns-starter",
-            "solutionExampleId": "reusable-patterns-solution",
-            "hint": {
-              "ja": "左右の小節が参照する `ripple` の定義に、5つのトークンを書きます。",
-              "en": "Give the `ripple` definition the five tokens. Both bars already refer to it."
-            },
-            "explanation": {
-              "ja": "`let ripple = 4.d 8.d 8.u 4.d 4.u` を両小節が展開します。展開後の並びが同じ等価な記述も合格します。",
-              "en": "Both bars expand `let ripple = 4.d 8.d 8.u 4.d 4.u`. An equivalent expanded rhythm also satisfies the checks."
-            },
-            "checks": [
-              {
-                "kind": "rhythm-lengths",
-                "measure": 1,
-                "beats": [
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  }
-                ]
-              },
-              {
-                "kind": "rhythm-lengths",
-                "measure": 2,
-                "beats": [
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 2
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  },
-                  {
-                    "n": 1,
-                    "d": 1
-                  }
-                ]
-              },
-              {
-                "kind": "rhythm-directions",
-                "measure": 0,
-                "directions": [
-                  "down",
-                  "down",
-                  "up",
-                  "down",
-                  "up"
-                ]
-              },
-              {
-                "kind": "rhythm-directions",
-                "measure": 1,
-                "directions": [
-                  "down",
-                  "down",
-                  "up",
-                  "down",
-                  "up"
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -845,37 +618,26 @@
           },
           "exampleIds": [
             "chord-diagrams-example",
-            "chord-diagrams-starter",
+            "chord-diagrams-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "chord-diagrams-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "chord-diagrams-starter",
-            "solutionExampleId": "chord-diagrams-solution",
-            "hint": {
-              "ja": "`chord C@high` の定義はすでにあります。小節側のラベルを切り替えましょう。",
-              "en": "`chord C@high` already exists. Change the label in the bar."
-            },
-            "explanation": {
-              "ja": "`| C@high |` で、3フレットにセーハを持つ `high` の定義が選ばれます。",
-              "en": "`| C@high |` selects the `high` shape with its barre at fret three."
-            },
-            "checks": [
-              {
-                "kind": "chord-sequence",
-                "measure": 1,
-                "chords": [
-                  {
-                    "name": "C",
-                    "label": "high",
-                    "beat": {
-                      "n": 0,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -922,81 +684,26 @@
           },
           "exampleIds": [
             "melody-basics-example",
-            "melody-basics-starter",
+            "melody-basics-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "melody-basics-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "melody-basics-starter",
-            "solutionExampleId": "melody-basics-solution",
-            "hint": {
-              "ja": "`e4/4` で始めます。オクターブを変えるところには数字を明記しましょう。",
-              "en": "Start with `e4/4`. Write an octave number whenever the octave changes."
-            },
-            "explanation": {
-              "ja": "`e4/4 g c5 g4` の2番目は E4 からオクターブ4を継承し、4番目は `g4` で指定し直します。",
-              "en": "In `e4/4 g c5 g4`, the second note inherits octave four and the fourth specifies octave four again."
-            },
-            "checks": [
-              {
-                "kind": "melody-sequence",
-                "measure": 1,
-                "notes": [
-                  {
-                    "pitches": [
-                      {
-                        "step": "e",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "g",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "c",
-                        "alter": 0,
-                        "octave": 5
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "g",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -1044,81 +751,26 @@
           },
           "exampleIds": [
             "melody-techniques-example",
-            "melody-techniques-starter",
+            "melody-techniques-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "melody-techniques-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "melody-techniques-starter",
-            "solutionExampleId": "melody-techniques-solution",
-            "hint": {
-              "ja": "最初の2音の `f` と `4` の間に `#` を入れます。",
-              "en": "Insert `#` between `f` and `4` in both opening notes."
-            },
-            "explanation": {
-              "ja": "`f#4/4~ f#4/4 g4/4{staccato} a4/4` では冒頭の同音がタイで結ばれ、次の G にスタッカートが付きます。",
-              "en": "In `f#4/4~ f#4/4 g4/4{staccato} a4/4`, the tie joins the first two pitches and the staccato belongs to G."
-            },
-            "checks": [
-              {
-                "kind": "melody-sequence",
-                "measure": 1,
-                "notes": [
-                  {
-                    "pitches": [
-                      {
-                        "step": "f",
-                        "alter": 1,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "f",
-                        "alter": 1,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "g",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "a",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -1171,68 +823,26 @@
           },
           "exampleIds": [
             "score-lyrics-example",
-            "score-lyrics-starter",
+            "score-lyrics-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "score-lyrics-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "score-lyrics-starter",
-            "solutionExampleId": "score-lyrics-solution",
-            "hint": {
-              "ja": "`lyr:` の3音節に対し、`mel:` に3音を用意します。最後の音だけ2分音符です。",
-              "en": "Give `mel:` three notes for the three `lyr:` syllables. Only the last note lasts two beats."
-            },
-            "explanation": {
-              "ja": "`e4/4 g4/4 c5/2` は3つの音節に対応し、最後の「る」が2拍の音符に載ります。",
-              "en": "`e4/4 g4/4 c5/2` gives each syllable a note and places ru on the final two-beat note."
-            },
-            "checks": [
-              {
-                "kind": "melody-sequence",
-                "measure": 1,
-                "notes": [
-                  {
-                    "pitches": [
-                      {
-                        "step": "e",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "g",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "c",
-                        "alter": 0,
-                        "octave": 5
-                      }
-                    ],
-                    "beats": {
-                      "n": 2,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -1290,73 +900,26 @@
           },
           "exampleIds": [
             "lead-sheet-example",
-            "lead-sheet-starter",
+            "lead-sheet-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "lead-sheet-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "lead-sheet-starter",
-            "solutionExampleId": "lead-sheet-solution",
-            "hint": {
-              "ja": "ヘッダーの `show_rhythm` を切り替えます。出発点の `mel:` は指定済みです。",
-              "en": "Change the `show_rhythm` header. The starter already contains the requested melody."
-            },
-            "explanation": {
-              "ja": "`show_rhythm: false` でメロディとコードが残り、設定変更前と同じ `a4/4 c5/4 a4/2` を読めます。",
-              "en": "With `show_rhythm: false`, the chord symbol and the same `a4/4 c5/4 a4/2` melody remain visible."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "show_rhythm",
-                "value": "false"
-              },
-              {
-                "kind": "melody-sequence",
-                "measure": 1,
-                "notes": [
-                  {
-                    "pitches": [
-                      {
-                        "step": "a",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "c",
-                        "alter": 0,
-                        "octave": 5
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "a",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 2,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -1403,78 +966,26 @@
           },
           "exampleIds": [
             "tab-basics-example",
-            "tab-basics-starter",
+            "tab-basics-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "tab-basics-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "tab-basics-starter",
-            "solutionExampleId": "tab-basics-solution",
-            "hint": {
-              "ja": "最初の音を `6f0/4` と書けば、残りは同じ音価を継承できます。",
-              "en": "Write the first position as `6f0/4`. The rest can inherit that duration."
-            },
-            "explanation": {
-              "ja": "`6f0/4 6f3 5f0 5f2` は1拍ずつ進み、途中で弦を6から5に変えます。",
-              "en": "`6f0/4 6f3 5f0 5f2` advances one beat at a time and moves from string six to string five halfway through."
-            },
-            "checks": [
-              {
-                "kind": "tab-sequence",
-                "measure": 1,
-                "voice": 1,
-                "beats": [
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 0
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 3
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 5,
-                        "fret": 0
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 5,
-                        "fret": 2
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -1522,105 +1033,26 @@
           },
           "exampleIds": [
             "tab-chords-arpeggios-example",
-            "tab-chords-arpeggios-starter",
+            "tab-chords-arpeggios-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "tab-chords-arpeggios-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "tab-chords-arpeggios-starter",
-            "solutionExampleId": "tab-chords-arpeggios-solution",
-            "hint": {
-              "ja": "第1小節は出発点でできています。第2小節の最後の2音を入れ替えましょう。",
-              "en": "The starter already has the chord. Swap the last two notes of bar 2."
-            },
-            "explanation": {
-              "ja": "1つ目のセルは角括弧で同時に鳴らし、次のセルは `6f0/4 5f2 4f2 6f0` で1音ずつ進めます。",
-              "en": "Keep the bracketed whole note in the first cell, then move one note at a time with `6f0/4 5f2 4f2 6f0`."
-            },
-            "checks": [
-              {
-                "kind": "tab-sequence",
-                "measure": 1,
-                "voice": 1,
-                "beats": [
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 0
-                      },
-                      {
-                        "string": 5,
-                        "fret": 2
-                      },
-                      {
-                        "string": 4,
-                        "fret": 2
-                      }
-                    ],
-                    "beats": {
-                      "n": 4,
-                      "d": 1
-                    }
-                  }
-                ]
-              },
-              {
-                "kind": "tab-sequence",
-                "measure": 2,
-                "voice": 1,
-                "beats": [
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 0
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 5,
-                        "fret": 2
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 4,
-                        "fret": 2
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 0
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -1662,78 +1094,26 @@
           },
           "exampleIds": [
             "tab-techniques-example",
-            "tab-techniques-starter",
+            "tab-techniques-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "tab-techniques-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "tab-techniques-starter",
-            "solutionExampleId": "tab-techniques-solution",
-            "hint": {
-              "ja": "真ん中の2音を両方とも `2f7` にします。片側だけを変えると同じフレットというタイの条件に合いません。",
-              "en": "Change both middle notes to `2f7`. Changing only one breaks the tie’s matching-fret requirement."
-            },
-            "explanation": {
-              "ja": "`2f5{slide}/4 2f7~/4 2f7 2f8` は5から7へ移動し、次の7へ同じ音をタイで保持します。",
-              "en": "`2f5{slide}/4 2f7~/4 2f7 2f8` moves from 5 to 7, then holds fret 7 through the next beat."
-            },
-            "checks": [
-              {
-                "kind": "tab-sequence",
-                "measure": 1,
-                "voice": 1,
-                "beats": [
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 5
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 7
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 7
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 8
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -1787,125 +1167,26 @@
           },
           "exampleIds": [
             "solo-guitar-example",
-            "solo-guitar-starter",
+            "solo-guitar-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "solo-guitar-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "solo-guitar-starter",
-            "solutionExampleId": "solo-guitar-solution",
-            "hint": {
-              "ja": "出発点のメロディとTABは指定済みです。2つのヘッダーを変更します。",
-              "en": "The starter already has the required melody and TAB. Change the two headers."
-            },
-            "explanation": {
-              "ja": "Drop D とカポ2で、2弦の相対3・6フレットが E4・G4 になります。最初の音に6弦開放の E2 を重ねます。",
-              "en": "With Drop D and capo 2, relative frets three and six on string two sound E4 and G4. The first beat also includes E2 on the open sixth string."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "tuning",
-                "value": "Drop D"
-              },
-              {
-                "kind": "score-property",
-                "key": "capo",
-                "value": "2"
-              },
-              {
-                "kind": "melody-sequence",
-                "measure": 1,
-                "notes": [
-                  {
-                    "pitches": [
-                      {
-                        "step": "e",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "g",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "pitches": [
-                      {
-                        "step": "e",
-                        "alter": 0,
-                        "octave": 4
-                      }
-                    ],
-                    "beats": {
-                      "n": 2,
-                      "d": 1
-                    }
-                  }
-                ]
-              },
-              {
-                "kind": "tab-sequence",
-                "measure": 1,
-                "voice": 1,
-                "beats": [
-                  {
-                    "positions": [
-                      {
-                        "string": 6,
-                        "fret": 0
-                      },
-                      {
-                        "string": 2,
-                        "fret": 3
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 6
-                      }
-                    ],
-                    "beats": {
-                      "n": 1,
-                      "d": 1
-                    }
-                  },
-                  {
-                    "positions": [
-                      {
-                        "string": 2,
-                        "fret": 3
-                      }
-                    ],
-                    "beats": {
-                      "n": 2,
-                      "d": 1
-                    }
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -1954,46 +1235,26 @@
           "exampleIds": [
             "repeats-play-order-example",
             "repeats-play-order-navigation",
-            "repeats-play-order-starter",
+            "repeats-play-order-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "repeats-play-order-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "repeats-play-order-starter",
-            "solutionExampleId": "repeats-play-order-solution",
-            "hint": {
-              "ja": "1小節目に反復開始、3小節目に1番カッコと反復終わり、4小節目に2番カッコを置きます。",
-              "en": "Start the repeat at bar 1. Put the first ending and repeat end on bar 3, and the second ending on bar 4."
-            },
-            "explanation": {
-              "ja": "`|: C 1.d | % | [1.] Am :| [2.] F |` は、2回目に1番カッコを飛ばして4小節目へ進みます。",
-              "en": "`|: C 1.d | % | [1.] Am :| [2.] F |` skips the first ending on the second pass and takes bar 4 instead."
-            },
-            "checks": [
-              {
-                "kind": "play-order",
-                "occurrences": [
-                  {
-                    "measure": 1
-                  },
-                  {
-                    "measure": 2
-                  },
-                  {
-                    "measure": 3
-                  },
-                  {
-                    "measure": 1
-                  },
-                  {
-                    "measure": 2
-                  },
-                  {
-                    "measure": 4
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -2046,38 +1307,26 @@
           },
           "exampleIds": [
             "score-events-pickup-example",
-            "score-events-pickup-starter",
+            "score-events-pickup-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "score-events-pickup-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "score-events-pickup-starter",
-            "solutionExampleId": "score-events-pickup-solution",
-            "hint": {
-              "ja": "`pickup:` の値と最初の小節のリズムの長さをセットで変更します。",
-              "en": "Change both `pickup:` and the duration in the first bar."
-            },
-            "explanation": {
-              "ja": "`pickup: 4` と `| G 4.d |` がそろうと冒頭は1拍です。既存のイベントは次の小節から適用されます。",
-              "en": "`pickup: 4` with `| G 4.d |` makes a one-beat opening bar. The score events still apply from the next bar."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "pickup",
-                "value": "4"
-              },
-              {
-                "kind": "rhythm-lengths",
-                "measure": 1,
-                "beats": [
-                  {
-                    "n": 1,
-                    "d": 1
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -2129,39 +1378,26 @@
           },
           "exampleIds": [
             "section-arrangement-example",
-            "section-arrangement-starter",
+            "section-arrangement-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "section-arrangement-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "section-arrangement-starter",
-            "solutionExampleId": "section-arrangement-solution",
-            "hint": {
-              "ja": "Verse と Chorus の本文はそのままにして、編曲ブロックの2つの `lyr=` を入れ替えます。",
-              "en": "Swap the two `lyr=` values in the arrangement block. Leave the written Verse and Chorus intact."
-            },
-            "explanation": {
-              "ja": "`Verse(lyr=2)`、`Chorus`、`Verse(lyr=1)` の3行で、同じ Verse 小節に歌詞番の異なる2つの演奏出現ができます。",
-              "en": "The references `Verse(lyr=2)`, `Chorus`, and `Verse(lyr=1)` create two occurrences of the same Verse bar with different verse selections."
-            },
-            "checks": [
-              {
-                "kind": "play-order",
-                "occurrences": [
-                  {
-                    "measure": 1,
-                    "lyricVerse": 2
-                  },
-                  {
-                    "measure": 2
-                  },
-                  {
-                    "measure": 1,
-                    "lyricVerse": 1
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
       ]
     },
@@ -2220,28 +1456,26 @@
           },
           "exampleIds": [
             "layout-pdf-example",
-            "layout-pdf-starter",
+            "layout-pdf-starter"
+          ]
+        },
+        {
+          "id": "practice-hint",
+          "title": {
+            "ja": "ヒント",
+            "en": "Hint"
+          },
+          "exampleIds": []
+        },
+        {
+          "id": "practice-solution",
+          "title": {
+            "ja": "解答例",
+            "en": "Solution"
+          },
+          "exampleIds": [
             "layout-pdf-solution"
-          ],
-          "exercise": {
-            "starterExampleId": "layout-pdf-starter",
-            "solutionExampleId": "layout-pdf-solution",
-            "hint": {
-              "ja": "出発点の `measures_per_row: 4` を `2` に置き換えます。",
-              "en": "Replace `measures_per_row: 4` with `measures_per_row: 2` in the starter."
-            },
-            "explanation": {
-              "ja": "1段が2小節になり、 `pagebreak` の後ろにある Return はPDFの次ページから始まります。",
-              "en": "Two bars fit each system, and `pagebreak` starts Return on the next PDF page."
-            },
-            "checks": [
-              {
-                "kind": "score-property",
-                "key": "measures_per_row",
-                "value": "2"
-              }
-            ]
-          }
+          ]
         }
       ]
     },

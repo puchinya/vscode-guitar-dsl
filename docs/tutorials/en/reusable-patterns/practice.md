@@ -4,7 +4,7 @@ Write `let ripple = ...` on its own line and use `$ripple` in a bar to insert th
 
 ## Read the score
 
-Compare the Am and F bars in the worked score. The chords differ, but the five rhythm symbols and their directions match.
+Compare the Em and G bars in the worked score. The chords differ, but both bars expand `$skip` into the same five rhythm symbols and directions.
 
 ## Editing task
 

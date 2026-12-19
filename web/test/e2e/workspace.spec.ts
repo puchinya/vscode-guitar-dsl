@@ -1,6 +1,7 @@
 import { expect, test, type Dialog, type Page, type Request } from '@playwright/test';
 import { planBeginnerTransform } from '@guitardsl/core/beginnerMode';
 import { planCapoTransform } from '@guitardsl/core/capo';
+import { getLearningCatalog } from '@guitardsl/learning';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
@@ -2685,14 +2686,11 @@ test('Issue #217 tutorial visual evidence', async ({ page }) => {
 });
 
 for (const locale of ['en', 'ja'] as const) {
-  test(`Issue #218 opens all tutorial lessons and exercises each course in ${locale}`, async ({ page }, testInfo) => {
+  test(`Issue #218 opens all tutorial help and exports the worked score in ${locale}`, async ({ page }, testInfo) => {
     test.setTimeout(120_000);
     const ja = locale === 'ja';
     const local = (jp: string, en: string) => ja ? jp : en;
-    const catalog = JSON.parse(await readFile(new URL('../../../docs/learning/catalog.json', import.meta.url), 'utf8')) as {
-      courses: { id: string; lessonIds: string[] }[];
-      lessons: { id: string; title: Record<typeof locale, string>; minutes: number; steps: { title: Record<typeof locale, string>; exercise: { hint: Record<typeof locale, string>; solutionExampleId: string; explanation: Record<typeof locale, string> } }[] }[];
-    };
+    const catalog = getLearningCatalog();
     const courses = catalog.courses.filter(course => course.id !== 'momiji-capstone');
     expect(courses.map(course => course.lessonIds.length)).toEqual([3, 5, 4, 4, 4]);
     if (process.env.GUITARDSL_E2E_CAPTURE_218 === '1') await page.setViewportSize({ width: 1500, height: 960 });
@@ -2707,42 +2705,43 @@ for (const locale of ['en', 'ja'] as const) {
     const tutorial = page.locator('.tutorial-panel');
     const courseSelect = tutorial.getByRole('combobox', { name: local('コース', 'Course'), exact: true });
     const lessonSelect = tutorial.getByRole('combobox', { name: local('レッスン', 'Lesson'), exact: true });
-    const check = tutorial.getByRole('button', { name: local('判定', 'Check'), exact: true });
-    const editor = page.getByRole('textbox', { name: local('GuitarDSL ソースエディター', 'GuitarDSL source editor') });
-    const exercised = new Set(['first-score', 'stroke-basics', 'lead-sheet', 'tab-basics', 'layout-pdf']);
-    const timings: { lesson: string; automatedInteractionMs: number }[] = [];
+    const stepSelect = tutorial.getByRole('combobox', { name: local('ステップ', 'Step'), exact: true });
+    const references = tutorial.locator('.tutorial-step section').filter({
+      has: page.getByRole('heading', { name: local('関連リファレンス', 'Related reference'), exact: true })
+    });
+
     for (const course of courses) {
       await courseSelect.selectOption(course.id);
       await expect(lessonSelect.locator('option')).toHaveCount(course.lessonIds.length);
       for (const id of course.lessonIds) {
-        const startedAt = performance.now();
         const lesson = catalog.lessons.find(entry => entry.id === id)!;
-        const step = lesson.steps[0];
-        const exercise = step.exercise;
+        const [intro, hint, solution] = lesson.steps;
         await lessonSelect.selectOption(id);
-        await expect(lessonSelect).toHaveValue(id);
         await expect(lessonSelect.locator('option:checked')).toHaveText(lesson.title[locale]);
-        await expect(tutorial.getByRole('heading', { name: step.title[locale], exact: true })).toBeVisible();
+        await expect(tutorial.getByRole('heading', { name: intro.title[locale], exact: true })).toBeVisible();
         await expect(tutorial.getByText(local(`目安 ${lesson.minutes} 分`, `About ${lesson.minutes} min`), { exact: true })).toBeVisible();
         await expect(tutorial.locator('.learning-score svg').first()).toBeVisible();
-        await expect(tutorial.getByRole('heading', { name: local('関連リファレンス', 'Related reference') })).toBeVisible();
-        if (!exercised.has(id)) continue;
-        await tutorial.getByRole('button', { name: local('演習を開始', 'Start exercise'), exact: true }).click();
-        await expect(check).toBeEnabled();
-        await check.click();
-        await expect(tutorial.getByRole('status')).toHaveText(local('もう一度試してください', 'Try again'));
-        await tutorial.getByRole('button', { name: local('ヒント', 'Hint'), exact: true }).click();
-        await expect(tutorial.getByText(exercise.hint[locale], { exact: true })).toBeVisible();
-        const solution = await readFile(new URL(`../../../docs/tutorials/fixtures/${exercise.solutionExampleId}.guitardsl`, import.meta.url), 'utf8');
-        await editor.fill(solution);
-        if (await page.locator('.cm-tooltip-autocomplete').isVisible()) await editor.press('Escape');
-        await check.click();
-        await expect(tutorial.getByRole('status')).toHaveText(local('正解', 'Passed'));
-        await tutorial.getByRole('button', { name: local('解答を表示', 'Show solution'), exact: true }).click();
-        await expect(tutorial.getByText(exercise.explanation[locale], { exact: true })).toBeVisible();
-        timings.push({ lesson: id, automatedInteractionMs: Math.round(performance.now() - startedAt) });
+        const referenceTitles = lesson.topicIds.map(topicId => catalog.topics.find(topic => topic.id === topicId)!.title[locale]);
+        await expect(references.getByRole('button')).toHaveText(referenceTitles);
+        await expect(tutorial.getByRole('button', { name: local('判定', 'Check'), exact: true })).toHaveCount(0);
+
+        await stepSelect.selectOption(hint.id);
+        await expect(tutorial.getByRole('heading', { name: hint.title[locale], exact: true })).toBeVisible();
+        await expect(tutorial.locator('.learning-markdown')).not.toBeEmpty();
+        await stepSelect.selectOption(solution.id);
+        await expect(tutorial.getByRole('heading', { name: solution.title[locale], exact: true })).toBeVisible();
+        await expect(tutorial.locator('.learning-score svg')).toBeVisible();
       }
     }
+
+    const layout = catalog.lessons.find(lesson => lesson.id === 'layout-pdf')!;
+    await stepSelect.selectOption(layout.steps[0].id);
+    const worked = catalog.examples.find(example => example.id === 'layout-pdf-example')!;
+    const workedScore = tutorial.getByRole('region', { name: worked.title[locale], exact: true });
+    const originalTab = await page.locator('#open-tabs [role="tab"][aria-selected="true"]').textContent();
+    await workedScore.getByRole('button', { name: local('例を開く', 'Open example'), exact: true }).click();
+    await expect.poll(() => readEditorSource(page)).toBe(worked.source);
+    await expect(page.locator('#open-tabs [role="tab"][aria-selected="true"]')).not.toHaveText(originalTab ?? '');
     await page.locator('#menu-file-trigger').click();
     const pdfDownload = page.waitForEvent('download');
     await page.getByRole('menuitem', { name: local('PDF をダウンロード', 'Download PDF'), exact: true }).click();
@@ -2754,41 +2753,35 @@ for (const locale of ['en', 'ja'] as const) {
     if (process.env.GUITARDSL_E2E_CAPTURE_218 === '1') {
       const evidence = resolve(process.cwd(), '../docs/status/evidence/issue-218');
       await mkdir(evidence, { recursive: true });
-      await tutorial.getByText(local('目安 14 分', 'About 14 min'), { exact: true }).scrollIntoViewIfNeeded();
+      await tutorial.getByText(local(`目安 ${layout.minutes} 分`, `About ${layout.minutes} min`), { exact: true }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: resolve(evidence, `web-tutorial-${locale}.png`) });
     }
-    const references = tutorial.locator('.tutorial-step section').filter({ has: page.getByRole('heading', { name: local('関連リファレンス', 'Related reference') }) });
-    await references.getByRole('button').first().click();
-    await expect(page.getByRole('dialog', { name: local('学習センター', 'Learning Center') })).toBeVisible();
-    await testInfo.attach('course-interaction-times', { body: JSON.stringify(timings), contentType: 'application/json' });
+    const firstLayoutReference = catalog.topics.find(topic => topic.id === layout.topicIds[0])!;
+    await references.getByRole('button', { name: firstLayoutReference.title[locale], exact: true }).click();
+    const center = page.getByRole('dialog', { name: local('学習センター', 'Learning Center') });
+    await expect(center.getByRole('heading', { name: firstLayoutReference.title[locale], level: 1, exact: true })).toBeVisible();
+    await testInfo.attach('worked-score-pdf', { path: pdfPath!, contentType: 'application/pdf' });
   });
 }
 
-test('Issue #217 binds only the explicitly started exercise document', async ({ page }) => {
+test('Issue #218 keeps a practice copy when tutorial progress is reset', async ({ page }) => {
   await page.goto('/');
   await page.locator('#menu-help-trigger').click();
-  await page.getByRole('menuitem', {name:'Tutorial',exact:true}).click();
-  await page.getByRole('combobox', {name:'Course',exact:true}).selectOption('rhythm-foundations');
-  await expect(page.getByRole('heading',{name:'Read the Stroke Markers'})).toBeVisible();
-  const check=page.getByRole('button',{name:'Check',exact:true});
-  await expect(check).toBeDisabled();
-  await page.getByRole('button',{name:'Start exercise'}).click();
-  await expect(check).toBeEnabled();
-  await check.click();
-  await expect(page.getByText('Try again',{exact:true})).toBeVisible();
-  const solution=await readFile(new URL('../../../docs/tutorials/fixtures/stroke-basics-solution.guitardsl',import.meta.url),'utf8');
-  await page.getByRole('textbox',{name:'GuitarDSL source editor'}).fill(solution);
-  await check.click();
-  await expect(page.getByText('Passed',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Show solution'}).click();
-  await page.getByRole('button',{name:'Open example',exact:true}).last().click();
-  await expect(check).toBeDisabled();
-  await page.getByRole('tab',{name:/Exercise stroke-basics-starter/}).click();
-  await expect(check).toBeEnabled();
-  await page.getByRole('button',{name:'Reset lesson',exact:true}).click();
-  await page.getByRole('button',{name:'Confirm',exact:true}).click();
-  await expect(page.getByRole('tab',{name:/Exercise stroke-basics-starter/})).toBeVisible();
-  expect(await readEditorSource(page)).toBe(solution);
+  await page.getByRole('menuitem', { name: 'Tutorial', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Course', exact: true }).selectOption('rhythm-foundations');
+  const tutorial = page.locator('.tutorial-panel');
+  const starter = tutorial.getByRole('region', { name: 'Stroke Practice Starter', exact: true });
+  await starter.getByRole('button', { name: 'Open example', exact: true }).click();
+  const original = await readFile(new URL('../../../docs/tutorials/fixtures/stroke-basics-starter.guitardsl', import.meta.url), 'utf8');
+  await expect.poll(() => readEditorSource(page)).toBe(original);
+  const edited = original.replace('4.d 4.d', '4.d 4.u');
+  await page.getByRole('textbox', { name: 'GuitarDSL source editor' }).fill(edited);
+  await tutorial.getByRole('combobox', { name: 'Step', exact: true }).selectOption('practice-solution');
+  await expect(tutorial.getByRole('region', { name: 'Stroke Practice Solution', exact: true })).toBeVisible();
+  await tutorial.getByRole('button', { name: 'Reset lesson', exact: true }).click();
+  await tutorial.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(starter).toBeVisible();
+  await expect.poll(() => readEditorSource(page)).toBe(edited);
 });
 
 test('Issue #217 opens the catalog tutorial and persists independent lesson completion', async ({ page }, testInfo) => {
@@ -2855,43 +2848,30 @@ test('Issue #217 copies all five tutorial snippets with exact source grouping', 
   }
 });
 
-test('Issue #217 publishes only saved results for the current exercise document', async ({ page }) => {
+test('Issue #217 keeps the last saved tutorial step when progress cannot be written', async ({ page }) => {
   await page.goto('/');
   await page.locator('#menu-help-trigger').click();
-  await page.getByRole('menuitem',{name:'Tutorial',exact:true}).click();
-  await page.getByRole('combobox', {name:'Course',exact:true}).selectOption('rhythm-foundations');
-  await expect(page.getByRole('heading',{name:'Read the Stroke Markers'})).toBeVisible();
-  await page.getByRole('button',{name:'Start exercise'}).click();
-  const check=page.getByRole('button',{name:'Check',exact:true});
-  await expect(check).toBeEnabled();
-  const solution=await readFile(new URL('../../../docs/tutorials/fixtures/stroke-basics-solution.guitardsl',import.meta.url),'utf8');
-  const editor=page.getByRole('textbox',{name:'GuitarDSL source editor'});
-  await editor.fill(solution);
+  await page.getByRole('menuitem', { name: 'Tutorial', exact: true }).click();
+  const tutorial = page.locator('.tutorial-panel');
+  const step = tutorial.getByRole('combobox', { name: 'Step', exact: true });
   await page.evaluate(async () => {
-    const {indexedDb}=await import('/src/storage/indexedDb.ts');
-    const original=indexedDb.setValue.bind(indexedDb) as <T>(store:'settings'|'sessions',key:string,value:T)=>Promise<void>;
-    const target=window as Window & {__issue217WriteStarted?:boolean;__issue217Release?:()=>void};
-    let attempt=0;
-    indexedDb.setValue=async <T>(store:'settings'|'sessions',key:string,value:T) => {
-      if (store==='settings' && key==='web-tutorial-v2') {
-        attempt++;
-        if (attempt===1) throw Error('test write failure');
-        if (attempt===2) await new Promise<void>(resolve=>{target.__issue217Release=resolve;target.__issue217WriteStarted=true;});
+    const { indexedDb } = await import('/src/storage/indexedDb.ts');
+    const original = indexedDb.setValue.bind(indexedDb);
+    let fail = true;
+    indexedDb.setValue = async (store, key, value) => {
+      if (fail && store === 'settings' && key === 'web-tutorial-v2') {
+        fail = false;
+        throw Error('test write failure');
       }
-      await original(store,key,value);
+      await original(store, key, value);
     };
   });
-  await check.click();
-  await expect(page.getByText('Could not load or save progress.')).toBeVisible();
-  await expect(page.getByText('Passed',{exact:true})).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'Finish',exact:true})).toBeDisabled();
-  await page.getByRole('button',{name:'Retry',exact:true}).click();
-  await expect.poll(()=>page.evaluate(()=>(window as Window & {__issue217WriteStarted?:boolean}).__issue217WriteStarted)).toBe(true);
-  await editor.fill('| C | 4.d 4.d 4.d 4.d |');
-  await expect(page.getByText('Passed',{exact:true})).toHaveCount(0);
-  await page.evaluate(()=>(window as Window & {__issue217Release?:()=>void}).__issue217Release?.());
-  await expect(page.getByRole('button',{name:'Finish',exact:true})).toBeEnabled();
-  await expect(page.getByText('Passed',{exact:true})).toHaveCount(0);
+  await tutorial.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(tutorial.getByRole('alert')).toContainText('Could not load or save progress.');
+  await expect(step).toHaveValue('practice');
+  await tutorial.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(tutorial.getByRole('alert')).toHaveCount(0);
+  await expect(step).toHaveValue('practice-hint');
 });
 
 test('Issue #217 stops tutorial audio before opening Learning Center and preserves the screen on failure', async ({page}) => {

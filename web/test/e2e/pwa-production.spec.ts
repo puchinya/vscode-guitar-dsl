@@ -751,12 +751,14 @@ test('Learning Center opens a bundled score after an offline reload', async ({ p
   await page.getByRole('menuitem', { name:'Tutorial', exact:true }).click();
   await page.getByRole('combobox', { name:'Course', exact:true }).selectOption('rhythm-foundations');
   await expect(page.getByRole('heading', { name:'Read the Stroke Markers' })).toBeVisible();
-  await page.getByRole('button', { name:'Start exercise' }).click();
-  await expect(page.getByRole('button', { name:'Check', exact:true })).toBeEnabled();
+  await page.getByRole('region', { name:'Stroke Practice Starter', exact:true }).getByRole('button', { name:'Open example', exact:true }).click();
+  await page.getByRole('combobox', { name:'Step', exact:true }).selectOption('practice-solution');
+  await expect(page.getByRole('region', { name:'Stroke Practice Solution', exact:true })).toBeVisible();
   await page.reload();
   await expect(page.locator('#app')).not.toHaveAttribute('aria-busy', 'true');
-  if (!await page.getByRole('heading', { name:'Read the Stroke Markers' }).isVisible()) {
+  if (!await page.getByRole('region', { name:'Stroke Practice Solution', exact:true }).isVisible()) {
     await page.locator('#toggle-tutorial').click();
   }
-  await expect(page.getByRole('button', { name:'Check', exact:true })).toBeDisabled();
+  await expect(page.getByRole('region', { name:'Stroke Practice Solution', exact:true })).toBeVisible();
+  await expect(page.getByRole('button', { name:'Check', exact:true })).toHaveCount(0);
 });
