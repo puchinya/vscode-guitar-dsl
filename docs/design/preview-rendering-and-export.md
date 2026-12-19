@@ -15,6 +15,7 @@
 - Related Issue: [Issue #164](https://github.com/puchinya/vscode-guitar-dsl/issues/164)
 - Related Issue: [Issue #203](https://github.com/puchinya/vscode-guitar-dsl/issues/203)
 - Related Issue: [Issue #208](https://github.com/puchinya/vscode-guitar-dsl/issues/208)
+- Related Issue: [Issue #228](https://github.com/puchinya/vscode-guitar-dsl/issues/228)
 - Related specification: [Extension specification](../specs/extension.md), [GuitarDSL syntax specification](../specs/guitardsl-syntax.md)
 - System context: [Architecture](architecture.md)
 
@@ -106,7 +107,9 @@ PDF は Preview で選ばれた有効 DSL を受け取り、ページ SVG をベ
 
 ### Preview 再生
 
-再生タイムラインは `ParsedScore.playOrder` の出現順と音価からイベント時刻とソース小節の対応を作る。Preview Webview は遅延初期化された `AudioContext` 1 つ、100 ms 先読み、25 ms interval 1 つを使う。Play / Pause / Resume / Stop / Seek は同じ score-time 上で動作し、Pause は位置を保持する。ソース編集、有効 DSL 変更、レイアウト再構築、文書切替、Panel 破棄時は予約済み音源を停止する。
+再生タイムラインは `ParsedScore.playOrder` の出現順と音価からイベント時刻とソース小節の対応を作る。Preview Webview は遅延初期化された `AudioContext` 1 つ、先読みスケジューラ（25 ms interval 1 つ、140 ms lookahead）を使う。Play / Pause / Resume / Stop / Seek は同じ score-time 上で動作し、Pause は位置を保持する。ソース編集、有効 DSL 変更、レイアウト再構築、文書切替、Panel 破棄時は予約済み音源を停止する。
+
+メロディとコード伴奏の音声合成は [`puchinya/guitar-phys`](https://github.com/puchinya/guitar-phys) のスタンドアロン Core Wasm（`media/ui/guitar-phys.wasm`, `soraoto.plugin.v1` ABI 1.0, 0 host imports）を `packages/ui/src/vue/runtime/guitarPhysWasm.ts` と `guitarPhysAudio.ts` で駆動する。リズムギター（`Steel Dreadnought`）とメロディリード（`Steel Fingerstyle`）の 2 系統 WASM インスタンスで 1024 サンプル単位のステレオ `AudioBufferSourceNode` チャンクをシームレスに予約再生し、メトロノーム／カウントインのクリック音のみ独立した Web Audio オシレーターに保つ。イベント投入終端と PCM 確定終端には単一の不変条件を設け、先行リフト等（最大 55 ms）を含むイベントが確定するまで当該時刻を含むチャンクをレンダリングしない。リズム側 WASM には対応 5 調弦プリセット（`Standard` / `Drop D` / `DADGAD` / `Open G` / `Open D`）と実効 `capo`（`0`–`12`）を設定し、任意調弦では発音弦を実音 MIDI で鳴らしたうえで `SympatheticLevel = 0` として未発音開放弦の誤共鳴を防ぐ（メロディ側は `Standard` / `capo = 0` で独立）。Practice Loop の終端 B ではサンプル単位で極短フェード・WASM reset・旧 epoch イベント破棄を行い、前周の残響や制御イベントが Loop A へ漏れないようにする。`.m` はリズム側 WASM インスタンスの `CC_DAMPER` と NoteOff のみに作用し、メロディとメトロノームへ干渉しない。Inspector のコード進行試聴（VS Code / Web）および学習センター再生も同じ `guitar-phys.wasm` 音源と `.b`/`.g`/`.m`/`.sN` イベント・調弦・カポを共有し、自然終了・手動停止・競合停止のいずれも単一の停止所有者から fade 完了後にのみ `progressionAudioStopped` ACK を送る。Web Preview の opaque-origin `sandbox="allow-scripts"` iframe は `connect-src 'none'` / `worker-src 'none'` を維持し、親ウィンドウが取得した WASM バイト列を `postMessage` で受け取る。各実行面の CSP `script-src` に `'wasm-unsafe-eval'` を最小限付与する。
 
 有効なリズム符タイは `buildPlaybackTimeline()` の一つの rhythm attack にまとめる。`durationBeats` は連鎖の Fraction 和、`durationSeconds` は連鎖した各小節の有効 BPM で個別に換算した秒数の和とする。演奏順の隣接 occurrence が書面小節でも隣接している場合だけ小節間を接続し、repeat / volta / navigation の飛び先では通常の攻撃音に戻す。Practice loop がタイの継続小節から始まるときは、同じ保持時間データからその小節頭の再アタックを使い、連鎖元を含む loop は既存どおり終端で音を切り詰める。
 

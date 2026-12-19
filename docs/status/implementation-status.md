@@ -674,3 +674,9 @@
 - v1 の Web 進捗を v2 に移行し、VS Code は globalState に v2 を保存する。文書 binding、ヒント、解答開示、音声は再起動時に復元しない。
 - 音声は各ホストで単一の lease を共有する。画面移動は停止確認を待ち、失敗時は画面を維持する。
 - 画面証拠は [Issue #217 evidence](evidence/issue-217/README.md) に記録する。実機の音声出力、スクリーンリーダー、Windows / Linux の手動確認は未実施。
+
+## Issue #228: GuitarPhys WASM acoustic guitar playback
+
+- `puchinya/guitar-phys` v0.0.1 の `guitar-phys.wasm`（SHA-256 固定、0 host imports、`soraoto.plugin.v1` ABI 1.0）を `media/ui/guitar-phys.wasm` に同梱し、Web ビルド（`web/dist/guitar-phys.wasm` + PWA precache）および VSIX の双方へ配信する。
+- Preview / Practice、Inspector コード進行試聴、学習センター再生のすべてで、コード伴奏（`Steel Dreadnought`）とメロディ（`Steel Fingerstyle`）の 2 系統物理モデリングギター音源を共有する。メトロノームとカウントインのクリック音は分離維持する。
+- Web Preview の opaque-origin iframe は `connect-src 'none'` / `worker-src 'none'` を保ち、親ウィンドウから `postMessage` で WASM バイト列を受け取る。Web 版での実機ブラウザ音声出力はユーザー確認済み。

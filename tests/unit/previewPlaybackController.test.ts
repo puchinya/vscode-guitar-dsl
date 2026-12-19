@@ -1,7 +1,12 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 import type { PlaybackHtmlData } from '../../packages/ui/src/previewHtml';
 import { PreviewPlaybackController } from '../../packages/ui/src/vue/runtime/previewPlayback';
 import type { PlaybackControlState } from '../../packages/ui/src/vue/runtime/playback';
+import { setGuitarPhysWasmBytes } from '../../packages/ui/src/vue/runtime/guitarPhysWasm';
+
+const GUITAR_PHYS_WASM_BYTES = fs.readFileSync(path.resolve(__dirname, '../../media/ui/guitar-phys.wasm'));
 
 class FakeAudioParam {
   value = 0;
@@ -85,8 +90,15 @@ class RecordingAudioContext {
     this.sources.push(node);
     return node as unknown as AudioBufferSourceNode;
   }
-  createBuffer(_channels: number, length: number): AudioBuffer {
-    return { getChannelData: () => new Float32Array(length), sampleRate: this.sampleRate } as unknown as AudioBuffer;
+  createBuffer(channels: number, length: number): AudioBuffer {
+    const channelData = Array.from({ length: Math.max(1, channels) }, () => new Float32Array(length));
+    return {
+      numberOfChannels: channelData.length,
+      length,
+      sampleRate: this.sampleRate,
+      duration: length / this.sampleRate,
+      getChannelData: (index: number) => channelData[index] ?? channelData[0]!
+    } as unknown as AudioBuffer;
   }
   resume(): Promise<void> { this.state = 'running'; return Promise.resolve(); }
   suspend(): Promise<void> { this.state = 'suspended'; return Promise.resolve(); }
@@ -126,6 +138,7 @@ async function withDeferredAudioContext(run: () => Promise<void>): Promise<void>
 }
 
 async function withRecordingAudioContext(run: (tick: () => void) => Promise<void>): Promise<void> {
+  setGuitarPhysWasmBytes(GUITAR_PHYS_WASM_BYTES);
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   RecordingAudioContext.instances.length = 0;
   const intervals = new Map<number, () => void>();
@@ -229,7 +242,7 @@ describe('PreviewPlaybackController pending Play intent', () => {
 });
 
 describe('PreviewPlaybackController restores legacy transport timing', () => {
-  it('schedules rhythm brush events through the existing timeline', async () => {
+  it('schedules rhythm brush events through the guitar-phys WASM engine', async () => {
     await withRecordingAudioContext(async () => {
       const controller = new PreviewPlaybackController(playbackDataWith({
         durationSeconds: 1,
@@ -239,10 +252,11 @@ describe('PreviewPlaybackController restores legacy transport timing', () => {
       await controller.applyLeaseStateAndWait(1, null, []);
       await controller.play();
       const context = RecordingAudioContext.instances[0]!;
-      assert.strictEqual(context.sources.length, 1, 'the brush creates one noise-buffer source');
-      assert.ok(Math.abs((context.sources[0]!.startTimes[0] ?? 0) - 0.035) < 0.0001);
-      assert.ok(Math.abs((context.sources[0]!.stopTimes[0] ?? 0) - 0.057) < 0.0001,
-        'the short brush source keeps its original bounded release');
+      assert.ok(context.sources.length >= 1, 'the brush renders stereo audio chunks via guitar-phys.wasm');
+      assert.ok(Math.abs((context.sources[0]!.startTimes[0] ?? 0) - 0.025) < 0.0001);
+      const left = context.sources[0]!.buffer!.getChannelData(0);
+      const peak = left.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
+      assert.ok(peak > 0.005, `expected audible guitar-phys brush output, got peak=${peak}`);
       controller.stop();
       controller.dispose();
     });
@@ -430,9 +444,11 @@ describe('PreviewPlaybackController restores legacy transport timing', () => {
       controller.setSpeed(2);
       await controller.play();
       const context = RecordingAudioContext.instances[0]!;
-      const starts = context.oscillators.map(node => node.startTimes[0] ?? -1);
-      assert.ok(starts.filter(time => time >= 0.025).length >= 8, `expected repeated events over multiple wraps: ${starts}`);
-      assert.ok(starts.some(time => Math.abs(time - 0.025) < 0.0001), 'the tie continuation is reattacked when playback starts at loop A');
+      const chunkStarts = context.sources.map(node => node.startTimes[0] ?? -1);
+      assert.ok(chunkStarts.length >= 3, `expected lookahead stereo chunks over multiple wraps: ${chunkStarts}`);
+      assert.ok(Math.abs((chunkStarts[0] ?? 0) - 0.025) < 0.0001, 'the tie continuation starts immediately at loop A');
+      const firstPeak = context.sources[0]!.buffer!.getChannelData(0).reduce((max, s) => Math.max(max, Math.abs(s)), 0);
+      assert.ok(firstPeak > 0.01, `expected audible guitar-phys output across loop wraps, got peak=${firstPeak}`);
       context.currentTime = 0.05;
       tick();
       assert.ok(Math.abs(controller.currentPosition() - 0.01) < 0.0001, 'score time wraps instead of advancing beyond B');
@@ -442,7 +458,7 @@ describe('PreviewPlaybackController restores legacy transport timing', () => {
     });
   });
 
-  it('preserves release tails, fades rhythm mutes at their scheduled time, and schedules metronome groups from timeline events', async () => {
+  it('routes rhythm attacks and mutes to guitar-phys while scheduling metronome groups from timeline events', async () => {
     await withRecordingAudioContext(async tick => {
       const data = playbackDataWith({
         durationSeconds: 2,
@@ -456,12 +472,9 @@ describe('PreviewPlaybackController restores legacy transport timing', () => {
       controller.setMetronomeEnabled(true);
       await controller.play();
       const context = RecordingAudioContext.instances[0]!;
-      const rhythm = context.oscillators[0]!;
-      assert.ok(Math.abs((rhythm.stopTimes[0] ?? 0) - 0.187) < 0.0001,
-        'the scheduled rhythm voice includes the legacy release tail');
-      assert.ok(Math.abs((rhythm.stopTimes.at(-1) ?? 0) - 0.083) < 0.0001,
-        'rhythm mute fades the already scheduled voice at the event time');
-      assert.ok(context.gains[1]!.gain.events.some(item => item.kind === 'ramp' && item.value === 0 && Math.abs((item.time ?? 0) - 0.083) < 0.0001));
+      assert.ok(context.sources.length >= 2, 'rhythm attack renders stereo guitar-phys chunks');
+      const chunk0Peak = context.sources[0]!.buffer!.getChannelData(0).reduce((max, s) => Math.max(max, Math.abs(s)), 0);
+      assert.ok(chunk0Peak > 0.01, `expected audible rhythm attack before mute, got peak=${chunk0Peak}`);
       const metronome = context.oscillators.filter(node => node.frequency.value === 1000 || node.frequency.value === 700);
       assert.strictEqual(metronome.length, 1, 'only the timeline group event inside the first look-ahead window is scheduled');
       context.currentTime = 0.43;

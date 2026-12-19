@@ -38,10 +38,11 @@ export function registerLearningCenter(context: vscode.ExtensionContext, lease: 
     const assets = vscode.Uri.joinPath(context.extensionUri, 'media', 'ui');
     const script = current.webview.asWebviewUri(vscode.Uri.joinPath(assets, 'ui.js'));
     const style = current.webview.asWebviewUri(vscode.Uri.joinPath(assets, 'ui.css'));
+    const synthWasm = current.webview.asWebviewUri(vscode.Uri.joinPath(assets, 'guitar-phys.wasm'));
     const nonce = randomBytes(16).toString('base64');
     const recent = recentRoutes(context.globalState.get(RECENT_KEY)).map(routeKey);
     const initial = JSON.stringify({ locale, initialRecent: recent, initialTutorial: tutorial }).replace(/</g, '\u003c');
-    const csp = `default-src 'none'; style-src ${current.webview.cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}' ${current.webview.cspSource};`;
+    const csp = `default-src 'none'; style-src ${current.webview.cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}' ${current.webview.cspSource} 'wasm-unsafe-eval'; connect-src ${current.webview.cspSource};`;
     current.webview.html = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <meta http-equiv="Content-Security-Policy" content="${csp}">
@@ -49,6 +50,7 @@ export function registerLearningCenter(context: vscode.ExtensionContext, lease: 
       <style nonce="${nonce}">body{color:var(--vscode-foreground);background:var(--vscode-editor-background);font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);margin:0} .learning-center{--learning-link:var(--vscode-textLink-foreground)}</style>
       </head><body><div id="learning-root"></div><script nonce="${nonce}" src="${script}"></script>
       <script nonce="${nonce}">(() => { const api = acquireVsCodeApi(); const options = ${initial};
+      window.guitarDslSynthWasmUrl = ${JSON.stringify(synthWasm.toString())};
       window.addEventListener('message', event => {
         if (event.data?.type === 'learningCopyResult')
           window.dispatchEvent(new CustomEvent('guitardsl-learning-copy-result', { detail: event.data.ok === true }));

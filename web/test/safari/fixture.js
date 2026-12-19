@@ -41,11 +41,24 @@ class FakeOscillator {
 }
 class FakeAudioContext {
   currentTime = 0;
+  sampleRate = 48000;
   state = 'running';
   destination = {};
   createGain() { return new FakeGain(); }
   createOscillator() { return new FakeOscillator(this); }
-  resume() { return Promise.resolve(); }
+  createBufferSource() { return new FakeOscillator(this); }
+  createBuffer(channels, length, sampleRate = this.sampleRate) {
+    const buffers = Array.from({ length: Math.max(1, channels) }, () => new Float32Array(length));
+    return {
+      numberOfChannels: buffers.length,
+      length,
+      sampleRate,
+      duration: length / sampleRate,
+      getChannelData: index => buffers[index] ?? buffers[0]
+    };
+  }
+  resume() { this.state = 'running'; return Promise.resolve(); }
+  suspend() { this.state = 'suspended'; return Promise.resolve(); }
   close() { this.state = 'closed'; return Promise.resolve(); }
 }
 Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });

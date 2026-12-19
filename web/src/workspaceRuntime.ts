@@ -22,6 +22,7 @@ import { planProgressionEdit, type ProgressionEditOperation } from '@guitardsl/c
 import { buildPreviewModel, buildProgressionAuditionPlaybackData } from '@guitardsl/ui/previewHtml';
 import { ProgressionAudioLeaseCoordinator, type ProgressionAudioStartMessage } from '@guitardsl/ui/progressionAudioLease';
 import { LearningAudioHost, isLearningAudioRequest } from '@guitardsl/ui/learningAudioHost';
+import { WebAuditionController } from './audio/webAuditionController';
 import type { InspectorTabId, PreviewPreferences } from '@guitardsl/ui/vue/model/protocol';
 import type { PageOrientation, PageSize } from '@guitardsl/pdf';
 import type { DocumentIdentity, DocumentSnapshot, StorageKind } from '@guitardsl/document';
@@ -704,6 +705,7 @@ function suspendWorkspaceForBfcache(): void {
   previewFrameRestorePending = true;
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
+  void webAudition.stopAllImmediate();
   if (progressionAudioLease.activeLeaseId) {
     void stopCandidateAudition().then(() => {
       if (pageCacheSuspended && !reloadPreparationActive) void requestPreviewAudioLock('bfcache');
@@ -910,12 +912,46 @@ if (import.meta.env.DEV) {
   });
 }
 const scoreFrame = app.querySelector<HTMLIFrameElement>('#score-frame')!;
-interface ActiveWebAudioRun {
-  leaseId: string;
-  requestId: string;
-  nodes: Set<{ oscillator: OscillatorNode; gain: GainNode }>;
+let progressionAudioLease: ProgressionAudioLeaseCoordinator;
+const webAudition = new WebAuditionController({
+  getActiveLeaseId: () => progressionAudioLease.activeLeaseId,
+  acknowledge: message => progressionAudioLease.acknowledge(message),
+  isImmediateStopForced: () => pageCacheSuspended || runtimeDisposed,
+  getHoldAcknowledgement: leaseId => (window as Window & {
+    __guitarDslHoldInspectorAudioStopAcknowledgement?: (activeLeaseId: string) => Promise<void> | undefined;
+  }).__guitarDslHoldInspectorAudioStopAcknowledgement?.(leaseId),
+  onPlaying: requestId => {
+    state.audioStatus = strings().audioPlaying;
+    finishPlaybackStartLog(requestId, 'success');
+    renderInspector();
+  },
+  onStopped: renderImmediately => {
+    state.audioStatus = strings().audioStopped;
+    state.audioCandidateId = undefined;
+    if (renderImmediately) renderInspector();
+  },
+  onUnavailable: (requestId, logFailure) => {
+    state.audioStatus = strings().audioUnavailable;
+    state.audioCandidateId = undefined;
+    renderInspector();
+    if (logFailure) finishPlaybackStartLog(requestId, 'failure', 'unknown');
+  }
+});
+let webSynthWasmBytesPromise: Promise<ArrayBuffer> | undefined;
+function loadWebSynthWasmBytes(): Promise<ArrayBuffer> {
+  if (!webSynthWasmBytesPromise) {
+    webSynthWasmBytesPromise = fetch('/guitar-phys.wasm')
+      .then(response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.arrayBuffer();
+      })
+      .catch(error => {
+        webSynthWasmBytesPromise = undefined;
+        throw error;
+      });
+  }
+  return webSynthWasmBytesPromise;
 }
-const audioResumePromises = new Map<string, Promise<boolean>>();
 const playbackStartLogContexts = new Map<string, { context: LogOperationContext; startedAt: number }>();
 let inspectorGeneration = 0;
 let inspectorSessionKey = '';
@@ -928,12 +964,6 @@ let inspectorTransitionIntent = 0;
 let inspectorPropertyError: { tabKey: string; revision: number; id: string; message: string } | undefined;
 let inspectorAnalysisCache: { tabKey: string; revision: number; source: string; result: ReturnType<typeof buildScoreAnalysis> } | undefined;
 const inspectorSurfaceEpoch = crypto.randomUUID();
-let auditionAudioContext: AudioContext | undefined;
-let auditionMasterGain: GainNode | undefined;
-let activeWebAudioRun: ActiveWebAudioRun | undefined;
-let auditionCompletionTimer = 0;
-const pendingAudioStopTimers = new Map<string, number>();
-let progressionAudioLease: ProgressionAudioLeaseCoordinator;
 let progressionSessionGeneration = 0;
 
 function activePreviewFrameIdentity(): PreviewDocumentIdentity | undefined {
@@ -974,15 +1004,15 @@ progressionAudioLease = new ProgressionAudioLeaseCoordinator({
   startInspector: message => isLearningAudioRequest(message.requestId)
     ? Promise.resolve((window.dispatchEvent(new CustomEvent('guitardsl-learning-audio-message', { detail: {
       type: 'audio.start', id: message.candidateId, token: message.requestId.slice(9), leaseId: message.leaseId, requestId: message.requestId
-    } })), true)) : startWebAuditionAudio(message),
+    } })), true)) : webAudition.start(message),
   stopInspector: (leaseId, requestId) => {
     if (isLearningAudioRequest(requestId)) return learningAudio.stop(leaseId, requestId);
-    stopWebAuditionAudio(leaseId, requestId);
+    void webAudition.stop(leaseId, requestId);
     return Promise.resolve(true);
   },
   reportStartError: requestId => {
     if (isLearningAudioRequest(requestId)) return;
-    audioResumePromises.delete(requestId);
+    webAudition.clearResumePromise(requestId);
     state.audioStatus = strings().audioUnavailable;
     state.audioCandidateId = undefined;
     renderInspector();
@@ -3060,164 +3090,7 @@ function actionButton(label: string, callback: () => void): HTMLButtonElement {
 }
 
 function prepareWebAudioFromGesture(requestId: string): Promise<boolean> {
-  const AudioContextConstructor = window.AudioContext;
-  if (!AudioContextConstructor) {
-    const unavailable = Promise.resolve(false);
-    audioResumePromises.set(requestId, unavailable);
-    return unavailable;
-  }
-  try {
-    if (!auditionAudioContext || auditionAudioContext.state === 'closed') {
-      auditionAudioContext = new AudioContextConstructor();
-      auditionMasterGain = auditionAudioContext.createGain();
-      auditionMasterGain.gain.value = 0.5;
-      auditionMasterGain.connect(auditionAudioContext.destination);
-    }
-    const resume = auditionAudioContext.resume().then(() => auditionAudioContext?.state === 'running').catch(() => false);
-    audioResumePromises.set(requestId, resume);
-    return resume;
-  } catch {
-    const unavailable = Promise.resolve(false);
-    audioResumePromises.set(requestId, unavailable);
-    return unavailable;
-  }
-}
-
-function stopWebAuditionAudio(leaseId: string, requestId: string): void {
-  const stopKey = `${leaseId}:${requestId}`;
-  if (pendingAudioStopTimers.has(stopKey)) return;
-  const run = activeWebAudioRun;
-  if (run?.leaseId === leaseId && run.requestId === requestId) {
-    if (auditionCompletionTimer) window.clearTimeout(auditionCompletionTimer);
-    auditionCompletionTimer = 0;
-    const needsFadeOut = run.nodes.size > 0;
-    if (auditionAudioContext) {
-      const now = auditionAudioContext.currentTime;
-      for (const node of run.nodes) {
-        try {
-          node.gain.gain.cancelScheduledValues(now);
-          node.gain.gain.setValueAtTime(Math.max(0, node.gain.gain.value), now);
-          node.gain.gain.linearRampToValueAtTime(0, now + 0.02);
-          node.oscillator.stop(now + 0.025);
-        } catch { try { node.oscillator.stop(now); } catch { /* already ended */ } }
-      }
-    }
-    run.nodes.clear();
-    activeWebAudioRun = undefined;
-    state.audioStatus = strings().audioStopped;
-    state.audioCandidateId = undefined;
-    const finishStop = () => {
-      pendingAudioStopTimers.delete(stopKey);
-      audioResumePromises.delete(requestId);
-      progressionAudioLease.acknowledge({ command: 'progressionAudioStopped', leaseId, requestId });
-      renderInspector();
-    };
-    const holdAcknowledgement = (window as Window & {
-      __guitarDslHoldInspectorAudioStopAcknowledgement?: (activeLeaseId: string) => Promise<void> | undefined;
-    }).__guitarDslHoldInspectorAudioStopAcknowledgement;
-    if (holdAcknowledgement) {
-      void Promise.resolve(holdAcknowledgement(leaseId)).then(finishStop, () => pendingAudioStopTimers.delete(stopKey));
-      return;
-    }
-    if (needsFadeOut) {
-      const timer = window.setTimeout(finishStop, 35);
-      pendingAudioStopTimers.set(stopKey, timer);
-    } else finishStop();
-    return;
-  }
-  audioResumePromises.delete(requestId);
-  progressionAudioLease.acknowledge({ command: 'progressionAudioStopped', leaseId, requestId });
-  window.setTimeout(() => renderInspector(), 0);
-}
-
-async function startWebAuditionAudio(message: ProgressionAudioStartMessage): Promise<boolean> {
-  const resume = audioResumePromises.get(message.requestId);
-  // Firefox (including headless/OS audio without an output device) can leave resume()
-  // unresolved. Bound startup so the audio lease fails closed instead of staying in
-  // the "Starting" state indefinitely while Preview is locked.
-  let resumeTimer: ReturnType<typeof setTimeout> | undefined;
-  const ready = resume ? await Promise.race([
-    resume,
-    new Promise<false>(resolve => {
-      resumeTimer = window.setTimeout(() => resolve(false), 2000);
-    })
-  ]) : false;
-  if (resumeTimer !== undefined) window.clearTimeout(resumeTimer);
-  const context = auditionAudioContext;
-  if (!ready || !context || context.state !== 'running' || progressionAudioLease.activeLeaseId !== message.leaseId) {
-    audioResumePromises.delete(message.requestId);
-    state.audioStatus = strings().audioUnavailable;
-    state.audioCandidateId = undefined;
-    renderInspector();
-    progressionAudioLease.acknowledge({ command: 'progressionAudioFailed', leaseId: message.leaseId, requestId: message.requestId });
-    finishPlaybackStartLog(message.requestId, 'failure', 'unknown');
-    return false;
-  }
-  const run: ActiveWebAudioRun = { leaseId: message.leaseId, requestId: message.requestId, nodes: new Set() };
-  activeWebAudioRun = run;
-  const speed = message.speed / 100;
-  const audioStart = context.currentTime + 0.04;
-  try {
-    for (const event of message.playback.events) {
-      if (!event || !Array.isArray(event.midiNotes) || event.midiNotes.length === 0) continue;
-      const chord = event.kind === 'rhythmAttack';
-      const volume = (chord ? 0.34 : 0.24) / event.midiNotes.length;
-      const when = audioStart + Math.max(0, Number(event.timeSeconds) || 0) / speed;
-      const duration = Math.max(0, Number(event.durationSeconds) || 0) / speed;
-      if (!duration) continue;
-      for (const midi of event.midiNotes) {
-        if (!Number.isFinite(midi)) continue;
-        const oscillator = context.createOscillator();
-        const gain = context.createGain();
-        const attack = Math.min(0.008, duration / 3);
-        const release = Math.min(0.04, duration / 3);
-        const releaseStart = Math.max(when + attack, when + duration - release);
-        oscillator.type = chord ? 'triangle' : 'sine';
-        oscillator.frequency.setValueAtTime(440 * Math.pow(2, (midi - 69) / 12), when);
-        gain.gain.setValueAtTime(0, when);
-        gain.gain.linearRampToValueAtTime(volume, when + attack);
-        gain.gain.setValueAtTime(volume, releaseStart);
-        gain.gain.linearRampToValueAtTime(0, when + duration);
-        oscillator.connect(gain);
-        gain.connect(auditionMasterGain!);
-        const node = { oscillator, gain };
-        run.nodes.add(node);
-        oscillator.onended = () => {
-          run.nodes.delete(node);
-          try { oscillator.disconnect(); gain.disconnect(); } catch { /* already disconnected */ }
-        };
-        oscillator.start(when);
-        oscillator.stop(when + duration + 0.002);
-      }
-    }
-  } catch {
-    if (auditionAudioContext) {
-      const now = auditionAudioContext.currentTime;
-      for (const node of run.nodes) {
-        try {
-          node.gain.gain.cancelScheduledValues(now);
-          node.gain.gain.setValueAtTime(0, now);
-          node.oscillator.stop(now);
-        } catch { try { node.oscillator.stop(now); } catch { /* already ended */ } }
-      }
-    }
-    run.nodes.clear();
-    activeWebAudioRun = undefined;
-    state.audioStatus = strings().audioUnavailable;
-    state.audioCandidateId = undefined;
-    renderInspector();
-    progressionAudioLease.acknowledge({ command: 'progressionAudioFailed', leaseId: message.leaseId, requestId: message.requestId });
-    finishPlaybackStartLog(message.requestId, 'failure', 'unknown');
-    return false;
-  }
-  audioResumePromises.delete(message.requestId);
-  state.audioStatus = strings().audioPlaying;
-  progressionAudioLease.acknowledge({ command: 'progressionAudioStarted', leaseId: message.leaseId, requestId: message.requestId });
-  finishPlaybackStartLog(message.requestId, 'success');
-  renderInspector();
-  auditionCompletionTimer = window.setTimeout(() => stopWebAuditionAudio(message.leaseId, message.requestId),
-    Math.max(1, message.playback.durationSeconds * 1_000 / speed + 100));
-  return true;
+  return webAudition.prepareFromGesture(requestId);
 }
 
 function finishPlaybackStartLog(requestId: string, outcome: 'success' | 'failure', code?: SafeErrorCode): void {
@@ -6831,6 +6704,12 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
     handlePreviewDocumentReady(identity, String(message.attemptId));
     return;
   }
+  if (message.command === 'requestSynthWasm') {
+    void loadWebSynthWasmBytes().then(bytes => {
+      postToFrame({ command: 'synthWasmBytes', bytes: bytes.slice(0) });
+    }).catch(() => {});
+    return;
+  }
   if (message.command === 'previewDocumentReady' && typeof message.documentUri === 'string'
     && typeof message.attemptId === 'string'
     && Number.isSafeInteger(message.documentVersion) && Number.isSafeInteger(message.previewGeneration)) {
@@ -8480,13 +8359,12 @@ function disposeWorkspaceRuntime(): void {
   window.clearTimeout(appDataSyncTimer);
   window.clearTimeout(layoutSaveTimer);
   window.clearTimeout(previewTimer);
-  window.clearTimeout(auditionCompletionTimer);
+  webAudition.dispose();
   window.clearTimeout(previewFrameReadyCheckTimer);
   clearPreviewDeliveryWatchdog();
   appDataSyncTimer = 0;
   layoutSaveTimer = 0;
   previewTimer = 0;
-  auditionCompletionTimer = 0;
   previewFrameReadyCheckTimer = 0;
   previewFrameReadyIdentity = undefined;
   previewFrameReadyAttemptId = undefined;
@@ -8496,8 +8374,6 @@ function disposeWorkspaceRuntime(): void {
   pendingPreviewDocumentUpdate = undefined;
   latestDesiredPreviewDocumentUpdate = undefined;
   previewDocumentUpdateInFlight = undefined;
-  for (const timer of pendingAudioStopTimers.values()) window.clearTimeout(timer);
-  pendingAudioStopTimers.clear();
   for (const waiter of previewAudioStopWaiters.values()) {
     window.clearTimeout(waiter.timeout);
     waiter.resolve(false);

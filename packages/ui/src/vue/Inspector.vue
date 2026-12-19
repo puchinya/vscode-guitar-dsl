@@ -6,6 +6,13 @@ import ScoreSettings from './ScoreSettings.vue';
 import ProgressionPanel from './ProgressionPanel.vue';
 import PropertiesPanel from './PropertiesPanel.vue';
 import AnalysisPanel from './AnalysisPanel.vue';
+import {
+  AuditionStopCoordinator,
+  GuitarPhysAuditionPlayer,
+  ensureReusableAuditionContext,
+  type GuitarPhysEventInput
+} from './runtime/guitarPhysAudio';
+import { loadGuitarPhysWasmModule } from './runtime/guitarPhysWasm';
 
 const props = withDefaults(defineProps<{ snapshot: InspectorSnapshot; showHeading?: boolean; playbackOwner?: 'vscode' | 'web' }>(), { showHeading: true, playbackOwner: 'web' });
 const emit = defineEmits<{ action: [value: SurfaceAction] }>();
@@ -40,8 +47,8 @@ let pendingLeaseId = '';
 let activeLeaseId = '';
 let activeRequestId = '';
 let pendingResume: Promise<boolean> = Promise.resolve(false);
-let completionTimer: ReturnType<typeof setTimeout> | undefined;
-const activeNodes = new Set<{ oscillator: OscillatorNode; gain: GainNode }>();
+const auditionPlayer = new GuitarPhysAuditionPlayer();
+const auditionStopCoordinator = new AuditionStopCoordinator(auditionPlayer);
 const audioContextConstructor = (): typeof AudioContext | undefined => {
   const browserWindow = window as Window & {
     AudioContext?: typeof AudioContext;
@@ -71,43 +78,31 @@ function prepareAudioFromGesture(): Promise<boolean> {
   const AudioContextConstructor = audioContextConstructor();
   if (!AudioContextConstructor) return Promise.resolve(false);
   try {
-    if (!audioContext) {
-      audioContext = new AudioContextConstructor();
-      masterGain = audioContext.createGain();
-      masterGain.gain.value = 0.5;
-      masterGain.connect(audioContext.destination);
-    }
-    return audioContext.resume().then(() => audioContext?.state === 'running');
+    const ensured = ensureReusableAuditionContext(
+      audioContext,
+      masterGain,
+      AudioContextConstructor,
+      auditionPlayer,
+      auditionStopCoordinator
+    );
+    if (!ensured.ok || !ensured.context || !ensured.masterGain) return Promise.resolve(false);
+    audioContext = ensured.context;
+    masterGain = ensured.masterGain;
+    const targetContext = audioContext;
+    return Promise.all([
+      targetContext.resume().then(() => targetContext.state === 'running'),
+      loadGuitarPhysWasmModule()
+    ]).then(([running]) => running, () => false);
   } catch {
     return Promise.resolve(false);
   }
 }
 
-function clearAudioNodes(): void {
-  if (completionTimer !== undefined) {
-    clearTimeout(completionTimer);
-    completionTimer = undefined;
-  }
-  if (!audioContext) {
-    activeNodes.clear();
-    return;
-  }
-  const now = audioContext.currentTime;
-  for (const node of activeNodes) {
-    try {
-      node.gain.gain.cancelScheduledValues(now);
-      node.gain.gain.setValueAtTime(Math.max(0, node.gain.gain.value), now);
-      node.gain.gain.linearRampToValueAtTime(0, now + 0.02);
-      node.oscillator.stop(now + 0.025);
-    } catch {
-      try { node.oscillator.stop(now); } catch { /* already stopped */ }
-    }
-  }
-  activeNodes.clear();
-}
-
-function stopLocalAudio(status = audioLabels.value.audioStopped ?? ''): void {
-  clearAudioNodes();
+function stopLocalAudio(
+  status = audioLabels.value.audioStopped ?? '',
+  immediate = false,
+  closeContext = false
+): Promise<boolean> {
   const leaseId = activeLeaseId || pendingLeaseId;
   const requestId = activeLeaseId ? activeRequestId : pendingRequestId;
   activeLeaseId = '';
@@ -116,44 +111,32 @@ function stopLocalAudio(status = audioLabels.value.audioStopped ?? ''): void {
   pendingRequestId = '';
   pendingResume = Promise.resolve(false);
   setAudioState('idle', status);
-  sendAudioAcknowledgement('progressionAudioStopped', leaseId, requestId);
-}
-
-function scheduleTone(ctx: AudioContext, when: number, duration: number, frequency: number, waveform: OscillatorType, volume: number): void {
-  if (!masterGain || !(duration > 0) || when < ctx.currentTime - 0.005) return;
-  const oscillator = ctx.createOscillator();
-  const gain = ctx.createGain();
-  oscillator.type = waveform;
-  oscillator.frequency.setValueAtTime(frequency, when);
-  const attack = Math.min(0.008, duration / 3);
-  const release = Math.min(0.04, duration / 3);
-  const releaseStart = Math.max(when + attack, when + duration - release);
-  gain.gain.setValueAtTime(0, when);
-  gain.gain.linearRampToValueAtTime(volume, when + attack);
-  gain.gain.setValueAtTime(volume, releaseStart);
-  gain.gain.linearRampToValueAtTime(0, when + duration);
-  oscillator.connect(gain);
-  gain.connect(masterGain);
-  const node = { oscillator, gain };
-  activeNodes.add(node);
-  oscillator.onended = () => {
-    activeNodes.delete(node);
-    try { oscillator.disconnect(); gain.disconnect(); } catch { /* already disconnected */ }
-  };
-  try {
-    oscillator.start(when);
-    oscillator.stop(when + duration + 0.002);
-  } catch {
-    activeNodes.delete(node);
-    try { oscillator.stop(ctx.currentTime); } catch { /* already stopped */ }
+  const stopCurrent = leaseId && requestId
+    ? auditionStopCoordinator.stop({
+      leaseId,
+      requestId,
+      context: audioContext,
+      fadeSeconds: 0.02,
+      immediate,
+      closeContext,
+      onSilenced: (ackedLeaseId, ackedRequestId) => {
+        sendAudioAcknowledgement('progressionAudioStopped', ackedLeaseId, ackedRequestId);
+      }
+    })
+    : Promise.resolve(true);
+  if (immediate) {
+    return Promise.all([
+      stopCurrent,
+      auditionStopCoordinator.stopAllImmediate(audioContext, { closeContext })
+    ]).then(([currentOk, allOk]) => currentOk && allOk);
   }
+  return stopCurrent;
 }
 
 function failAudioStart(leaseId: string, requestId: string): void {
   const matchesPending = pendingRequestId === requestId && (!pendingLeaseId || pendingLeaseId === leaseId);
   const matchesActive = activeLeaseId === leaseId && activeRequestId === requestId;
   if (matchesPending || matchesActive) {
-    clearAudioNodes();
     activeLeaseId = '';
     activeRequestId = '';
     pendingLeaseId = '';
@@ -161,13 +144,26 @@ function failAudioStart(leaseId: string, requestId: string): void {
     pendingResume = Promise.resolve(false);
     setAudioState('idle', audioLabels.value.audioUnavailable ?? '');
   }
-  sendAudioAcknowledgement('progressionAudioFailed', leaseId, requestId);
+  if (!leaseId || !requestId) return;
+  void auditionStopCoordinator.handleStartFailure({
+    leaseId,
+    requestId,
+    context: audioContext,
+    onSilenced: (ackedLeaseId, ackedRequestId) => {
+      sendAudioAcknowledgement('progressionAudioFailed', ackedLeaseId, ackedRequestId);
+    }
+  });
 }
 
 async function startAudioMessage(message: Record<string, unknown>): Promise<void> {
   const current = progressionModel.value;
   const identity = props.snapshot.identity;
-  const playback = message.playback as { events?: unknown[]; durationSeconds?: unknown } | undefined;
+  const playback = message.playback as {
+    events?: unknown[];
+    durationSeconds?: unknown;
+    tuning?: { preset?: string; openMidi?: readonly number[] };
+    capo?: number;
+  } | undefined;
   const requestId = typeof message.requestId === 'string' ? message.requestId : '';
   const leaseId = typeof message.leaseId === 'string' ? message.leaseId : '';
   const matches = pendingRequestId === requestId && current
@@ -198,24 +194,36 @@ async function startAudioMessage(message: Record<string, unknown>): Promise<void
     pendingLeaseId = '';
     pendingRequestId = '';
     const multiplier = Number(message.speed) / 100;
-    const audioStart = audioContext.currentTime + 0.04;
-    for (const event of playback.events) {
-      if (!event || typeof event !== 'object') continue;
-      const noteEvent = event as { midiNotes?: unknown; kind?: unknown; timeSeconds?: unknown; durationSeconds?: unknown };
-      if (!Array.isArray(noteEvent.midiNotes) || noteEvent.midiNotes.length === 0) continue;
-      const isChord = noteEvent.kind === 'rhythmAttack';
-      const volume = (isChord ? 0.34 : 0.24) / noteEvent.midiNotes.length;
-      const when = audioStart + Math.max(0, Number(noteEvent.timeSeconds) || 0) / multiplier;
-      const duration = Math.max(0, Number(noteEvent.durationSeconds) || 0) / multiplier;
-      for (const midi of noteEvent.midiNotes) {
-        if (!Number.isFinite(midi)) continue;
-        const frequency = 440 * Math.pow(2, (Number(midi) - 69) / 12);
-        scheduleTone(audioContext, when, duration, frequency, isChord ? 'triangle' : 'sine', volume);
-      }
+    const wasmModule = await loadGuitarPhysWasmModule();
+    if (activeLeaseId !== leaseId || activeRequestId !== requestId || !audioContext || !masterGain
+      || audioContext.state !== 'running' || auditionStopCoordinator.hasUnconfirmedRuns()
+      || !auditionPlayer.isContextReusable(audioContext)) {
+      if (activeLeaseId === leaseId && activeRequestId === requestId) failAudioStart(leaseId, requestId);
+      return;
     }
+    const events = playback.events.filter((item): item is GuitarPhysEventInput => {
+      if (!item || typeof item !== 'object') return false;
+      const candidate = item as { kind?: unknown; midiNotes?: unknown };
+      if (candidate.kind === 'rhythmBrush' || candidate.kind === 'rhythmMute') return true;
+      return (candidate.kind === 'pitched' || candidate.kind === 'rhythmAttack')
+        && Array.isArray(candidate.midiNotes) && candidate.midiNotes.length > 0;
+    });
+    auditionStopCoordinator.registerActiveRun(leaseId, requestId, audioContext);
+    auditionPlayer.start(
+      audioContext,
+      masterGain,
+      wasmModule,
+      events,
+      Number(playback.durationSeconds) || 0.5,
+      multiplier,
+      () => {
+        if (activeLeaseId === leaseId && activeRequestId === requestId) void stopLocalAudio();
+      },
+      { tuning: playback.tuning, capo: playback.capo },
+      AuditionStopCoordinator.runKey(leaseId, requestId)
+    );
     setAudioState('playing', audioLabels.value.audioPlaying ?? '');
     sendAudioAcknowledgement('progressionAudioStarted', leaseId, requestId);
-    completionTimer = setTimeout(() => stopLocalAudio(), Math.max(1, Number(playback.durationSeconds) * 1000 / multiplier + 100));
   } catch {
     failAudioStart(leaseId, requestId);
   }
@@ -228,8 +236,22 @@ function handleAudioMessage(event: Event): void {
   if (message.command === 'progressionAudioStart') {
     void startAudioMessage(message);
   } else if (message.command === 'progressionAudioStop') {
-    if ((message.leaseId === activeLeaseId && message.requestId === activeRequestId)
-      || (message.leaseId === pendingLeaseId && message.requestId === pendingRequestId)) stopLocalAudio();
+    const leaseId = typeof message.leaseId === 'string' ? message.leaseId : '';
+    const requestId = typeof message.requestId === 'string' ? message.requestId : '';
+    if ((leaseId === activeLeaseId && requestId === activeRequestId)
+      || (leaseId === pendingLeaseId && requestId === pendingRequestId)) {
+      void stopLocalAudio();
+    } else if (leaseId && requestId && auditionStopCoordinator.isTrackedRun(leaseId, requestId)) {
+      void auditionStopCoordinator.stop({
+        leaseId,
+        requestId,
+        context: audioContext,
+        fadeSeconds: 0.02,
+        onSilenced: (ackedLeaseId, ackedRequestId) => {
+          sendAudioAcknowledgement('progressionAudioStopped', ackedLeaseId, ackedRequestId);
+        }
+      });
+    }
   } else if (message.command === 'progressionAudioError' && message.requestId === pendingRequestId) {
     pendingLeaseId = '';
     pendingRequestId = '';
@@ -260,7 +282,9 @@ function handleProgressionAction(command: string, payload?: Record<string, unkno
 }
 
 function onPageHide(): void {
-  if (props.playbackOwner === 'vscode') stopLocalAudio();
+  if (props.playbackOwner === 'vscode') {
+    void stopLocalAudio(audioLabels.value.audioStopped ?? '', true);
+  }
 }
 
 if (props.playbackOwner === 'vscode') {
@@ -271,10 +295,17 @@ if (props.playbackOwner === 'vscode') {
 onBeforeUnmount(() => {
   propertiesPanel.value?.discardDrafts?.();
   if (props.playbackOwner === 'vscode') {
-    stopLocalAudio();
+    const contextToClose = audioContext;
+    const stopping = stopLocalAudio(audioLabels.value.audioStopped ?? '', true, true);
     window.removeEventListener('guitardsl-vscode-host-message', handleAudioMessage);
     window.removeEventListener('pagehide', onPageHide);
-    void audioContext?.close();
+    void stopping.finally(() => {
+      auditionStopCoordinator.dispose();
+      auditionPlayer.dispose(contextToClose);
+      if (contextToClose && contextToClose.state !== 'closed') {
+        void contextToClose.close().catch(() => {});
+      }
+    });
   }
 });
 
