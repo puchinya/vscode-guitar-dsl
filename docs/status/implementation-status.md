@@ -701,3 +701,5 @@
 - `npm test` は VS Code E2E 149 件成功、7 件 pending、既存 #212 の2件と #217 の1件が失敗した。失敗3件の個別診断は成功した。全体実行を成功とは扱わない。
 - Web E2E の独立実行は473件成功、6件スキップ、WebKit の Drive 接続1件がタイムアウトした。該当テストの個別診断は成功した。
 - VS Code と Chromium の4例の描画証拠を [issue-232](evidence/issue-232/vscode-mixed.png) に保存した。VS Code の900px撮影はホスト画面の切れで失敗し、通常幅で取得した画像を採用した。Windows/Linux と実機音声出力は未実施。
+
+- 紹介ページの CI で英日 HTML 内の旧歌詞構文が検出されたため、表示例を移行済み fixture と同期した。開発・本番の marketing build/check は Chromium/WebKit を含め PASS。混在譜面の生成 PDF を画像化し、歌詞の中央配置と間隔を目視確認した。

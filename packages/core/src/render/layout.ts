@@ -380,7 +380,7 @@ export function getSystemGeometry(measures: MeasureData[], score: GeometryScore)
     }
   }
   const leadSheet = !score.showRhythm;
-  // Lead sheets draw the measure lyric (l:"...") of melody-less measures on the first lyric line.
+  // Lead sheets draw the measure lyric ("...") of melody-less measures on the first lyric line.
   if (leadSheet && verseCount === 0 && measures.some(m => !m.melody && m.lyric)) {
     verseCount = 1;
   }
