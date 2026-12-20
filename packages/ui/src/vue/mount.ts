@@ -12,6 +12,8 @@ export interface SurfaceHandle {
   readonly surfaceEpoch: string;
   getSnapshot(): SurfaceSnapshot | undefined;
   applySnapshot(snapshot: SurfaceSnapshot): Promise<boolean>;
+  setReloadLock(lockId: string): Promise<boolean>;
+  releaseReloadLock(lockId: string): void;
   dispose(): void;
 }
 
@@ -24,7 +26,9 @@ function createEpoch(): string {
 export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: SurfacePort): SurfaceHandle {
   const surfaceEpoch = createEpoch();
   const snapshot = shallowRef<SurfaceSnapshot | undefined>();
-  const componentRef = shallowRef<{ whenSnapshotApplied?: (revision: number) => Promise<void> }>();
+  const componentRef = shallowRef<{ whenSnapshotApplied?: (revision: number) => Promise<void>;
+    stopForReload?: (lockId: string) => Promise<boolean>; releaseReloadLock?: (lockId: string) => void }>();
+  const reloadLockId = shallowRef<string>();
   const applied = new Map<string, string>();
   const applying = new Map<string, { fingerprint: string; promise: Promise<boolean> }>();
   const invalidatedIdentity = shallowRef<SurfaceSnapshot['identity']>();
@@ -88,7 +92,7 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
 
   const onAction = (action: SurfaceAction): void => {
     const current = snapshot.value;
-    if (!current || disposed) return;
+    if (!current || disposed || kind === 'preview' && reloadLockId.value) return;
     const validChordDraftDuringRefresh = kind === 'chord' && invalidatedIdentity.value !== undefined
       && sameSurfaceIdentity(current.identity, invalidatedIdentity.value);
     if (current.revision <= invalidationWatermark && !validChordDraftDuringRefresh) return;
@@ -106,6 +110,7 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
         return h(component, { ref: componentRef, snapshot: value, onAction, playbackOwner: port.owner ?? 'web',
           ...(kind === 'preview' ? {
             preferences: previewPreferences.value,
+            reloadLockId: reloadLockId.value,
             onPreferencesChange: (next: PreviewPreferences) => {
               const normalized = normalizePreviewPreferences(next);
               previewPreferences.value = normalized;
@@ -151,6 +156,19 @@ export function mountSurface(root: HTMLElement, kind: SurfaceKind, port: Surface
     surfaceEpoch,
     getSnapshot: () => snapshot.value,
     applySnapshot,
+    async setReloadLock(lockId) {
+      if (disposed || kind !== 'preview' || !lockId || reloadLockId.value && reloadLockId.value !== lockId) return false;
+      reloadLockId.value = lockId;
+      await nextTick();
+      if (disposed || reloadLockId.value !== lockId) return false;
+      const stopped = componentRef.value ? await componentRef.value.stopForReload?.(lockId) : true;
+      return stopped === true && !disposed && reloadLockId.value === lockId;
+    },
+    releaseReloadLock(lockId) {
+      if (disposed || reloadLockId.value !== lockId) return;
+      componentRef.value?.releaseReloadLock?.(lockId);
+      reloadLockId.value = undefined;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

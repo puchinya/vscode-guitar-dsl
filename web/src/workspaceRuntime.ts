@@ -321,6 +321,9 @@ let previewAudioLockId: string | undefined;
 let previewAudioLockPurpose: 'reload' | 'bfcache' | 'close' | undefined;
 let previewAudioLockAcknowledged = false;
 let previewAudioLockSequence = 0;
+let reloadPreviewProof: { surfaceEpoch: string; updatePreparationGeneration: number; lockId: string } | undefined;
+let reloadPreviewWait: { lockId: string; generation: number; deadline: number; promise?: Promise<boolean>;
+  finish?: (stopped: boolean) => void; retry?: number; timeout?: number; failure?: 'timeout' | 'stop' } | undefined;
 const previewAudioStopWaiters = new Map<string, { resolve(stopped: boolean): void; timeout: number; revision: number }>();
 let previewCloseStopQueue: Promise<void> = Promise.resolve();
 let previewViewportCheckSequence = 0;
@@ -627,6 +630,7 @@ function syncWorkspaceInteractionLock(): void {
 }
 
 function requestPreviewAudioLock(purpose: 'reload' | 'bfcache' | 'close'): Promise<boolean> {
+  if (purpose === 'reload') return requestReloadPreviewStop();
   if (!activeTab()) return Promise.resolve(true);
   if (previewAudioLockId) return Promise.resolve(previewAudioLockAcknowledged);
   const frame = scoreFrame.contentWindow;
@@ -649,9 +653,78 @@ function requestPreviewAudioLock(purpose: 'reload' | 'bfcache' | 'close'): Promi
   });
 }
 
+function sendReloadPreviewStop(): void {
+  const wait = reloadPreviewWait;
+  if (!wait || !previewSurfaceReady || !previewSurfaceEpoch || !reloadPreparationActive
+    || wait.generation !== updatePreparationGeneration || performance.now() >= wait.deadline) return;
+  postPreviewHostMessage({ command: 'previewReloadStop', surfaceEpoch: previewSurfaceEpoch,
+    updatePreparationGeneration: wait.generation, lockId: wait.lockId });
+}
+
+function logReloadPreviewStop(outcome: 'started' | 'success' | 'failure' | 'timeout' | 'retry' | 'blocked'): void {
+  getWorkspaceLogger().emit({ event: 'playback.operation.result', operation: 'playback.stop',
+    level: outcome === 'failure' || outcome === 'timeout' || outcome === 'blocked' ? 'WARN' : 'DEBUG',
+    outcome, generation: updatePreparationGeneration });
+}
+
+function requestReloadPreviewStop(): Promise<boolean> {
+  if (!reloadPreparationActive || runtimeDisposed || pageCacheSuspended) return Promise.resolve(false);
+  if (previewAudioLockId && previewAudioLockPurpose !== 'reload') return Promise.resolve(false);
+  if (!previewAudioLockId) {
+    previewAudioLockId = `workspace-reload-${++previewAudioLockSequence}`;
+    previewAudioLockPurpose = 'reload';
+    previewLeaseStateRevision += 1;
+    previewLeaseStateAcknowledged = undefined;
+    reloadPreviewWait = { lockId: previewAudioLockId, generation: updatePreparationGeneration,
+      deadline: performance.now() + 5000 };
+    logReloadPreviewStop('started');
+  }
+  const wait = reloadPreviewWait;
+  if (!wait || wait.generation !== updatePreparationGeneration) return Promise.resolve(false);
+  if (reloadPreviewProof?.surfaceEpoch === previewSurfaceEpoch && reloadPreviewProof?.lockId === wait.lockId
+    && reloadPreviewProof.updatePreparationGeneration === wait.generation) return Promise.resolve(true);
+  if (wait.promise) return wait.promise;
+  const remaining = wait.deadline - performance.now();
+  if (remaining <= 0) return Promise.resolve(false);
+  wait.promise = new Promise(resolve => {
+    wait.finish = stopped => {
+      window.clearTimeout(wait.retry);
+      window.clearTimeout(wait.timeout);
+      wait.finish = undefined;
+      wait.promise = undefined;
+      resolve(stopped);
+    };
+    wait.timeout = window.setTimeout(() => {
+      wait.failure = 'timeout';
+      logReloadPreviewStop('timeout');
+      wait.finish?.(false);
+    }, remaining);
+    wait.retry = window.setTimeout(() => {
+      if (remaining > 2000) { logReloadPreviewStop('retry'); sendReloadPreviewStop(); }
+    }, Math.min(2000, remaining));
+    sendReloadPreviewStop();
+  });
+  return wait.promise;
+}
+
+function reloadPreviewStopped(): boolean {
+  return Boolean(reloadPreparationActive && previewSurfaceReady && previewSurfaceEpoch && reloadPreviewWait
+    && reloadPreviewProof?.surfaceEpoch === previewSurfaceEpoch
+    && reloadPreviewProof.updatePreparationGeneration === updatePreparationGeneration
+    && reloadPreviewProof.lockId === previewAudioLockId && previewAudioLockPurpose === 'reload');
+}
+
 function releasePreviewAudioLock(purpose: 'reload' | 'bfcache' | 'close'): void {
   const leaseId = previewAudioLockId;
   if (!leaseId || previewAudioLockPurpose !== purpose) return;
+  if (purpose === 'reload') {
+    const wait = reloadPreviewWait;
+    if (wait && previewSurfaceEpoch) postPreviewHostMessage({ command: 'previewReloadRelease',
+      surfaceEpoch: previewSurfaceEpoch, updatePreparationGeneration: wait.generation, lockId: leaseId });
+    wait?.finish?.(false);
+    reloadPreviewWait = undefined;
+    reloadPreviewProof = undefined;
+  }
   const waiter = previewAudioStopWaiters.get(leaseId);
   if (waiter) {
     window.clearTimeout(waiter.timeout);
@@ -681,6 +754,10 @@ function capturePageCacheBaseline(): void {
 
 function suspendWorkspaceForBfcache(): void {
   if (runtimeDisposed) return;
+  if (reloadPreparationActive) {
+    updatePreparationGeneration += 1;
+    releaseReloadPreparation();
+  }
   workspaceOperationGeneration += 1;
   workspaceModeTransitionSequence += 1;
   capturePageCacheBaseline();
@@ -2640,6 +2717,7 @@ function schedulePreviewLeaseStateTimeout(sync: PreviewLeaseStateSyncWatchdog): 
 }
 
 function flushPendingPreviewDocumentUpdate(): void {
+  if (previewAudioLockPurpose === 'reload') return;
   if (previewRenderFailed && !previewRetryRequested) return;
   if (!previewSurfaceReady || !previewSurfaceEpoch || !previewFrameReadyIdentity
     || previewDocumentUpdateInFlight || !pendingPreviewDocumentUpdate) return;
@@ -2675,6 +2753,7 @@ function flushPendingPreviewDocumentUpdate(): void {
 }
 
 function resendInFlightPreviewDocumentUpdate(update: PreviewDocumentUpdate): void {
+  if (previewAudioLockPurpose === 'reload') return;
   const snapshot = update.snapshotPayload;
   if (!snapshot || !previewSurfaceEpoch || snapshot.surfaceEpoch !== previewSurfaceEpoch) return;
   postPreviewHostMessage({ type: 'setSnapshot', surface: 'preview', surfaceEpoch: previewSurfaceEpoch,
@@ -2743,7 +2822,7 @@ function completePreviewDocumentUpdate(update: PreviewDocumentUpdate): void {
         ? strings().previewCheck : strings().previewReady;
     } else previewStatusLabel = strings().previewEmpty;
   }
-  if (previewAudioLockId) previewAudioLockAcknowledged = true;
+  if (previewAudioLockId && previewAudioLockPurpose !== 'reload') previewAudioLockAcknowledged = true;
   flushPendingPreviewDocumentUpdate();
   publishWorkspaceSnapshot();
 }
@@ -2770,6 +2849,7 @@ function handlePreviewSurfaceReady(message: PreviewMessage): void {
       previewFrameReadyAttemptId = undefined;
       previewLeaseStateAcknowledged = undefined;
       previewAudioLockAcknowledged = false;
+      reloadPreviewProof = undefined;
       completePreviewSurfaceHandshake();
       return;
     }
@@ -2791,6 +2871,7 @@ function handlePreviewSurfaceReady(message: PreviewMessage): void {
 
 function completePreviewSurfaceHandshake(): void {
   previewSurfaceReady = true;
+  sendReloadPreviewStop();
   previewReadyChallenge = undefined;
   window.clearTimeout(previewFrameReadyCheckTimer);
   previewFrameReadyCheckTimer = 0;
@@ -6574,6 +6655,19 @@ async function transitionPreviewUiMode(
 }
 
 function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostMessage): void {
+  if (message.command === 'previewReloadStopAcknowledged') {
+    const wait = reloadPreviewWait;
+    if (!wait || !reloadPreparationActive || !previewSurfaceReady || message.surfaceEpoch !== previewSurfaceEpoch
+      || message.updatePreparationGeneration !== wait.generation || wait.generation !== updatePreparationGeneration
+      || message.lockId !== wait.lockId || previewAudioLockPurpose !== 'reload' || !wait.finish
+      || typeof message.stopped !== 'boolean' || performance.now() >= wait.deadline) return;
+    if (message.stopped && previewSurfaceEpoch) reloadPreviewProof = { surfaceEpoch: previewSurfaceEpoch,
+      updatePreparationGeneration: wait.generation, lockId: wait.lockId };
+    if (!message.stopped) wait.failure = 'stop';
+    logReloadPreviewStop(message.stopped ? 'success' : 'failure');
+    wait.finish(message.stopped);
+    return;
+  }
   if (message.type === 'surfaceReady') {
     handlePreviewSurfaceReady(message);
     return;
@@ -6773,7 +6867,7 @@ function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostM
     previewLeaseStateAcknowledged = { identity, attemptId, revision: Number(message.leaseRevision), leaseId,
       workspaceLockIds: [...workspaceLockIds] };
     if (leaseId) progressionAudioLease.acknowledgePreviewStopped(leaseId);
-    if (previewAudioLockId && workspaceLockIds.includes(previewAudioLockId)) {
+    if (previewAudioLockId && previewAudioLockPurpose !== 'reload' && workspaceLockIds.includes(previewAudioLockId)) {
       previewAudioLockAcknowledged = true;
       const waiter = previewAudioStopWaiters.get(previewAudioLockId);
       if (waiter && waiter.revision === Number(message.leaseRevision)) {
@@ -8272,7 +8366,11 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
     return fail('試聴を停止できませんでした。停止後に更新してください。', 'Inspector audio could not be stopped. Stop it before updating.');
   }
   const previewStopped = await requestPreviewAudioLock('reload');
-  if (!previewStopped) return fail('Preview の再生を停止できませんでした。停止後に更新してください。', 'Preview playback could not be stopped. Stop it before updating.');
+  if (!previewStopped) {
+    return reloadPreviewWait?.failure === 'stop'
+      ? fail('Preview の音声を停止できませんでした。更新を再試行してください。', 'Preview audio could not be stopped. Please retry the update.')
+      : fail('Preview が音声停止に応答しませんでした。更新を再試行してください。', 'Preview did not confirm the audio stop. Please retry the update.');
+  }
   check = validate(true, true);
   if (!check.ok) return fail(check.reason, check.reason);
   const flushContext: LogOperationContext = { correlationId: createCorrelationId(), operationNumber: updatePreparationGeneration };
@@ -8284,6 +8382,9 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
   getWorkspaceLogger().emit({ event: 'pwa.update.flush', level: logsFlushed ? 'INFO' : 'WARN', operation: 'logger.flush',
     outcome: logsFlushed ? 'success' : 'failure', ...(!logsFlushed ? { code: 'transaction-aborted' as const } : {}),
     durationMs: Math.min(3_600_000, Date.now() - flushStartedAt), ...flushContext });
+  if (!reloadPreviewStopped() && !await requestPreviewAudioLock('reload')) {
+    return fail('Preview の音声停止を確認できませんでした。更新を再試行してください。', 'Preview audio stop could not be confirmed. Please retry the update.');
+  }
   check = validate(true, true);
   if (!check.ok) return fail(check.reason, check.reason);
   return { ok: true };
@@ -8296,12 +8397,16 @@ async function reloadFailedPreviewSafely(): Promise<void> {
     showMessage(prepared.reason, 'error');
     return;
   }
+  const finalCheck = revalidateForActivation();
+  if (!finalCheck.ok) {
+    releaseReloadPreparation();
+    showMessage(finalCheck.reason, 'error');
+    return;
+  }
   window.location.reload();
 }
 
-pwaRuntime = registerPwa({
-  prepareForReload,
-  revalidateForActivation() {
+function revalidateForActivation() {
     const blocked = (ja: string, en: string) => ({ ok: false as const, reason: state.locale === 'ja' ? ja : en });
     if (runtimeDisposed) return blocked('ワークスペースが終了しています。', 'The workspace has been disposed.');
     if (!reloadPreparationActive || remoteAppDataRestoreInProgress || pageCacheSuspended) {
@@ -8323,11 +8428,15 @@ pwaRuntime = registerPwa({
     if (state.appDataSync !== 'idle' || state.appDataPending || appDataSyncTimer || deferredAppDataSync) {
       return blocked('Google Driveの設定同期が完了していません。同期完了後に再試行してください。', 'Google Drive application state is still pending.');
     }
-    if (active && (!previewAudioLockId || previewAudioLockPurpose !== 'reload' || !previewAudioLockAcknowledged)) {
+    if (!reloadPreviewStopped() || progressionAudioLease.activeLeaseId) {
       return blocked('Previewの再生停止を確認できませんでした。停止後に再試行してください。', 'Preview audio has not confirmed that it stopped.');
     }
     return { ok: true as const };
-  },
+}
+
+pwaRuntime = registerPwa({
+  prepareForReload,
+  revalidateForActivation,
   cancelPreparation: releaseReloadPreparation
 });
 unsubscribePwaRuntime = pwaRuntime.subscribe(() => publishWorkspaceSnapshot());

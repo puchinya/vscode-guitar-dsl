@@ -647,6 +647,161 @@ test('production PWA cancels update preparation until a remote appData restore c
   expect(await hasDraftSource(page, 'Keep this Drive draft after failed remote restore')).toBe(true);
 });
 
+for (const scenario of ['split-idle', 'score-idle', 'playing', 'paused', 'count-in', 'source', 'welcome', 'previous-score'] as const) {
+  test(`production PWA updates safely with Preview in ${scenario}`, async ({ page }) => {
+    await fetch('http://127.0.0.1:4179/__test/reset-update', { method: 'POST' });
+    await page.addInitScript((audioScenario: string) => {
+      const record = (kind: string) => {
+        if (window !== window.top || !sessionStorage.getItem('issue230-trace')) return;
+        const events = JSON.parse(sessionStorage.getItem('issue230-trace') || '[]') as string[];
+        events.push(kind);
+        sessionStorage.setItem('issue230-trace', JSON.stringify(events));
+      };
+      if (window !== window.top) {
+        const report = (kind: string) => window.parent.postMessage({ channel: 'issue230-audio', kind }, '*');
+        class Param {
+          value = 0;
+          cancelScheduledValues() {}
+          setValueAtTime(value: number) { this.value = value; }
+          linearRampToValueAtTime(value: number) { this.value = value; }
+        }
+        class Gain {
+          gain = new Param();
+          connect() {}
+          disconnect() {}
+        }
+        class Source {
+          buffer?: { duration: number };
+          frequency = new Param();
+          type = 'sine';
+          onended?: () => void;
+          connect() {}
+          disconnect() {}
+          start() { report('node-started'); }
+          stop() { this.onended?.(); }
+        }
+        class ObservedAudioContext {
+          state = 'running';
+          sampleRate = 48000;
+          destination = {};
+          private readonly started = performance.now();
+          get currentTime() { return audioScenario === 'count-in' ? 0 : (performance.now() - this.started) / 1000; }
+          constructor() { report('created'); }
+          createGain() { return new Gain(); }
+          createOscillator() { return new Source(); }
+          createBufferSource() { return new Source(); }
+          createBuffer(channels: number, length: number, sampleRate: number) {
+            const data = Array.from({ length: channels }, () => new Float32Array(length));
+            return { duration: length / sampleRate, sampleRate, length, numberOfChannels: channels,
+              getChannelData: (index: number) => data[index]! };
+          }
+          async resume() { this.state = 'running'; }
+          async suspend() { this.state = 'suspended'; }
+          async close() { this.state = 'closed'; report('closed'); }
+        }
+        Object.defineProperty(window, 'AudioContext', { configurable: true, value: ObservedAudioContext });
+        return;
+      }
+      if (sessionStorage.getItem('issue230-trace')) record('reload');
+      window.addEventListener('message', event => {
+        if (event.data?.channel === 'issue230-audio') record(event.data.kind);
+        if (event.data?.channel === 'guitardsl-preview' && event.data.message?.command === 'previewReloadStopAcknowledged') {
+          record(event.data.message.stopped ? 'stop-ack' : 'stop-failed');
+        }
+      });
+      const post = ServiceWorker.prototype.postMessage;
+      ServiceWorker.prototype.postMessage = function(...args: Parameters<ServiceWorker['postMessage']>) {
+        if ((args[0] as { type?: string } | undefined)?.type === 'SKIP_WAITING') record('activate');
+        return post.apply(this, args);
+      };
+    }, scenario);
+    try {
+      await page.goto('/');
+      await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+      await page.reload();
+      await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+      await page.evaluate(() => sessionStorage.setItem('issue230-trace', '[]'));
+      const source = 'title: Reload safety\n\n[Verse]\nAm | F | C | G | Am | F | C | G |\n';
+      const preview = page.frameLocator('#score-frame');
+      const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+      if (scenario !== 'welcome') {
+        const created = page.waitForEvent('dialog').then(dialog => dialog.accept('Reload safety.guitardsl'));
+        await page.locator('#new-score').click();
+        await created;
+        await editor.fill(source);
+        await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+        await expect(preview.locator('.spread-sheet')).toContainText('Reload safety');
+        await expect(preview.locator('body')).toHaveAttribute('data-preview-interactions-ready', 'true');
+        await expect(preview.locator('#btn-play')).toBeEnabled();
+        if (scenario === 'score-idle') await page.getByRole('button', { name: 'Score view', exact: true }).click();
+        if (scenario === 'count-in') {
+          const practice = preview.locator('[data-preview-ui-mode="practice"]');
+          if (await practice.isVisible()) await practice.click();
+          else await preview.locator('#preview-mode-select').selectOption('practice');
+          await expect(preview.locator('body')).toHaveAttribute('data-preview-ui-mode', 'practice');
+          await preview.locator('#playback-options-toggle').click();
+          await preview.locator('#count-in-toggle').check();
+          await preview.locator('#playback-options-toggle').click();
+        }
+        if (['playing', 'paused', 'count-in'].includes(scenario)) {
+          await preview.locator('#btn-play').click();
+          const trace = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('issue230-trace') || '[]') as string[]);
+          await expect(preview.locator('[data-playback-transport]'), `Audio trace: ${JSON.stringify(await trace())}`)
+            .toHaveAttribute('data-playback-transport', scenario === 'count-in' ? 'counting-in' : 'playing');
+          await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('issue230-trace') || '[]') as string[]))
+            .toContain('created');
+          await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('issue230-trace') || '[]') as string[]))
+            .toContain('node-started');
+          if (scenario === 'paused') {
+            await preview.locator('#btn-pause').click();
+            await expect(preview.locator('[data-playback-transport]')).toHaveAttribute('data-playback-transport', 'paused');
+          }
+        }
+        if (scenario === 'source' || scenario === 'previous-score') {
+          await page.getByRole('button', { name: 'Source view', exact: true }).click();
+          if (scenario === 'previous-score') {
+            const second = page.waitForEvent('dialog').then(dialog => dialog.accept('Hidden score.guitardsl'));
+            await page.locator('#new-score').click();
+            await second;
+            await editor.fill(source.replace('Reload safety', 'Hidden score'));
+            await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+          }
+        }
+      }
+      await page.evaluate(async () => {
+        await fetch('/__test/enable-update', { method: 'POST' });
+        await (await navigator.serviceWorker.ready).update();
+      });
+      await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeVisible();
+      const navigation = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
+      if (scenario === 'count-in') {
+        await expect(preview.locator('[data-playback-transport]')).toHaveAttribute('data-playback-transport', 'counting-in');
+      }
+      await page.getByRole('button', { name: 'Update', exact: true }).click();
+      await navigation;
+      const trace = await page.evaluate(() => JSON.parse(sessionStorage.getItem('issue230-trace') || '[]') as string[]);
+      expect(trace.filter(item => item === 'stop-ack')).toHaveLength(1);
+      expect(trace.filter(item => item === 'activate')).toHaveLength(1);
+      expect(trace.filter(item => item === 'reload')).toHaveLength(1);
+      expect(trace.indexOf('stop-ack')).toBeLessThan(trace.indexOf('activate'));
+      if (['playing', 'paused', 'count-in'].includes(scenario)) {
+        expect(trace.indexOf('closed')).toBeGreaterThan(trace.indexOf('created'));
+        expect(trace.indexOf('closed')).toBeLessThan(trace.indexOf('stop-ack'));
+      }
+      if (scenario !== 'welcome') {
+        await expect(page.locator('.cm-content')).toContainText('Reload safety');
+        if (scenario !== 'source' && scenario !== 'previous-score') {
+          await expect(page.frameLocator('#score-frame').locator('[data-playback-transport]'))
+            .toHaveAttribute('data-playback-transport', 'stopped');
+        }
+        expect(trace.slice(trace.indexOf('reload') + 1)).not.toContain('created');
+      }
+    } finally {
+      await fetch('http://127.0.0.1:4179/__test/reset-update', { method: 'POST' });
+    }
+  });
+}
+
 test('production PWA cold-starts offline from the same persistent browser profile', async () => {
   await fetch('http://127.0.0.1:4179/__test/reset-update', { method: 'POST' });
   const userDataDir = await mkdtemp(join(tmpdir(), 'guitardsl-pwa-profile-'));

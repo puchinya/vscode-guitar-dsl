@@ -42,6 +42,9 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
     let leaseStateSequence = 0;
     let leaseStateRevision = -1;
     let leaseStateFingerprint = '';
+    let reloadRequest;
+    let reloadStop;
+    let reloadGeneration = -1;
     const send = message => {
       if (message && message.type === 'snapshotApplied' && message.surface === 'preview'
         && message.surfaceEpoch === currentSurfaceEpoch && message.attemptId === currentSnapshot?.attemptId) {
@@ -101,6 +104,9 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
       }
       if (root === mountedRoot && root.isConnected) return false;
       surfaceHandle?.dispose();
+      reloadRequest = undefined;
+      reloadStop = undefined;
+      reloadGeneration = -1;
       mountedRoot = root;
       surfaceHandle = window.GuitarDslUI.mountSurface(root, 'preview', port);
       return true;
@@ -123,9 +129,36 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
       if (event.source !== window.parent) return;
       const envelope = event.data;
       if (!envelope || envelope.channel !== 'guitardsl-preview-host') return;
-      if (mount()) return;
+      mount();
       const message = envelope.message ?? (typeof envelope.command === 'string' ? envelope : undefined);
       if (!message || typeof message !== 'object') return;
+      if (message.command === 'previewReloadStop' || message.command === 'previewReloadRelease') {
+        const { surfaceEpoch, updatePreparationGeneration, lockId } = message;
+        if (!surfaceHandle || surfaceEpoch !== surfaceHandle.surfaceEpoch
+          || !Number.isSafeInteger(updatePreparationGeneration) || updatePreparationGeneration < 0
+          || typeof lockId !== 'string' || !lockId) return;
+        const matches = reloadRequest && reloadRequest.surfaceEpoch === surfaceEpoch
+          && reloadRequest.updatePreparationGeneration === updatePreparationGeneration && reloadRequest.lockId === lockId;
+        if (message.command === 'previewReloadRelease') {
+          if (matches) {
+            surfaceHandle.releaseReloadLock(lockId);
+            reloadRequest = undefined;
+            reloadStop = undefined;
+          }
+          return;
+        }
+        if (!matches) {
+          if (reloadRequest || updatePreparationGeneration <= reloadGeneration) return;
+          reloadGeneration = updatePreparationGeneration;
+          reloadRequest = { surfaceEpoch, updatePreparationGeneration, lockId };
+          reloadStop = surfaceHandle.setReloadLock(lockId).catch(() => false);
+        }
+        const request = reloadRequest;
+        void reloadStop.then(stopped => {
+          if (reloadRequest === request) send({ command: 'previewReloadStopAcknowledged', ...request, stopped });
+        });
+        return;
+      }
       if (message.command === 'synthWasmBytes' && (message.bytes instanceof ArrayBuffer || ArrayBuffer.isView(message.bytes))) {
         const view = message.bytes instanceof ArrayBuffer
           ? new Uint8Array(message.bytes)
