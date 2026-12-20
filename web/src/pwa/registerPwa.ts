@@ -1,9 +1,9 @@
 import { registerSW } from 'virtual:pwa-register';
 
 export interface ReloadPreparation {
-  prepareForReload(): Promise<{ ok: true } | { ok: false; reason: string }>;
-  revalidateForActivation(): { ok: true } | { ok: false; reason: string };
-  cancelPreparation(): void;
+  prepareForReload(attempt: object): Promise<{ ok: true } | { ok: false; reason: string }>;
+  revalidateForActivation(attempt: object): { ok: true } | { ok: false; reason: string };
+  cancelPreparation(attempt: object): void;
 }
 
 export interface PwaUpdateSnapshot {
@@ -19,6 +19,7 @@ export interface PwaRuntime {
   subscribe(callback: (snapshot: Readonly<PwaUpdateSnapshot>) => void): () => void;
   applyUpdate(): Promise<void>;
   dismissUpdate(): void;
+  cancelPreparation(): void;
   dispose(): void;
 }
 
@@ -33,6 +34,7 @@ const INITIAL_SNAPSHOT: Readonly<PwaUpdateSnapshot> = Object.freeze({
 export function registerPwa(preparation: ReloadPreparation): PwaRuntime {
   let current: Readonly<PwaUpdateSnapshot> = { ...INITIAL_SNAPSHOT };
   let disposed = false;
+  let activeAttempt: object | undefined;
   let updateCheckTimer: number | undefined;
   const listeners = new Set<(snapshot: Readonly<PwaUpdateSnapshot>) => void>();
   const updateWindow = () => { if (!disposed) publish({ ...current, online: navigator.onLine }); };
@@ -42,6 +44,13 @@ export function registerPwa(preparation: ReloadPreparation): PwaRuntime {
     if (disposed) return;
     current = Object.freeze(next);
     for (const listener of listeners) listener(current);
+  };
+  const cancelPreparation = (): void => {
+    if (!activeAttempt) return;
+    const attempt = activeAttempt;
+    activeAttempt = undefined;
+    preparation.cancelPreparation(attempt);
+    publish({ ...current, updating: false });
   };
 
   if (import.meta.env.PROD) {
@@ -76,24 +85,27 @@ export function registerPwa(preparation: ReloadPreparation): PwaRuntime {
     async applyUpdate() {
       if (disposed) return;
       if (!current.updateAvailable || !updateServiceWorker || current.updating) return;
+      const attempt = {};
+      activeAttempt = attempt;
       publish({ ...current, updating: true, blockedReason: undefined });
       try {
-        const prepared = await preparation.prepareForReload();
-        if (disposed) return;
+        const prepared = await preparation.prepareForReload(attempt);
+        if (disposed || activeAttempt !== attempt) return;
         if (!prepared.ok) {
-          preparation.cancelPreparation();
+          cancelPreparation();
           publish({ ...current, updating: false, blockedReason: prepared.reason });
           return;
         }
-        const finalCheck = preparation.revalidateForActivation();
+        const finalCheck = preparation.revalidateForActivation(attempt);
         if (!finalCheck.ok) {
-          preparation.cancelPreparation();
+          cancelPreparation();
           publish({ ...current, updating: false, blockedReason: finalCheck.reason });
           return;
         }
         await updateServiceWorker(true);
       } catch (error) {
-        preparation.cancelPreparation();
+        if (disposed || activeAttempt !== attempt) return;
+        cancelPreparation();
         publish({
           ...current,
           updating: false,
@@ -101,14 +113,15 @@ export function registerPwa(preparation: ReloadPreparation): PwaRuntime {
         });
       }
     },
+    cancelPreparation,
     dismissUpdate() {
       if (disposed) return;
       publish({ ...current, updateAvailable: false, blockedReason: undefined });
     },
     dispose() {
       if (disposed) return;
+      cancelPreparation();
       disposed = true;
-      preparation.cancelPreparation();
       if (updateCheckTimer !== undefined) window.clearInterval(updateCheckTimer);
       window.removeEventListener('online', updateWindow);
       window.removeEventListener('offline', updateWindow);

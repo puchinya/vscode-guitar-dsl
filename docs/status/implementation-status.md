@@ -689,3 +689,5 @@
 - 検証は `npm ci`、compile、unit 1,225 件、Web build/typecheck/unit、Help/AI/Learning/文書検査、VSIX prepublish/list が成功。Production PWA 12 件、Chromium/WebKit 468 件成功、6 件スキップ。Safari 26.6.2 スモークは再実行で成功した。
 - `npm test` の VS Code 全 E2E は 150 件成功、7 件 pending、Issue #217 の Chord Editor Webview 評価で 1 件失敗。該当テストの単独診断は成功した。全体テスト成功は未確認。
 - 実機のインストール済み Chrome / Safari / iOS PWA とスピーカー出力は未確認。旧配布版からの最初の更新には旧版の更新処理が使われるため、旧版の問題は新版から遡及修正できない。
+- PR #231 のレビュー A1–A4 に対応。更新中の描画監視を停止し、取消時に最新の保留描画を新しい試行で再送する。既存の描画失敗は保持する。更新準備の所有権を試行ごとに管理し、BFCache と破棄時に無効化する。新 surface 候補の通知時点で旧停止証明を失効させ、現 surface の challenge と停止 ACK を要求する。
+- 本番 PWA E2E 15 件成功。Source 表示を保存して再起動後に楽譜を作成する経路、停止 ACK を期限まで破棄した後の無編集復旧と再試行、BFCache 中断と旧 ACK、復元後の下書き・controller・自動再生の有無を検証した。Chromium / WebKit の競合 E2E 8 件成功。各不一致 ACK の runtime 到達、新 surface の停止 ACK、遅延処理と破棄、復帰処理中の再 pagehide を検証した。

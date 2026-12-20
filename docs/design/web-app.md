@@ -133,6 +133,10 @@ Shared UI surfaces consume typed snapshots through props and composables, emit t
 
 ### PWA assets and safe update lifecycle
 
+- Each preparation owns its asynchronous continuations and cancellation. BFCache suspension and disposal invalidate ownership before releasing the gate. A continuation from an earlier attempt cannot release or activate a later one.
+- Preview delivery watchdogs pause during preparation. When preparation is cancelled, unfinished delivery is reconciled with the latest desired update and a fresh attempt starts. An existing genuine render failure remains visible.
+- A newly announced Preview surface immediately invalidates the old stop proof. The parent completes the bounded surface challenge and obtains a stop acknowledgement from the confirmed surface before activation.
+
 - Vite uses `base: '/'` and `vite-plugin-pwa` 2.x with Workbox `generateSW` and `registerType: 'prompt'`. The manifest uses root `id`, `start_url`, and `scope`, `display: 'standalone'`, GuitarDSL names/colors, and generated 192 px, 512 px, maskable 512 px, and Apple touch icons derived from the existing sidebar SVG. Development-server runs do not register a service worker.
 - The generated service worker precaches only same-origin production build output, including HTML, eager and lazy JavaScript/CSS, SVG assets, PWA icons, and the PDF font files. `navigateFallback` targets `/index.html`, `maximumFileSizeToCacheInBytes` is 8 MiB, `runtimeCaching` is empty, and `skipWaiting` / `clientsClaim` are false. Precache size and included assets are recorded during release verification.
 - The service worker never intercepts Google Identity Services, Google Picker, OAuth, Drive/API, or other external requests. It does not cache authorization data, GuitarDSL source, IndexedDB content, PDF Blobs, or API responses. Local document durability stays exclusively in IndexedDB; an offline Drive draft remains local and visibly unsynchronized.

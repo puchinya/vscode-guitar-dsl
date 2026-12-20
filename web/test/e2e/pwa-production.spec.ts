@@ -647,7 +647,125 @@ test('production PWA cancels update preparation until a remote appData restore c
   expect(await hasDraftSource(page, 'Keep this Drive draft after failed remote restore')).toBe(true);
 });
 
-for (const scenario of ['split-idle', 'score-idle', 'playing', 'paused', 'count-in', 'source', 'welcome', 'previous-score'] as const) {
+test('a timed-out reload resumes the latest Preview without another edit and can retry', async ({ page }) => {
+  test.setTimeout(60_000);
+  await fetch('http://127.0.0.1:4179/__test/reset-update', { method: 'POST' });
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const target = window as any;
+    target.__issue230Drop = { lease: false, stop: false, leases: 0, stops: 0 };
+    window.addEventListener('message', event => {
+      if (event.source !== document.querySelector<HTMLIFrameElement>('#score-frame')?.contentWindow
+        || event.data?.channel !== 'guitardsl-preview') return;
+      const gate = target.__issue230Drop;
+      if (gate.lease && event.data.message?.command === 'progressionAudioLeaseStateAcknowledged') {
+        gate.leases++; event.stopImmediatePropagation();
+      } else if (gate.stop && event.data.message?.command === 'previewReloadStopAcknowledged') {
+        gate.stops++; event.stopImmediatePropagation();
+      }
+    }, true);
+  });
+  try {
+    await page.goto('/');
+    await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+    const preview = page.frameLocator('#score-frame');
+    await expect(preview.locator('body')).toHaveAttribute('data-preview-interactions-ready', 'true');
+    await page.evaluate(() => {
+      const target = window as any;
+      target.__issue230OldController = navigator.serviceWorker.controller;
+      target.__issue230Drop.lease = true;
+      target.__issue230Drop.stop = true;
+    });
+    await page.getByRole('textbox', { name: 'GuitarDSL source editor' })
+      .fill('title: Recover without editing\n\n[Verse]\nC | G | Am | F |\n');
+    await expect.poll(() => page.evaluate(() => (window as any).__issue230Drop.leases)).toBeGreaterThan(0);
+    await page.evaluate(async () => {
+      await fetch('/__test/enable-update', { method: 'POST' });
+      await (await navigator.serviceWorker.ready).update();
+    });
+    await page.getByRole('button', { name: 'Update', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).__issue230Drop.stops)).toBeGreaterThan(0);
+    await expect(page.locator('.pwa-update-blocked')).toContainText('did not confirm', { timeout: 10_000 });
+    expect(await page.evaluate(async () => ({
+      sameController: navigator.serviceWorker.controller === (window as any).__issue230OldController,
+      waiting: (await navigator.serviceWorker.ready).waiting?.state
+    }))).toEqual({ sameController: true, waiting: 'installed' });
+    await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
+    await page.evaluate(() => { const gate = (window as any).__issue230Drop; gate.lease = false; gate.stop = false; });
+    await expect(preview.locator('.spread-sheet')).toContainText('Recover without editing');
+    await expect(preview.locator('body')).toHaveAttribute('data-preview-interactions-ready', 'true');
+    const navigation = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Update', exact: true }).click();
+    await navigation;
+    await expect(page.locator('.cm-content')).toContainText('Recover without editing');
+  } finally {
+    await fetch('http://127.0.0.1:4179/__test/reset-update', { method: 'POST' });
+  }
+});
+
+test('a BFCache-interrupted PWA update cannot activate or cancel a newer attempt', async ({ page }) => {
+  test.setTimeout(60_000);
+  await fetch('http://127.0.0.1:4179/__test/reset-update', { method: 'POST' });
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const target = window as any;
+    target.__issue230Stops = [];
+    target.__issue230Hold = true;
+    target.__issue230Activations = 0;
+    const post = ServiceWorker.prototype.postMessage;
+    ServiceWorker.prototype.postMessage = function(...args: Parameters<ServiceWorker['postMessage']>) {
+      if ((args[0] as { type?: string })?.type === 'SKIP_WAITING') target.__issue230Activations++;
+      return post.apply(this, args);
+    };
+    window.addEventListener('message', event => {
+      if (target.__issue230Hold && event.source === document.querySelector<HTMLIFrameElement>('#score-frame')?.contentWindow
+        && event.data?.channel === 'guitardsl-preview' && event.data.message?.command === 'previewReloadStopAcknowledged') {
+        target.__issue230Stops.push(event.data);
+        event.stopImmediatePropagation();
+      }
+    }, true);
+  });
+  try {
+    await page.goto('/');
+    await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await page.getByRole('tab', { name: 'Untitled.guitardsl', exact: true }).click();
+    await expect(page.frameLocator('#score-frame').locator('body')).toHaveAttribute('data-preview-interactions-ready', 'true');
+    await page.evaluate(async () => {
+      await fetch('/__test/enable-update', { method: 'POST' });
+      await (await navigator.serviceWorker.ready).update();
+    });
+    await page.getByRole('button', { name: 'Update', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).__issue230Stops.length)).toBeGreaterThan(0);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
+    await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
+    const oldCount = await page.evaluate(() => (window as any).__issue230Stops.length as number);
+    await page.getByRole('button', { name: 'Update', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).__issue230Stops.length)).toBeGreaterThan(oldCount);
+    const stops = await page.evaluate(() => {
+      const target = window as any;
+      target.__issue230Hold = false;
+      return target.__issue230Stops as Array<{ channel: string; message: Record<string, unknown> }>;
+    });
+    await page.frameLocator('#score-frame').locator('body').evaluate((_body, message) => window.parent.postMessage(message, '*'), stops[0]);
+    await expect(page.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+    expect(await page.evaluate(() => (window as any).__issue230Activations)).toBe(0);
+    const navigation = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
+    await page.frameLocator('#score-frame').locator('body').evaluate((_body, message) => window.parent.postMessage(message, '*'), stops.at(-1));
+    await navigation;
+    await expect(page.getByRole('main', { name: 'GuitarDSL' })).toBeVisible();
+  } finally {
+    await fetch('http://127.0.0.1:4179/__test/reset-update', { method: 'POST' });
+  }
+});
+
+for (const scenario of ['split-idle', 'score-idle', 'playing', 'paused', 'count-in', 'source', 'source-unmounted', 'welcome', 'previous-score'] as const) {
   test(`production PWA updates safely with Preview in ${scenario}`, async ({ page }) => {
     await fetch('http://127.0.0.1:4179/__test/reset-update', { method: 'POST' });
     await page.addInitScript((audioScenario: string) => {
@@ -709,6 +827,7 @@ for (const scenario of ['split-idle', 'score-idle', 'playing', 'paused', 'count-
           record(event.data.message.stopped ? 'stop-ack' : 'stop-failed');
         }
       });
+      navigator.serviceWorker.addEventListener('controllerchange', () => record('controller-changed'));
       const post = ServiceWorker.prototype.postMessage;
       ServiceWorker.prototype.postMessage = function(...args: Parameters<ServiceWorker['postMessage']>) {
         if ((args[0] as { type?: string } | undefined)?.type === 'SKIP_WAITING') record('activate');
@@ -757,14 +876,23 @@ for (const scenario of ['split-idle', 'score-idle', 'playing', 'paused', 'count-
             await expect(preview.locator('[data-playback-transport]')).toHaveAttribute('data-playback-transport', 'paused');
           }
         }
-        if (scenario === 'source' || scenario === 'previous-score') {
+        if (scenario === 'source' || scenario === 'source-unmounted' || scenario === 'previous-score') {
           await page.getByRole('button', { name: 'Source view', exact: true }).click();
-          if (scenario === 'previous-score') {
+          if (scenario === 'source-unmounted') {
+            await expect.poll(async () => (await readSettingsValue(page, 'web-layout-v1') as { viewMode?: string } | undefined)?.viewMode).toBe('source');
+            await page.reload();
+            await expect(page.locator('.cm-content')).toContainText('Reload safety');
+            await page.evaluate(() => sessionStorage.setItem('issue230-trace', '[]'));
+          }
+          if (scenario === 'previous-score' || scenario === 'source-unmounted') {
             const second = page.waitForEvent('dialog').then(dialog => dialog.accept('Hidden score.guitardsl'));
             await page.locator('#new-score').click();
             await second;
             await editor.fill(source.replace('Reload safety', 'Hidden score'));
             await expect(page.locator('#saved-state')).toHaveText('Local draft saved');
+          }
+          if (scenario === 'source-unmounted') {
+            await expect(preview.locator('body')).not.toHaveAttribute('data-preview-document-uri', /^local:/);
           }
         }
       }
@@ -779,23 +907,33 @@ for (const scenario of ['split-idle', 'score-idle', 'playing', 'paused', 'count-
       }
       await page.getByRole('button', { name: 'Update', exact: true }).click();
       await navigation;
+      await expect.poll(() => page.evaluate(async () => {
+        const registration = await navigator.serviceWorker.ready;
+        return navigator.serviceWorker.controller === registration.active && navigator.serviceWorker.controller?.state === 'activated';
+      })).toBe(true);
+      if (scenario !== 'welcome') {
+        await expect(page.locator('.cm-content')).toContainText(scenario === 'previous-score' || scenario === 'source-unmounted' ? 'Hidden score' : 'Reload safety');
+        expect(await hasDraftSource(page, 'Reload safety')).toBe(true);
+        if (scenario === 'previous-score' || scenario === 'source-unmounted') {
+          expect(await hasDraftSource(page, 'Hidden score')).toBe(true);
+          await expect(page.locator('#open-tabs [role="tab"]').filter({ hasText: 'Reload safety.guitardsl' })).toBeVisible();
+        }
+        if (scenario !== 'source' && scenario !== 'source-unmounted' && scenario !== 'previous-score') {
+          await expect(page.frameLocator('#score-frame').locator('[data-playback-transport]'))
+            .toHaveAttribute('data-playback-transport', 'stopped');
+        }
+      }
       const trace = await page.evaluate(() => JSON.parse(sessionStorage.getItem('issue230-trace') || '[]') as string[]);
       expect(trace.filter(item => item === 'stop-ack')).toHaveLength(1);
       expect(trace.filter(item => item === 'activate')).toHaveLength(1);
       expect(trace.filter(item => item === 'reload')).toHaveLength(1);
+      expect(trace).toContain('controller-changed');
       expect(trace.indexOf('stop-ack')).toBeLessThan(trace.indexOf('activate'));
       if (['playing', 'paused', 'count-in'].includes(scenario)) {
         expect(trace.indexOf('closed')).toBeGreaterThan(trace.indexOf('created'));
         expect(trace.indexOf('closed')).toBeLessThan(trace.indexOf('stop-ack'));
       }
-      if (scenario !== 'welcome') {
-        await expect(page.locator('.cm-content')).toContainText('Reload safety');
-        if (scenario !== 'source' && scenario !== 'previous-score') {
-          await expect(page.frameLocator('#score-frame').locator('[data-playback-transport]'))
-            .toHaveAttribute('data-playback-transport', 'stopped');
-        }
-        expect(trace.slice(trace.indexOf('reload') + 1)).not.toContain('created');
-      }
+      expect(trace.slice(trace.indexOf('reload') + 1)).not.toContain('created');
     } finally {
       await fetch('http://127.0.0.1:4179/__test/reset-update', { method: 'POST' });
     }

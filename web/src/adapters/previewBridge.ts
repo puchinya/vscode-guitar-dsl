@@ -132,6 +132,11 @@ export function createWebPreviewBootstrapHtml(nonce: string): string {
       mount();
       const message = envelope.message ?? (typeof envelope.command === 'string' ? envelope : undefined);
       if (!message || typeof message !== 'object') return;
+      if (message.type === 'requestReady' && message.surface === 'preview' && !message.surfaceEpoch
+        && typeof message.challenge === 'string' && message.challenge && surfaceHandle) {
+        send({ type: 'surfaceReady', surface: 'preview', surfaceEpoch: surfaceHandle.surfaceEpoch, challenge: message.challenge });
+        return;
+      }
       if (message.command === 'previewReloadStop' || message.command === 'previewReloadRelease') {
         const { surfaceEpoch, updatePreparationGeneration, lockId } = message;
         if (!surfaceHandle || surfaceEpoch !== surfaceHandle.surfaceEpoch

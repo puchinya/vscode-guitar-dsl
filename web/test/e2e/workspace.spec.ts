@@ -4114,18 +4114,33 @@ async function releasePreviewMessage(page: Page): Promise<void> {
   }, held);
 }
 
-type ReloadMessageGate = { command?: string; messages: Array<{ channel: string; message: Record<string, unknown> }> };
+type ReloadMessageGate = { command?: string; allowMismatched?: boolean; observed: number;
+  holdSurfaceChallenge?: boolean; heldSurface?: Record<string, unknown>;
+  messages: Array<{ channel: string; message: Record<string, unknown> }> };
 type ReloadTestWindow = Window & { __issue230Gate?: ReloadMessageGate; __issue230Result?: unknown };
 
 async function installReloadMessageGate(page: Page): Promise<void> {
   await page.addInitScript(() => {
     if (window !== window.top) return;
     const target = window as ReloadTestWindow;
-    const gate: ReloadMessageGate = { messages: [] };
+    const gate: ReloadMessageGate = { messages: [], observed: 0 };
     target.__issue230Gate = gate;
+    (window as Window & { __guitarDslObserveReloadStop?: (message: unknown) => void })
+      .__guitarDslObserveReloadStop = message => {
+        if ((message as { issue230Injected?: boolean }).issue230Injected) gate.observed++;
+      };
     window.addEventListener('message', event => {
-      if (!gate.command || event.source !== document.querySelector<HTMLIFrameElement>('#score-frame')?.contentWindow
-        || event.data?.channel !== 'guitardsl-preview' || event.data.message?.command !== gate.command) return;
+      if (event.source !== document.querySelector<HTMLIFrameElement>('#score-frame')?.contentWindow
+        || event.data?.channel !== 'guitardsl-preview') return;
+      if (gate.holdSurfaceChallenge && event.data.message?.type === 'surfaceReady' && event.data.message.challenge) {
+        gate.heldSurface = event.data.message;
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (!gate.command || event.data.message?.command !== gate.command) return;
+      const expected = gate.messages[0]?.message;
+      if (gate.allowMismatched && expected && ['surfaceEpoch', 'lockId', 'updatePreparationGeneration']
+        .some(key => event.data.message[key] !== expected[key])) return;
       gate.messages.push(event.data);
       event.stopImmediatePropagation();
     }, true);
@@ -4151,13 +4166,15 @@ test('reload stop is independent of an invalidated document lease and rejects st
       workspaceRuntimeController.prepareForReload()).then(result => { target.__issue230Result = result; });
   });
   await expect.poll(() => page.evaluate(() => (window as ReloadTestWindow).__issue230Gate!.messages.length)).toBeGreaterThan(0);
-  await page.frameLocator('#score-frame').locator('body').evaluate(() => {
-    window.parent.postMessage({ channel: 'guitardsl-preview', message: {
-      command: 'previewReloadStopAcknowledged', surfaceEpoch: 'stale', updatePreparationGeneration: -1,
-      lockId: 'stale', stopped: true
-    } }, '*');
-  });
-  expect(await page.evaluate(() => (window as Window & { __issue230Result?: unknown }).__issue230Result)).toBeUndefined();
+  await page.evaluate(() => { (window as ReloadTestWindow).__issue230Gate!.allowMismatched = true; });
+  const expected = await page.evaluate(() => (window as ReloadTestWindow).__issue230Gate!.messages[0]!.message);
+  for (const [index, change] of [{ surfaceEpoch: 'stale' }, { lockId: 'stale' }, { updatePreparationGeneration: -1 }].entries()) {
+    await page.frameLocator('#score-frame').locator('body').evaluate((_body, message) => {
+      window.parent.postMessage({ channel: 'guitardsl-preview', message }, '*');
+    }, { ...expected, ...change, issue230Injected: true });
+    await expect.poll(() => page.evaluate(() => (window as ReloadTestWindow).__issue230Gate!.observed)).toBe(index + 1);
+    expect(await page.evaluate(() => (window as ReloadTestWindow).__issue230Result)).toBeUndefined();
+  }
   const held = await page.evaluate(() => {
     const gate = (window as ReloadTestWindow).__issue230Gate!;
     gate.command = undefined;
@@ -4197,6 +4214,105 @@ test('a failed reload stop releases the workspace and permits a new attempt', as
     return workspaceRuntimeController.prepareForReload();
   });
   expect(retry).toMatchObject({ ok: true });
+});
+
+test('a new surface candidate invalidates the old reload proof until its challenge and stop complete', async ({ page }) => {
+  await installReloadMessageGate(page);
+  await page.goto('/');
+  await waitForInitialPreviewToSettle(page);
+  await page.evaluate(async () => {
+    const { getWorkspaceLogger } = await import('/src/logging/workspaceLogger.ts');
+    const { prepareForReload, revalidateForActivation } = await import('/src/workspaceRuntime.ts');
+    const target = window as any;
+    const logger = getWorkspaceLogger();
+    const flush = logger.flush.bind(logger);
+    logger.flush = async (...args: Parameters<typeof flush>) => {
+      target.__issue230FlushHeld = true;
+      await new Promise<void>(resolve => { target.__issue230ReleaseFlush = resolve; });
+      logger.flush = flush;
+      return flush(...args);
+    };
+    const attempt = {};
+    target.__issue230Attempt = attempt;
+    target.__issue230Validate = () => revalidateForActivation(attempt);
+    void prepareForReload(attempt).then(result => { target.__issue230Result = result; });
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).__issue230FlushHeld)).toBe(true);
+  expect(await page.evaluate(() => (window as any).__issue230Validate())).toMatchObject({ ok: true });
+  await page.evaluate(() => { (window as ReloadTestWindow).__issue230Gate!.holdSurfaceChallenge = true; });
+  await page.frameLocator('#score-frame').locator('body').evaluate(body => {
+    const root = body.querySelector('#preview-root')!;
+    root.replaceWith(root.cloneNode(false));
+  });
+  await page.evaluate(() => {
+    const frame = document.querySelector<HTMLIFrameElement>('#score-frame')!;
+    frame.contentWindow!.postMessage({ channel: 'guitardsl-preview-host', message: { type: 'requestReady',
+      surface: 'preview', challenge: 'discover-new-root' } }, '*');
+  });
+  await expect.poll(() => page.evaluate(() => Boolean((window as ReloadTestWindow).__issue230Gate!.heldSurface))).toBe(true);
+  expect(await page.evaluate(() => (window as any).__issue230Validate())).toMatchObject({ ok: false });
+  await page.evaluate(() => { (window as any).__issue230ReleaseFlush(); });
+  expect(await page.evaluate(() => (window as any).__issue230Result)).toBeUndefined();
+  const challenge = await page.evaluate(() => {
+    const gate = (window as ReloadTestWindow).__issue230Gate!;
+    gate.holdSurfaceChallenge = false;
+    gate.command = 'previewReloadStopAcknowledged';
+    return gate.heldSurface;
+  });
+  await page.frameLocator('#score-frame').locator('body').evaluate((_body, message) => {
+    window.parent.postMessage({ channel: 'guitardsl-preview', message }, '*');
+  }, challenge);
+  await expect.poll(() => page.evaluate(() => (window as ReloadTestWindow).__issue230Gate!.messages.length)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => (window as any).__issue230Validate())).toMatchObject({ ok: false });
+  const stop = await page.evaluate(() => {
+    const gate = (window as ReloadTestWindow).__issue230Gate!;
+    gate.command = undefined;
+    return gate.messages[0]!;
+  });
+  await page.frameLocator('#score-frame').locator('body').evaluate((_body, message) => window.parent.postMessage(message, '*'), stop);
+  await expect.poll(() => page.evaluate(() => (window as any).__issue230Result)).toMatchObject({ ok: true });
+  expect(await page.evaluate(() => (window as any).__issue230Validate())).toMatchObject({ ok: true });
+});
+
+test('BFCache cancellation and disposal cannot let an old reload attempt release a newer one', async ({ page }) => {
+  await installReloadMessageGate(page);
+  await page.goto('/');
+  await waitForInitialPreviewToSettle(page);
+  await page.evaluate(async () => {
+    const { getWorkspaceLogger } = await import('/src/logging/workspaceLogger.ts');
+    const { prepareForReload } = await import('/src/workspaceRuntime.ts');
+    const target = window as any;
+    const logger = getWorkspaceLogger();
+    const flush = logger.flush.bind(logger);
+    logger.flush = async (...args: Parameters<typeof flush>) => {
+      target.__issue230FlushHeld = true;
+      await new Promise<void>(resolve => { target.__issue230ReleaseFlush = resolve; });
+      logger.flush = flush;
+      return flush(...args);
+    };
+    void prepareForReload({}).then(result => { target.__issue230Old = result; });
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).__issue230FlushHeld)).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', true);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
+  await page.evaluate(async () => {
+    (window as ReloadTestWindow).__issue230Gate!.command = 'previewReloadStopAcknowledged';
+    const { prepareForReload } = await import('/src/workspaceRuntime.ts');
+    void prepareForReload({}).then(result => { (window as any).__issue230New = result; });
+  });
+  await expect.poll(() => page.evaluate(() => Boolean((window as ReloadTestWindow).__issue230Gate!.messages.length
+    || (window as any).__issue230New))).toBe(true);
+  expect(await page.evaluate(() => (window as any).__issue230New)).toBeUndefined();
+  await page.evaluate(() => { (window as any).__issue230ReleaseFlush(); });
+  await expect.poll(() => page.evaluate(() => (window as any).__issue230Old)).toMatchObject({ ok: false });
+  await expect(page.locator('.app-shell')).toHaveJSProperty('inert', true);
+  await page.evaluate(async () => {
+    const { workspaceRuntimeController } = await import('/src/workspaceRuntime.ts');
+    workspaceRuntimeController.dispose();
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).__issue230New)).toMatchObject({ ok: false });
 });
 
 async function gateDraftWritesOnDemand(page: Page): Promise<void> {

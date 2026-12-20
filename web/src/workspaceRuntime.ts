@@ -310,9 +310,10 @@ const runtimeListenerOptions: AddEventListenerOptions = { signal: runtimeLifecyc
 let runtimeDisposed = false;
 let workspaceInitializing = true;
 let reloadPreparationActive = false;
+let reloadPreparationOwner: object | undefined;
 let reloadBaselineMatches: (() => boolean) | undefined;
 let remoteAppDataRestoreInProgress = false;
-let reloadPreparationRemoteRestoreOutcome: 'restored' | 'failed' | undefined;
+const reloadRemoteRestoreOutcomes = new WeakMap<object, 'restored' | 'failed'>();
 let pageCacheSuspended = false;
 let pageCacheBaseline: { activeKey: string | null; identity: DocumentIdentity; accountId: string | undefined; source: string; revision: number; editorSource: string } | undefined;
 let deferredExplorerRefresh = false;
@@ -655,7 +656,7 @@ function requestPreviewAudioLock(purpose: 'reload' | 'bfcache' | 'close'): Promi
 
 function sendReloadPreviewStop(): void {
   const wait = reloadPreviewWait;
-  if (!wait || !previewSurfaceReady || !previewSurfaceEpoch || !reloadPreparationActive
+  if (!wait || !previewSurfaceReady || previewPendingSurfaceEpoch || !previewSurfaceEpoch || !reloadPreparationActive
     || wait.generation !== updatePreparationGeneration || performance.now() >= wait.deadline) return;
   postPreviewHostMessage({ command: 'previewReloadStop', surfaceEpoch: previewSurfaceEpoch,
     updatePreparationGeneration: wait.generation, lockId: wait.lockId });
@@ -681,7 +682,7 @@ function requestReloadPreviewStop(): Promise<boolean> {
   }
   const wait = reloadPreviewWait;
   if (!wait || wait.generation !== updatePreparationGeneration) return Promise.resolve(false);
-  if (reloadPreviewProof?.surfaceEpoch === previewSurfaceEpoch && reloadPreviewProof?.lockId === wait.lockId
+  if (!previewPendingSurfaceEpoch && previewSurfaceReady && reloadPreviewProof?.surfaceEpoch === previewSurfaceEpoch && reloadPreviewProof?.lockId === wait.lockId
     && reloadPreviewProof.updatePreparationGeneration === wait.generation) return Promise.resolve(true);
   if (wait.promise) return wait.promise;
   const remaining = wait.deadline - performance.now();
@@ -700,15 +701,20 @@ function requestReloadPreviewStop(): Promise<boolean> {
       wait.finish?.(false);
     }, remaining);
     wait.retry = window.setTimeout(() => {
-      if (remaining > 2000) { logReloadPreviewStop('retry'); sendReloadPreviewStop(); }
+      if (remaining > 2000) {
+        logReloadPreviewStop('retry');
+        if (!previewSurfaceReady || previewPendingSurfaceEpoch) requestPreviewSurfaceChallenge();
+        sendReloadPreviewStop();
+      }
     }, Math.min(2000, remaining));
+    if (!previewSurfaceReady || previewPendingSurfaceEpoch) requestPreviewSurfaceChallenge();
     sendReloadPreviewStop();
   });
   return wait.promise;
 }
 
 function reloadPreviewStopped(): boolean {
-  return Boolean(reloadPreparationActive && previewSurfaceReady && previewSurfaceEpoch && reloadPreviewWait
+  return Boolean(reloadPreparationActive && previewSurfaceReady && !previewPendingSurfaceEpoch && previewSurfaceEpoch && reloadPreviewWait
     && reloadPreviewProof?.surfaceEpoch === previewSurfaceEpoch
     && reloadPreviewProof.updatePreparationGeneration === updatePreparationGeneration
     && reloadPreviewProof.lockId === previewAudioLockId && previewAudioLockPurpose === 'reload');
@@ -736,8 +742,9 @@ function releasePreviewAudioLock(purpose: 'reload' | 'bfcache' | 'close'): void 
   previewAudioLockAcknowledged = false;
   previewLeaseStateRevision += 1;
   previewLeaseStateAcknowledged = undefined;
-  sendPreviewProgressionAudioLeaseState();
+  if (!runtimeDisposed && !pageCacheSuspended) sendPreviewProgressionAudioLeaseState();
   flushPendingPreviewDocumentUpdate();
+  if (purpose === 'reload' && !runtimeDisposed && !pageCacheSuspended && !previewSurfaceReady) requestPreviewFrameReady();
 }
 
 function capturePageCacheBaseline(): void {
@@ -754,14 +761,16 @@ function capturePageCacheBaseline(): void {
 
 function suspendWorkspaceForBfcache(): void {
   if (runtimeDisposed) return;
-  if (reloadPreparationActive) {
-    updatePreparationGeneration += 1;
-    releaseReloadPreparation();
-  }
+  const alreadySuspended = pageCacheSuspended;
+  pageCacheSuspended = true;
   workspaceOperationGeneration += 1;
   workspaceModeTransitionSequence += 1;
+  updatePreparationGeneration += 1;
+  // Another pagehide can interrupt an asynchronous pageshow reconciliation.
+  if (alreadySuspended) return;
   capturePageCacheBaseline();
-  if (pageCacheSuspended) return;
+  pwaRuntime?.cancelPreparation();
+  releaseReloadPreparation(reloadPreparationOwner);
   if (previewTimer) {
     window.clearTimeout(previewTimer);
     previewTimer = 0;
@@ -774,7 +783,6 @@ function suspendWorkspaceForBfcache(): void {
     driveConnectInProgress = false;
     driveSessionInitializationInProgress = false;
   }
-  pageCacheSuspended = true;
   const currentFrameIdentity = activePreviewFrameIdentity();
   const currentFrameAttemptId = activePreviewFrameAttemptId();
   previewFrameRestoreExpected = currentFrameIdentity && currentFrameAttemptId
@@ -2040,7 +2048,7 @@ async function restoreRemoteDriveAppData(
   if (remoteAppDataRestoreInProgress || !driveSessionIsCurrent(accountId, drive, generation) || !state.appDataStore) return false;
   const startedAt = Date.now();
   logDriveAppData({ level: 'DEBUG', operation: 'appdata.restore', outcome: 'started', ...logContext });
-  const cancelledReloadPreparation = reloadPreparationActive;
+  const cancelledReloadPreparation = reloadPreparationOwner;
   remoteAppDataRestoreInProgress = true;
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
@@ -2049,7 +2057,7 @@ async function restoreRemoteDriveAppData(
     // the shell locked until the selected Drive folder and tabs have finished restoring.
     deferredAppDataSync = false;
     deferredExplorerRefresh = false;
-    releaseReloadPreparation();
+    releaseReloadPreparation(cancelledReloadPreparation);
   }
 
   let succeeded = false;
@@ -2156,7 +2164,7 @@ async function restoreRemoteDriveAppData(
     logDriveAppData({ level: succeeded ? 'INFO' : outcome === 'stale' ? 'DEBUG' : 'WARN', operation: 'appdata.restore', outcome,
       ...(succeeded ? {} : { code: outcome === 'stale' ? 'generation-mismatch' as const : failureCode }),
       durationMs: Math.min(3_600_000, Date.now() - startedAt), ...logContext });
-    if (cancelledReloadPreparation) reloadPreparationRemoteRestoreOutcome = succeeded ? 'restored' : 'failed';
+    if (cancelledReloadPreparation) reloadRemoteRestoreOutcomes.set(cancelledReloadPreparation, succeeded ? 'restored' : 'failed');
     remoteAppDataRestoreInProgress = false;
     deferredAppDataSync = false;
     syncWorkspaceInteractionLock();
@@ -2583,7 +2591,15 @@ function postPreviewHostMessage(payload: Record<string, unknown>): void {
 }
 
 function requestPreviewSurfaceChallenge(): boolean {
-  if (!previewSurfaceEpoch) return false;
+  if (previewPendingSurfaceEpoch && previewPendingSurfaceChallenge) {
+    postPreviewHostMessage({ type: 'requestReady', surface: 'preview', surfaceEpoch: previewPendingSurfaceEpoch,
+      challenge: previewPendingSurfaceChallenge });
+    return true;
+  }
+  if (!previewSurfaceEpoch) {
+    postPreviewHostMessage({ type: 'requestReady', surface: 'preview', challenge: crypto.randomUUID() });
+    return true;
+  }
   previewReadyChallenge ??= crypto.randomUUID();
   previewSurfaceReady = false;
   postPreviewHostMessage({ type: 'requestReady', surface: 'preview', surfaceEpoch: previewSurfaceEpoch,
@@ -2673,6 +2689,7 @@ function reportPreviewDocumentFailure(
 
 function schedulePreviewDocumentReadyTimeout(update: PreviewDocumentUpdate): void {
   clearPreviewDeliveryWatchdog();
+  if (reloadPreparationActive) return;
   previewDocumentReadyTimer = window.setTimeout(() => {
     previewDocumentReadyTimer = 0;
     if (runtimeDisposed || previewDocumentUpdateInFlight !== update) return;
@@ -2700,6 +2717,7 @@ function requestCurrentPreviewLeaseState(update: PreviewDocumentUpdate): void {
 
 function schedulePreviewLeaseStateTimeout(sync: PreviewLeaseStateSyncWatchdog): void {
   window.clearTimeout(previewDocumentReadyTimer);
+  if (reloadPreparationActive) return;
   previewDocumentReadyTimer = window.setTimeout(() => {
     previewDocumentReadyTimer = 0;
     if (runtimeDisposed || previewLeaseStateSyncWatchdog !== sync || !previewFrameReadyIdentity
@@ -2717,7 +2735,7 @@ function schedulePreviewLeaseStateTimeout(sync: PreviewLeaseStateSyncWatchdog): 
 }
 
 function flushPendingPreviewDocumentUpdate(): void {
-  if (previewAudioLockPurpose === 'reload') return;
+  if (runtimeDisposed || pageCacheSuspended || reloadPreparationActive || previewAudioLockPurpose === 'reload') return;
   if (previewRenderFailed && !previewRetryRequested) return;
   if (!previewSurfaceReady || !previewSurfaceEpoch || !previewFrameReadyIdentity
     || previewDocumentUpdateInFlight || !pendingPreviewDocumentUpdate) return;
@@ -2857,10 +2875,14 @@ function handlePreviewSurfaceReady(message: PreviewMessage): void {
       previewPendingSurfaceEpoch = epoch;
       previewPendingSurfaceChallenge = crypto.randomUUID();
     }
+    previewSurfaceReady = false;
+    reloadPreviewProof = undefined;
     postPreviewHostMessage({ type: 'requestReady', surface: 'preview', surfaceEpoch: epoch,
       challenge: previewPendingSurfaceChallenge });
+    requestPreviewFrameReady();
     return;
   }
+  if (previewPendingSurfaceEpoch) return;
   if (typeof message.challenge === 'string' && message.challenge.length > 0
     && message.challenge === previewReadyChallenge) {
     completePreviewSurfaceHandshake();
@@ -2887,6 +2909,7 @@ function completePreviewSurfaceHandshake(): void {
     previewFrameReadyIdentity = { documentUri: '', documentVersion: -1, previewGeneration: -1 };
     previewFrameReadyAttemptId = undefined;
   }
+  if (reloadPreparationActive) return;
   const inFlight = previewDocumentUpdateInFlight;
   if (inFlight?.snapshotPayload) {
     if (inFlight.appliedReceived) sendPreviewProgressionAudioLeaseState();
@@ -2933,7 +2956,7 @@ function handlePreviewDocumentReady(identity: PreviewDocumentIdentity, attemptId
     if (!attemptId || attemptId !== inFlight.attemptId || !samePreviewDocumentIdentity(identity, inFlight.identity)) return;
     inFlight.appliedReceived = true;
     previewLeaseStateAcknowledged = undefined;
-    if (previewRequiresAudioStateSync(identity)) sendPreviewProgressionAudioLeaseState();
+    if (!reloadPreparationActive && previewRequiresAudioStateSync(identity)) sendPreviewProgressionAudioLeaseState();
     completePreviewDocumentUpdate(inFlight);
     return;
   } else if (!previewFrameReadyIdentity && !attemptId
@@ -2963,9 +2986,10 @@ function handlePreviewDocumentReady(identity: PreviewDocumentIdentity, attemptId
 }
 
 function requestPreviewFrameReady(attempt = 0): void {
-  if (runtimeDisposed || previewSurfaceReady && !previewFrameRestorePending || previewFrameReadyCheckTimer) return;
+  if (runtimeDisposed || pageCacheSuspended || previewSurfaceReady && !previewFrameRestorePending || previewFrameReadyCheckTimer) return;
   if (attempt >= 40) {
     previewFrameReadyCheckTimer = 0;
+    if (reloadPreparationActive) return;
     if (previewFrameRestorePending) {
       const expected = previewFrameRestoreExpected;
       previewFrameRestorePending = false;
@@ -6656,6 +6680,9 @@ async function transitionPreviewUiMode(
 
 function handlePreviewMessage(message: PreviewMessage, postToFrame: PreviewPostMessage): void {
   if (message.command === 'previewReloadStopAcknowledged') {
+    if (import.meta.env.DEV) (window as Window & {
+      __guitarDslObserveReloadStop?: (message: PreviewMessage) => void;
+    }).__guitarDslObserveReloadStop?.(message);
     const wait = reloadPreviewWait;
     if (!wait || !reloadPreparationActive || !previewSurfaceReady || message.surfaceEpoch !== previewSurfaceEpoch
       || message.updatePreparationGeneration !== wait.generation || wait.generation !== updatePreparationGeneration
@@ -8227,15 +8254,24 @@ function handleSplitterCommand(command: Extract<WorkspaceCommand, { type: 'split
   }
 }
 
-function releaseReloadPreparation(): void {
-  if (!reloadPreparationActive) return;
+function releaseReloadPreparation(attempt: object | undefined): void {
+  if (!attempt || reloadPreparationOwner !== attempt) return;
   reloadPreparationActive = false;
+  reloadPreparationOwner = undefined;
   workspaceModeTransitionSequence += 1;
   reloadBaselineMatches = undefined;
-  if (runtimeDisposed) return;
   releasePreviewAudioLock('reload');
+  clearPreviewDeliveryWatchdog();
+  if (previewDocumentUpdateInFlight) {
+    pendingPreviewDocumentUpdate = latestDesiredPreviewDocumentUpdate ?? previewDocumentUpdateInFlight;
+    previewDocumentUpdateInFlight = undefined;
+  }
+  if (runtimeDisposed) return;
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
+  if (pageCacheSuspended) return;
+  flushPendingPreviewDocumentUpdate();
+  if (!previewSurfaceReady) requestPreviewFrameReady();
   const tab = activeTab();
   if (tab && state.activeView === 'document' && state.viewMode !== 'source' && pendingPreviewRender) {
     schedulePreviewAfterReveal(tab);
@@ -8250,7 +8286,7 @@ function releaseReloadPreparation(): void {
   }
 }
 
-async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: string }> {
+async function prepareForReload(attempt: object = {}): Promise<{ ok: true } | { ok: false; reason: string }> {
   const blocked = (ja: string, en: string) => ({ ok: false as const, reason: state.locale === 'ja' ? ja : en });
   if (reloadPreparationActive) return blocked('更新の準備がすでに進行中です。', 'An update is already being prepared.');
   if (remoteAppDataRestoreInProgress) {
@@ -8260,10 +8296,14 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
 
   // Lock synchronously before the first await. Existing actions remain registered until they
   // settle; an update attempt fails closed rather than reloading across an in-flight operation.
-  reloadPreparationRemoteRestoreOutcome = undefined;
-  updatePreparationGeneration += 1;
+  const generation = ++updatePreparationGeneration;
+  reloadPreparationOwner = attempt;
+  const ownsAttempt = () => reloadPreparationOwner === attempt && updatePreparationGeneration === generation
+    && reloadPreparationActive && !runtimeDisposed && !pageCacheSuspended;
+  const interrupted = () => blocked('更新準備が中断されました。', 'Update preparation was interrupted.');
   workspaceModeTransitionSequence += 1;
   reloadPreparationActive = true;
+  clearPreviewDeliveryWatchdog();
   if (previewTimer) {
     window.clearTimeout(previewTimer);
     previewTimer = 0;
@@ -8274,7 +8314,8 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
   syncWorkspaceInteractionLock();
   publishWorkspaceSnapshot();
   const fail = (ja: string, en: string) => {
-    releaseReloadPreparation();
+    if (!ownsAttempt()) return interrupted();
+    releaseReloadPreparation(attempt);
     return blocked(ja, en);
   };
   if (activeWorkspaceOperationCount > 0) {
@@ -8303,7 +8344,7 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
       : sourceEditor.getText() === '');
   reloadBaselineMatches = baselineMatches;
   const validate = (requireDrafts: boolean, requireAppDataIdle: boolean): { ok: true } | { ok: false; reason: string } => {
-    if (!reloadPreparationActive || runtimeDisposed) return blocked('更新準備が中断されました。', 'Update preparation was interrupted.');
+    if (!ownsAttempt()) return interrupted();
     if (remoteAppDataRestoreInProgress) return blocked('Drive の設定を復元しています。', 'Drive settings are still being restored.');
     if (pageCacheSuspended) return blocked('ページ復帰後にもう一度確認してください。', 'Recheck the workspace after it resumes from browser history.');
     if (!baselineMatches()) return blocked('更新準備中に文書が変わりました。編集状態を確認してから再試行してください。', 'A document changed during update preparation. Review the edits and try again.');
@@ -8327,6 +8368,7 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
   for (const saved of baseline.tabs) {
     if (!hasUnpersistedDraft(saved.tab)) continue;
     const persisted = await saveDraftNow(saved.tab);
+    if (!ownsAttempt()) return interrupted();
     if (!persisted) return fail('未保存の下書きをローカル保存できませんでした。', 'A draft could not be saved locally before updating.');
     check = validate(false, false);
     if (!check.ok) return fail(check.reason, check.reason);
@@ -8336,9 +8378,8 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
     || state.appDataSync === 'error' || appDataSyncTimer > 0 || Boolean(state.appDataPending) || deferredAppDataSync;
   if (appDataNeedsFlush) {
     const synced = await flushDriveAppData(() => validate(false, false).ok);
-    if (reloadPreparationRemoteRestoreOutcome) {
-      const outcome = reloadPreparationRemoteRestoreOutcome;
-      reloadPreparationRemoteRestoreOutcome = undefined;
+    const outcome = reloadRemoteRestoreOutcomes.get(attempt);
+    if (outcome) {
       return outcome === 'restored'
         ? blocked(
           'Drive から設定を復元しました。内容を確認してから更新をもう一度選んでください。',
@@ -8349,6 +8390,7 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
           'Drive settings could not be restored. Pending settings were kept; review the workspace before retrying.'
         );
     }
+    if (!ownsAttempt()) return interrupted();
     if (!synced) return fail('Google Drive の設定同期が完了するまで更新できません。', 'Wait for Google Drive settings to finish syncing before updating.');
     deferredAppDataSync = false;
     check = validate(true, true);
@@ -8359,6 +8401,7 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
 
   if (progressionAudioLease.activeLeaseId) {
     await stopCandidateAudition();
+    if (!ownsAttempt()) return interrupted();
     check = validate(true, true);
     if (!check.ok) return fail(check.reason, check.reason);
   }
@@ -8366,6 +8409,7 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
     return fail('試聴を停止できませんでした。停止後に更新してください。', 'Inspector audio could not be stopped. Stop it before updating.');
   }
   const previewStopped = await requestPreviewAudioLock('reload');
+  if (!ownsAttempt()) return interrupted();
   if (!previewStopped) {
     return reloadPreviewWait?.failure === 'stop'
       ? fail('Preview の音声を停止できませんでした。更新を再試行してください。', 'Preview audio could not be stopped. Please retry the update.')
@@ -8379,6 +8423,7 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
   let logsFlushed = false;
   try { logsFlushed = await getWorkspaceLogger().flush(1_200); }
   catch { logsFlushed = false; }
+  if (!ownsAttempt()) return interrupted();
   getWorkspaceLogger().emit({ event: 'pwa.update.flush', level: logsFlushed ? 'INFO' : 'WARN', operation: 'logger.flush',
     outcome: logsFlushed ? 'success' : 'failure', ...(!logsFlushed ? { code: 'transaction-aborted' as const } : {}),
     durationMs: Math.min(3_600_000, Date.now() - flushStartedAt), ...flushContext });
@@ -8392,24 +8437,29 @@ async function prepareForReload(): Promise<{ ok: true } | { ok: false; reason: s
 
 async function reloadFailedPreviewSafely(): Promise<void> {
   if (!previewRenderFailed) return;
-  const prepared = await prepareForReload();
+  const attempt = {};
+  const preparation = prepareForReload(attempt);
+  const generation = updatePreparationGeneration;
+  const prepared = await preparation;
+  if (runtimeDisposed || pageCacheSuspended || generation !== updatePreparationGeneration) return;
   if (!prepared.ok) {
+    if (reloadPreparationOwner && reloadPreparationOwner !== attempt) return;
     showMessage(prepared.reason, 'error');
     return;
   }
-  const finalCheck = revalidateForActivation();
+  const finalCheck = revalidateForActivation(attempt);
   if (!finalCheck.ok) {
-    releaseReloadPreparation();
+    releaseReloadPreparation(attempt);
     showMessage(finalCheck.reason, 'error');
     return;
   }
   window.location.reload();
 }
 
-function revalidateForActivation() {
+function revalidateForActivation(attempt: object) {
     const blocked = (ja: string, en: string) => ({ ok: false as const, reason: state.locale === 'ja' ? ja : en });
     if (runtimeDisposed) return blocked('ワークスペースが終了しています。', 'The workspace has been disposed.');
-    if (!reloadPreparationActive || remoteAppDataRestoreInProgress || pageCacheSuspended) {
+    if (reloadPreparationOwner !== attempt || !reloadPreparationActive || remoteAppDataRestoreInProgress || pageCacheSuspended) {
       return blocked('更新準備が安全な状態ではありません。', 'The workspace is not in a safe update-preparation state.');
     }
     if (!reloadBaselineMatches?.()) return blocked('更新準備中に文書が変わりました。編集状態を確認してから再試行してください。', 'A document identity or source revision changed during update preparation.');
@@ -8453,6 +8503,8 @@ window.addEventListener('offline', () => {
 function disposeWorkspaceRuntime(): void {
   if (runtimeDisposed) return;
   runtimeDisposed = true;
+  updatePreparationGeneration += 1;
+  releaseReloadPreparation(reloadPreparationOwner);
   tutorialController?.dispose();
   workspaceModeTransitionSequence += 1;
   cancelPreviewRevealFrame();
@@ -8528,6 +8580,8 @@ export const workspaceRuntimeController: Omit<WebWorkspaceController, 'start' | 
     requestWorkspaceContextMenu(request);
   }
 };
+
+export { prepareForReload, revalidateForActivation, releaseReloadPreparation };
 
 void init().finally(() => {
   if (runtimeDisposed) return;
