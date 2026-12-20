@@ -49,6 +49,8 @@ export class PreviewPlaybackController {
   private disposed = false;
   private pageCacheSuspended = false;
   private stopLockPromise: Promise<boolean> | undefined;
+  private reloadLockId: string | undefined;
+  private reloadClosePromise: Promise<boolean> | undefined;
   private locked = true;
   private synchronized = false;
   private leaseRevision = -1;
@@ -69,7 +71,7 @@ export class PreviewPlaybackController {
 
   /** Prepare the existing transport during a user gesture without opening its playback gate. */
   prepareFromGesture(): void {
-    if (this.disposed || this.pageCacheSuspended) return;
+    if (this.disposed || this.pageCacheSuspended || this.reloadLockId || this.reloadClosePromise) return;
     try {
       if (!this.context || this.context.state === 'closed') {
         const Constructor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -99,7 +101,7 @@ export class PreviewPlaybackController {
   }
 
   async play(): Promise<void> {
-    if (this.disposed || this.pageCacheSuspended || this.stopLockPromise || this.locked || !this.synchronized || !this.data.available || this.startPending
+    if (this.disposed || this.pageCacheSuspended || this.reloadLockId || this.reloadClosePromise || this.stopLockPromise || this.locked || !this.synchronized || !this.data.available || this.startPending
       || this.isAdvancing()) return;
     const playIntent = ++this.playIntentGeneration;
     const timeline = this.data;
@@ -166,6 +168,54 @@ export class PreviewPlaybackController {
     this.resetTransport(true);
   }
 
+  /** Stop and close audio for a web surface reload without disposing the controller. */
+  stopForReload(lockId: string): Promise<boolean> {
+    if (this.disposed || !lockId || this.reloadLockId && this.reloadLockId !== lockId) return Promise.resolve(false);
+    if (this.reloadLockId === lockId && this.reloadClosePromise) return this.reloadClosePromise;
+    this.reloadLockId = lockId;
+    this.locked = true;
+    this.synchronized = false;
+    this.stop();
+    const context = this.context;
+    const gain = this.masterGain;
+    const previousClose = this.reloadClosePromise;
+    const stopping = (async () => {
+      try {
+        if (previousClose && !await previousClose) return false;
+        if (gain && context && context.state !== 'closed') {
+          gain.gain.cancelScheduledValues(context.currentTime);
+          gain.gain.setValueAtTime(0, context.currentTime);
+        }
+        this.synth?.resetState();
+        if (context && context.state !== 'closed') await context.close();
+        if (context && context.state !== 'closed') return false;
+        if (this.context === context) {
+          this.synth?.dispose();
+          this.synth = undefined;
+          this.context = undefined;
+          this.masterGain = undefined;
+        }
+        return !this.disposed;
+      } catch {
+        return false;
+      }
+    })();
+    this.reloadClosePromise = stopping;
+    return stopping.then(stopped => stopped && this.reloadLockId === lockId);
+  }
+
+  releaseReloadLock(lockId: string): void {
+    if (this.reloadLockId !== lockId) return;
+    this.reloadLockId = undefined;
+    const closing = this.reloadClosePromise;
+    if (closing) void closing.then(() => {
+      if (this.reloadClosePromise === closing) this.reloadClosePromise = undefined;
+    });
+    this.locked = true;
+    this.synchronized = false;
+    this.stop();
+  }
+
   private resetTransport(reprojectGuide: boolean): void {
     this.playIntentGeneration += 1;
     this.startPending = false;
@@ -223,8 +273,11 @@ export class PreviewPlaybackController {
   }
 
   async applyLeaseStateAndWait(revision: number, leaseId: unknown, lockIds: unknown): Promise<boolean> {
-    if (this.disposed || !Number.isSafeInteger(revision) || revision < this.leaseRevision
+    if (this.disposed || this.reloadLockId || !Number.isSafeInteger(revision) || revision < this.leaseRevision
       || !Array.isArray(lockIds) || !lockIds.every(item => typeof item === 'string')) return false;
+    const closing = this.reloadClosePromise;
+    if (closing && !await closing) return false;
+    if (this.disposed || this.reloadLockId || revision < this.leaseRevision) return false;
     const locked = (typeof leaseId === 'string' && leaseId.length > 0) || lockIds.length > 0;
     if (locked) {
       this.leaseRevision = revision;
@@ -239,7 +292,7 @@ export class PreviewPlaybackController {
     this.leaseRevision = revision;
     const pendingStop = this.stopLockPromise;
     if (pendingStop && !await pendingStop) return false;
-    if (this.disposed || revision !== this.leaseRevision) return false;
+    if (this.disposed || this.reloadLockId || revision !== this.leaseRevision) return false;
     this.locked = false;
     this.synchronized = true;
     this.publish();
@@ -248,11 +301,11 @@ export class PreviewPlaybackController {
 
   /** Reopen playback after a host accepted the local Stop acknowledgement. */
   async unlockAfterStopAcknowledgement(): Promise<boolean> {
-    if (this.disposed || this.pageCacheSuspended) return false;
+    if (this.disposed || this.pageCacheSuspended || this.reloadLockId) return false;
     const revision = this.leaseRevision;
     const pendingStop = this.stopLockPromise;
     if (pendingStop && !await pendingStop) return false;
-    if (this.disposed || this.pageCacheSuspended || revision !== this.leaseRevision) return false;
+    if (this.disposed || this.pageCacheSuspended || this.reloadLockId || revision !== this.leaseRevision) return false;
     this.locked = false;
     this.synchronized = true;
     this.publish();

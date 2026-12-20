@@ -174,6 +174,82 @@ function schedulerOf(controller: PreviewPlaybackController): number | undefined 
   return (controller as unknown as { scheduler?: number }).scheduler;
 }
 
+describe('PreviewPlaybackController reload lock', () => {
+  it('cancels a pending Play while resume and guitar initialization are outstanding', async () => {
+    setGuitarPhysWasmBytes(GUITAR_PHYS_WASM_BYTES);
+    await withDeferredAudioContext(async () => {
+      const controller = new PreviewPlaybackController(playbackDataWith({ events: [event('rhythmBrush', 0, 1)] }), () => {});
+      await controller.applyLeaseStateAndWait(1, null, []);
+      const pending = controller.play();
+      const context = DeferredAudioContext.instances[0]!;
+      assert.strictEqual(context.resumeResolvers.length, 1);
+      assert.strictEqual(await controller.stopForReload('one'), true);
+      assert.strictEqual(context.state, 'closed');
+      context.resumeResolvers[0]!();
+      await pending;
+      assert.strictEqual(schedulerOf(controller), undefined);
+      assert.strictEqual(context.oscillatorCount, 0);
+      assert.strictEqual(context.gain.gain.setValueAtTimeCalls, 1, 'only the reload mute was applied');
+      assert.strictEqual(await controller.applyLeaseStateAndWait(2, null, []), false);
+      controller.dispose();
+    });
+  });
+
+  it('confirms an empty surface and requires a fresh lease after release', async () => {
+    const controller = new PreviewPlaybackController(playbackData(), () => {});
+    assert.strictEqual(await controller.stopForReload('one'), true);
+    assert.strictEqual(await controller.stopForReload('other'), false);
+    assert.strictEqual(await controller.applyLeaseStateAndWait(1, null, []), false);
+    controller.releaseReloadLock('other');
+    assert.strictEqual(await controller.applyLeaseStateAndWait(2, null, []), false);
+    controller.releaseReloadLock('one');
+    assert.strictEqual(await controller.applyLeaseStateAndWait(3, null, []), true);
+    controller.dispose();
+  });
+
+  it('waits for close, deduplicates requests, and permits explicit Play after release', async () => {
+    await withRecordingAudioContext(async () => {
+      const controller = new PreviewPlaybackController(playbackData(), () => {});
+      await controller.applyLeaseStateAndWait(1, null, []);
+      await controller.play();
+      const context = RecordingAudioContext.instances[0]!;
+      let finishClose!: () => void;
+      let closes = 0;
+      context.close = () => {
+        closes++;
+        return new Promise(resolve => { finishClose = () => { context.state = 'closed'; resolve(); }; });
+      };
+      const first = controller.stopForReload('one');
+      const second = controller.stopForReload('one');
+      assert.strictEqual(closes, 1);
+      assert.strictEqual(schedulerOf(controller), undefined);
+      assert.strictEqual(context.gains[0]!.gain.value, 0);
+      await controller.play();
+      assert.strictEqual(schedulerOf(controller), undefined);
+      finishClose();
+      assert.strictEqual(await first, true);
+      assert.strictEqual(await second, true);
+      controller.releaseReloadLock('one');
+      await controller.applyLeaseStateAndWait(2, null, []);
+      await controller.play();
+      assert.strictEqual(RecordingAudioContext.instances.length, 2);
+      controller.dispose();
+    });
+  });
+
+  it('fails closed when AudioContext.close rejects', async () => {
+    await withRecordingAudioContext(async () => {
+      const controller = new PreviewPlaybackController(playbackData(), () => {});
+      await controller.applyLeaseStateAndWait(1, null, []);
+      await controller.play();
+      RecordingAudioContext.instances[0]!.close = async () => { throw new Error('close failed'); };
+      assert.strictEqual(await controller.stopForReload('one'), false);
+      assert.strictEqual(await controller.applyLeaseStateAndWait(2, null, []), false);
+      controller.dispose();
+    });
+  });
+});
+
 describe('PreviewPlaybackController pending Play intent', () => {
   it('does not start after Stop resolves a pending AudioContext.resume and still allows a fresh Play', async () => {
     await withDeferredAudioContext(async () => {

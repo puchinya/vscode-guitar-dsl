@@ -80,6 +80,8 @@ Open the app online once so it can save its static files. After that, you can st
 
 When an update is ready, a non-blocking notice offers **Update** and **Later**, and you can keep editing until you choose. **Later** keeps the current app running. After you choose **Update**, workspace input and Drive commands pause while accepted operations, local drafts, and Drive/app-state work finish. If Drive saving does not complete, the local draft is kept and the result is reported. If a safety check fails, the update stays waiting and you can continue editing and saving. Once the checks pass, playback stops and the app reloads. A page restored with the browser's Back or Forward button checks its saved drafts before editing resumes. If the stored version changed or cannot be checked, the app keeps the editor and stored copies and asks you to review them before saving. Playback does not restart automatically. CodeMirror undo history may not survive an update reload.
 
+You can update with a score open, including while viewing Source or Welcome. If Preview cannot confirm that audio has stopped, the update stays waiting. You can retry after the workspace becomes available again.
+
 ### Score Preview
 <!-- help-sources: extension:3 extension:4 syntax:11 -->
 <!-- learn-id: features-score-preview -->

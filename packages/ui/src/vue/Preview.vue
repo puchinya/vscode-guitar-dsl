@@ -23,7 +23,7 @@ interface PracticeLoopState {
   readonly abEnd?: PracticeLoopPoint;
 }
 
-const props = defineProps<{ snapshot: PreviewSnapshot; playbackOwner: 'vscode' | 'web'; invalidated?: boolean; preferences?: PreviewPreferences }>();
+const props = defineProps<{ snapshot: PreviewSnapshot; playbackOwner: 'vscode' | 'web'; invalidated?: boolean; preferences?: PreviewPreferences; reloadLockId?: string }>();
 const emit = defineEmits<{ action: [value: SurfaceAction]; preferencesChange: [value: PreviewPreferences] }>();
 const playbackControls = ref<PlaybackControlState>({ transport: 'stopped', playing: false, countingIn: false, available: false, locked: true,
   overlayVisible: false, seekRevision: 0, reprojectionRevision: 0,
@@ -343,7 +343,7 @@ async function onLeaseState(event: Event): Promise<void> {
   if (activeLeaseId || activeLockIds.length > 0) surfaceSuspended.value = true;
   const stopped = await playback.applyLeaseStateAndWait(Number(detail.leaseRevision), detail.leaseId, detail.workspaceLockIds);
   if (typeof detail.acknowledge === 'function') (detail.acknowledge as (stopped: boolean) => void)(stopped);
-  if (stopped && activeLockIds.length === 0 && !activeLeaseId) {
+  if (stopped && !props.reloadLockId && activeLockIds.length === 0 && !activeLeaseId) {
     surfaceSuspended.value = false;
     pageCacheAwaitingLease = false;
   }
@@ -781,7 +781,19 @@ async function whenSnapshotApplied(revision: number): Promise<void> {
   if (snapshotRestoreRevision === revision) await snapshotRestoreTask;
   if (!await invalidationStopPromise) throw new Error('Preview playback did not stop after snapshot invalidation.');
 }
-defineExpose({ whenSnapshotApplied });
+function stopForReload(lockId: string): Promise<boolean> {
+  if (props.playbackOwner !== 'web' || props.reloadLockId !== lockId) return Promise.resolve(false);
+  surfaceSuspended.value = true;
+  return playback.stopForReload(lockId);
+}
+function releaseReloadLock(lockId: string): void {
+  playback.releaseReloadLock(lockId);
+  surfaceSuspended.value = true;
+}
+watch(() => props.reloadLockId, lockId => {
+  if (lockId) void stopForReload(lockId);
+}, { flush: 'sync', immediate: true });
+defineExpose({ whenSnapshotApplied, stopForReload, releaseReloadLock });
 watch(() => props.snapshot.revision, () => {
   snapshotRestoreRevision = props.snapshot.revision;
   snapshotRestoreTask = restoreSnapshotState();

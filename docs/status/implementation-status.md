@@ -680,3 +680,14 @@
 - `puchinya/guitar-phys` v0.0.1 の `guitar-phys.wasm`（SHA-256 固定、0 host imports、`soraoto.plugin.v1` ABI 1.0）を `media/ui/guitar-phys.wasm` に同梱し、Web ビルド（`web/dist/guitar-phys.wasm` + PWA precache）および VSIX の双方へ配信する。
 - Preview / Practice、Inspector コード進行試聴、学習センター再生のすべてで、コード伴奏（`Steel Dreadnought`）とメロディ（`Steel Fingerstyle`）の 2 系統物理モデリングギター音源を共有する。メトロノームとカウントインのクリック音は分離維持する。
 - Web Preview の opaque-origin iframe は `connect-src 'none'` / `worker-src 'none'` を保ち、親ウィンドウから `postMessage` で WASM バイト列を受け取る。Web 版での実機ブラウザ音声出力はユーザー確認済み。
+
+## Issue #230: PWA 更新時の Preview 音声停止
+
+- 文書の描画・lease ACK に依存していた更新停止確認を、固定 Preview surface の更新専用 ACK に分離した。空の surface、非表示、描画の無効化中にも停止を要求する。
+- 更新中は共有 controller が再生意図を取り消して音声を停止・閉鎖する。epoch・更新世代・lock ID が一致した成功 ACK と保存条件を確認した場合のみ更新を許可する。失敗時は gate を解除し、通常 lease の再確認を要求する。
+- 基準版 `f106cd30` の本番ビルドを別ディレクトリで起動し、Source 表示を保存して再起動後に別の楽譜を作成すると、更新が `Preview playback could not be stopped. Stop it before updating.` で拒否されることを Chromium で再現した。旧処理は文書 identity と attempt を必要とする lease ACK を更新停止の根拠にしていた。
+- 検証は `npm ci`、compile、unit 1,225 件、Web build/typecheck/unit、Help/AI/Learning/文書検査、VSIX prepublish/list が成功。Production PWA 12 件、Chromium/WebKit 468 件成功、6 件スキップ。Safari 26.6.2 スモークは再実行で成功した。
+- `npm test` の VS Code 全 E2E は 150 件成功、7 件 pending、Issue #217 の Chord Editor Webview 評価で 1 件失敗。該当テストの単独診断は成功した。全体テスト成功は未確認。
+- 実機のインストール済み Chrome / Safari / iOS PWA とスピーカー出力は未確認。旧配布版からの最初の更新には旧版の更新処理が使われるため、旧版の問題は新版から遡及修正できない。
+- PR #231 のレビュー A1–A4 に対応。更新中の描画監視を停止し、取消時に最新の保留描画を新しい試行で再送する。既存の描画失敗は保持する。更新準備の所有権を試行ごとに管理し、BFCache と破棄時に無効化する。新 surface 候補の通知時点で旧停止証明を失効させ、現 surface の challenge と停止 ACK を要求する。
+- 本番 PWA E2E 15 件成功。Source 表示を保存して再起動後に楽譜を作成する経路、停止 ACK を期限まで破棄した後の無編集復旧と再試行、BFCache 中断と旧 ACK、復元後の下書き・controller・自動再生の有無を検証した。Chromium / WebKit の競合 E2E 8 件成功。各不一致 ACK の runtime 到達、新 surface の停止 ACK、遅延処理と破棄、復帰処理中の再 pagehide を検証した。
