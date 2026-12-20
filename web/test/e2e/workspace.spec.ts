@@ -4125,6 +4125,13 @@ async function installReloadMessageGate(page: Page): Promise<void> {
     const target = window as ReloadTestWindow;
     const gate: ReloadMessageGate = { messages: [], observed: 0 };
     target.__issue230Gate = gate;
+    // Reuse the module URL loaded by Vite, including its HMR timestamp.
+    (window as any).__issue230Import = (path: string) => {
+      const resource = performance.getEntriesByType('resource')
+        .find(entry => new URL(entry.name).pathname === path);
+      if (!resource) throw new Error(`Workspace module was not loaded: ${path}`);
+      return import(/* @vite-ignore */ resource.name);
+    };
     (window as Window & { __guitarDslObserveReloadStop?: (message: unknown) => void })
       .__guitarDslObserveReloadStop = message => {
         if ((message as { issue230Injected?: boolean }).issue230Injected) gate.observed++;
@@ -4162,8 +4169,8 @@ test('reload stop is independent of an invalidated document lease and rejects st
   });
   await page.evaluate(() => {
     const target = window as Window & { __issue230Result?: unknown };
-    void import('/src/workspaceRuntime.ts').then(({ workspaceRuntimeController }) =>
-      workspaceRuntimeController.prepareForReload()).then(result => { target.__issue230Result = result; });
+    void (window as any).__issue230Import('/src/workspaceRuntime.ts').then(({ workspaceRuntimeController }: any) =>
+      workspaceRuntimeController.prepareForReload()).then((result: unknown) => { target.__issue230Result = result; });
   });
   await expect.poll(() => page.evaluate(() => (window as ReloadTestWindow).__issue230Gate!.messages.length)).toBeGreaterThan(0);
   await page.evaluate(() => { (window as ReloadTestWindow).__issue230Gate!.allowMismatched = true; });
@@ -4192,8 +4199,8 @@ test('a failed reload stop releases the workspace and permits a new attempt', as
   await page.evaluate(() => { (window as ReloadTestWindow).__issue230Gate!.command = 'previewReloadStopAcknowledged'; });
   await page.evaluate(() => {
     const target = window as Window & { __issue230Result?: unknown };
-    void import('/src/workspaceRuntime.ts').then(({ workspaceRuntimeController }) =>
-      workspaceRuntimeController.prepareForReload()).then(result => { target.__issue230Result = result; });
+    void (window as any).__issue230Import('/src/workspaceRuntime.ts').then(({ workspaceRuntimeController }: any) =>
+      workspaceRuntimeController.prepareForReload()).then((result: unknown) => { target.__issue230Result = result; });
   });
   await expect.poll(() => page.evaluate(() => (window as ReloadTestWindow).__issue230Gate!.messages.length)).toBeGreaterThan(0);
   const held = await page.evaluate(() => {
@@ -4210,7 +4217,7 @@ test('a failed reload stop releases the workspace and permits a new attempt', as
     .toMatchObject({ ok: false });
   await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
   const retry = await page.evaluate(async () => {
-    const { workspaceRuntimeController } = await import('/src/workspaceRuntime.ts');
+    const { workspaceRuntimeController } = await (window as any).__issue230Import('/src/workspaceRuntime.ts');
     return workspaceRuntimeController.prepareForReload();
   });
   expect(retry).toMatchObject({ ok: true });
@@ -4221,8 +4228,8 @@ test('a new surface candidate invalidates the old reload proof until its challen
   await page.goto('/');
   await waitForInitialPreviewToSettle(page);
   await page.evaluate(async () => {
-    const { getWorkspaceLogger } = await import('/src/logging/workspaceLogger.ts');
-    const { prepareForReload, revalidateForActivation } = await import('/src/workspaceRuntime.ts');
+    const { getWorkspaceLogger } = await (window as any).__issue230Import('/src/logging/workspaceLogger.ts');
+    const { prepareForReload, revalidateForActivation } = await (window as any).__issue230Import('/src/workspaceRuntime.ts');
     const target = window as any;
     const logger = getWorkspaceLogger();
     const flush = logger.flush.bind(logger);
@@ -4279,8 +4286,8 @@ test('BFCache cancellation and disposal cannot let an old reload attempt release
   await page.goto('/');
   await waitForInitialPreviewToSettle(page);
   await page.evaluate(async () => {
-    const { getWorkspaceLogger } = await import('/src/logging/workspaceLogger.ts');
-    const { prepareForReload } = await import('/src/workspaceRuntime.ts');
+    const { getWorkspaceLogger } = await (window as any).__issue230Import('/src/logging/workspaceLogger.ts');
+    const { prepareForReload } = await (window as any).__issue230Import('/src/workspaceRuntime.ts');
     const target = window as any;
     const logger = getWorkspaceLogger();
     const flush = logger.flush.bind(logger);
@@ -4290,7 +4297,7 @@ test('BFCache cancellation and disposal cannot let an old reload attempt release
       logger.flush = flush;
       return flush(...args);
     };
-    void prepareForReload({}).then(result => { target.__issue230Old = result; });
+    void prepareForReload({}).then((result: unknown) => { target.__issue230Old = result; });
   });
   await expect.poll(() => page.evaluate(() => (window as any).__issue230FlushHeld)).toBe(true);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
@@ -4299,8 +4306,8 @@ test('BFCache cancellation and disposal cannot let an old reload attempt release
   await expect(page.locator('.app-shell')).toHaveJSProperty('inert', false);
   await page.evaluate(async () => {
     (window as ReloadTestWindow).__issue230Gate!.command = 'previewReloadStopAcknowledged';
-    const { prepareForReload } = await import('/src/workspaceRuntime.ts');
-    void prepareForReload({}).then(result => { (window as any).__issue230New = result; });
+    const { prepareForReload } = await (window as any).__issue230Import('/src/workspaceRuntime.ts');
+    void prepareForReload({}).then((result: unknown) => { (window as any).__issue230New = result; });
   });
   await expect.poll(() => page.evaluate(() => Boolean((window as ReloadTestWindow).__issue230Gate!.messages.length
     || (window as any).__issue230New))).toBe(true);
@@ -4309,7 +4316,7 @@ test('BFCache cancellation and disposal cannot let an old reload attempt release
   await expect.poll(() => page.evaluate(() => (window as any).__issue230Old)).toMatchObject({ ok: false });
   await expect(page.locator('.app-shell')).toHaveJSProperty('inert', true);
   await page.evaluate(async () => {
-    const { workspaceRuntimeController } = await import('/src/workspaceRuntime.ts');
+    const { workspaceRuntimeController } = await (window as any).__issue230Import('/src/workspaceRuntime.ts');
     workspaceRuntimeController.dispose();
   });
   await expect.poll(() => page.evaluate(() => (window as any).__issue230New)).toMatchObject({ ok: false });
