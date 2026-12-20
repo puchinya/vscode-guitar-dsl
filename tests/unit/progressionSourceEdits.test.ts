@@ -11,13 +11,13 @@ function candidate(source: string, startMeasure: number, bars: 4 | 8 | 16) {
 
 describe('progression source edits', () => {
   it('replaces only chord names and preserves CRLF, rhythm, lyrics, comments, and whitespace', () => {
-    const source = 'key: C\r\n# keep me\r\n|  C   4.d 4.d 4.d 4.d  l:"keep words" |\r\n| Am | G | F |\r\n';
+    const source = 'key: C\r\n# keep me\r\n|  C   4.d 4.d 4.d 4.d  "keep words" |\r\n| Am | G | F |\r\n';
     const score = parseGuitarDsl(source);
     const selected = candidate(source, 0, 4);
     const plan = planProgressionEdit(source, score, { startMeasure: 0, bars: 4, operation: 'replace' }, selected);
     assert.ok(plan.ok, plan.ok ? '' : plan.reason);
     if (!plan.ok) return;
-    assert.ok(plan.previewSource.startsWith('key: C\r\n# keep me\r\n|  C   4.d 4.d 4.d 4.d  l:"keep words" |\r\n'));
+    assert.ok(plan.previewSource.startsWith('key: C\r\n# keep me\r\n|  C   4.d 4.d 4.d 4.d  "keep words" |\r\n'));
     assert.strictEqual(plan.edits.length, 4);
     assert.strictEqual(plan.previewSource.match(/# keep me/g)?.length, 1);
   });

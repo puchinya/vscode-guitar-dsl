@@ -691,3 +691,13 @@
 - 実機のインストール済み Chrome / Safari / iOS PWA とスピーカー出力は未確認。旧配布版からの最初の更新には旧版の更新処理が使われるため、旧版の問題は新版から遡及修正できない。
 - PR #231 のレビュー A1–A4 に対応。更新中の描画監視を停止し、取消時に最新の保留描画を新しい試行で再送する。既存の描画失敗は保持する。更新準備の所有権を試行ごとに管理し、BFCache と破棄時に無効化する。新 surface 候補の通知時点で旧停止証明を失効させ、現 surface の challenge と停止 ACK を要求する。
 - 本番 PWA E2E 15 件成功。Source 表示を保存して再起動後に楽譜を作成する経路、停止 ACK を期限まで破棄した後の無編集復旧と再試行、BFCache 中断と旧 ACK、復元後の下書き・controller・自動再生の有無を検証した。Chromium / WebKit の競合 E2E 8 件成功。各不一致 ACK の runtime 到達、新 surface の停止 ACK、遅延処理と破棄、復帰処理中の再 pagehide を検証した。
+
+## Issue #232: 引用符付き小節歌詞
+
+- 通常小節と TAB 小節に共通の引用符構文を実装した。旧 `l:` と `~"..."` は位置付きエラーとする。共通スキャナーが UTF-16 範囲と復号値を所有する。
+- TAB 歌詞を声部小節に保持し、音節との競合時は警告して音節を優先する。反復は歌詞を複製しない。Preview と PDF は同じ SVG を使う。
+- Interchange の TAB 歌詞を往復可能にし、GP 出力とコードストラム変換では表現不能な歌詞を拒否する。配布例と教材を移行し、Help、AI、学習カタログを同期した。#218 の ID と #224 の参照 ID を維持した。
+- macOS arm64、VS Code 1.151.1、Playwright Chromium/WebKit で検証。単体 1,232 件、Web 単体 134 件、Web 型検査、Help/AI/Learning、文法 JSON、prepublish、VSIX 一覧、Safari 26.6.2 スモークが成功した。
+- `npm test` は VS Code E2E 149 件成功、7 件 pending、既存 #212 の2件と #217 の1件が失敗した。失敗3件の個別診断は成功した。全体実行を成功とは扱わない。
+- Web E2E の独立実行は473件成功、6件スキップ、WebKit の Drive 接続1件がタイムアウトした。該当テストの個別診断は成功した。
+- VS Code と Chromium の4例の描画証拠を [issue-232](evidence/issue-232/vscode-mixed.png) に保存した。VS Code の900px撮影はホスト画面の切れで失敗し、通常幅で取得した画像を採用した。Windows/Linux と実機音声出力は未実施。

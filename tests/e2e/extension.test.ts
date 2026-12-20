@@ -3347,7 +3347,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       const source = [
         'title: Compact lyric duration fallback',
         'time: 4/4',
-        '| C l:"first fallback phrase" | G l:"second fallback phrase" | Am l:"third fallback phrase" | F l:"fourth fallback phrase" |'
+        '| C "first fallback phrase" | G "second fallback phrase" | Am "third fallback phrase" | F "fourth fallback phrase" |'
       ].join('\n');
       const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
       await showAndFocus(doc);
@@ -7773,7 +7773,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       'bpm: 120',
       '',
       '[Intro]',
-      '| C G | Am Em | l:"テスト歌詞"',
+      '| C G | Am Em | "テスト歌詞"',
       '| F C | Dm G |'
     ].join('\n');
 

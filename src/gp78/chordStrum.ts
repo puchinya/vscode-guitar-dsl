@@ -286,6 +286,8 @@ export function planGp78ChordStrum(score: InterchangeScore): Gp78StrumPlan {
   for (let measureIndex = 0; measureIndex < score.measures.length; measureIndex += 1) {
     const measure = score.measures[measureIndex];
     const voices = measure.tabVoices ?? [];
+    const lyricVoice = voices.findIndex(voice => voice.measureLyric !== undefined);
+    if (lyricVoice >= 0) return unavailable('unsupportedLyrics', `/measures/${measureIndex}/tabVoices/${lyricVoice}/measureLyric`, 'TAB measure lyrics cannot be converted to rhythm lyrics.');
     if (voices.some(voice => voice.voice !== 1) || voices.length > 1) {
       return unavailable('unsupportedNotes', `/measures/${measureIndex}/tabVoices`, 'Only one TAB voice (voice 1) can be optimized.');
     }

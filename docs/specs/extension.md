@@ -85,7 +85,7 @@
   - 小節線・反復記号: `|`, `|:`, `:|`, `|::|`, `||`, `%` (`punctuation.definition.bar.guitardsl`, `keyword.operator.repeat.guitardsl`)
   - コードネーム: `C`, `Am7`, `G/B`, `F#m7-5` 等 (`constant.other.chord.guitardsl`)
   - リズム指定子: `4`, `8`, `16`, `v`, `^`, `(v)`, `>v`, `_` (`keyword.operator.rhythm.guitardsl`)
-  - 歌詞トークン: `l:"..."` (`string.quoted.double.lyric.guitardsl`)
+  - 歌詞トークン: `"..."` (`string.quoted.double.lyric.guitardsl`)
   - 特殊記号・カッコ番号: `1.`, `2.`, `segno`, `coda`, `fine` (`keyword.control.navigation.guitardsl`)
   - 改ページ記号: `pagebreak` (`keyword.control.pagebreak.guitardsl`)
   - コード定義行: 行頭 `chord` (`keyword.other.chord-definition.guitardsl`)、コード名 (`entity.name.type.chord.guitardsl`)、`@ラベル` (`entity.other.attribute-name.chord-label.guitardsl`)、`=`、フレット文字列 (`constant.numeric.frets.guitardsl`)、`base:` `fingers:` `barre:` オプション (`variable.parameter.chord-option.guitardsl`)
@@ -809,7 +809,7 @@ Inspector は編集補助機能を同じ場所へ段階的に集約するため�
 | エラー | 不正な奏法、音高を必要とする奏法の休符・スラッシュへの指定（§8.4, §12.2.1） |
 | 警告 | 接続先のない奏法・装飾音符、スラーの入れ子・対応なし・閉じられていない（§12.2.1） |
 | 警告 | 歌詞の音節数と音符数の不一致、`\|` 位置の不一致（§13.2） |
-| 警告 | 同一小節での `l:"..."` とメロディの併記（§9.2） |
+| 警告 | 同一小節での `"..."` とメロディの併記（§9.2） |
 | 警告 | `measures_per_row` の範囲外・不正値（§14.3） |
 | エラー | 不正なコード定義（§7.4.3） |
 | 警告 | コード定義の重複、定義のない `@ラベル` の参照（§7.4.3） |
@@ -1154,7 +1154,7 @@ VS Code 標準の Agent / Chat が GuitarDSL の言語仕様と既存の決定�
 - **事後条件**: すべての計画を検証してから編集を作る（部分的な編集をしない）。編集後のソースを再解析し、変更した小節が計画どおりのリズムになり、小節数・コード・歌詞が変わらないことを確かめる。満たさなければ `editRejected` で失敗し、編集しない。1 回の呼び出しは 1 つの取り消し可能な編集である。
 
 #### 8.7.9 セクション切替とエンディング
-- **歌唱のタイミング**: 現在のセクションの最後の 2 小節と次のセクションの最初の小節から判定する。`mel:` と `lyr:` の音節がある場合は `exact`、小節の歌詞 `l:"…"` だけの場合は `measureOnly`、歌詞がない場合は `none`。`exact` では、歌われる音（音節のある音と、そこからのタイ・メリスマ）の最後の終わりを `currentLastSungEnd`（最終小節の始まりからの拍。前の小節なら負）とし、複数番の歌詞では最も遅いものを使う。`currentTrailingSpaceBeats` は小節末までの空き、`nextFirstSungOnset` は次のセクションで最初に歌われる位置である。タイ・ハイフン（`sun-`）・メリスマで歌が境界を越える場合は `continuesByTie` / `continuesByHyphen` / `continuesByMelisma` が `true`。
+- **歌唱のタイミング**: 現在のセクションの最後の 2 小節と次のセクションの最初の小節から判定する。`mel:` と `lyr:` の音節がある場合は `exact`、小節の歌詞 `"…"` だけの場合は `measureOnly`、歌詞がない場合は `none`。`exact` では、歌われる音（音節のある音と、そこからのタイ・メリスマ）の最後の終わりを `currentLastSungEnd`（最終小節の始まりからの拍。前の小節なら負）とし、複数番の歌詞では最も遅いものを使う。`currentTrailingSpaceBeats` は小節末までの空き、`nextFirstSungOnset` は次のセクションで最初に歌われる位置である。タイ・ハイフン（`sun-`）・メリスマで歌が境界を越える場合は `continuesByTie` / `continuesByHyphen` / `continuesByMelisma` が `true`。
 - **セクション切替**: 候補を上から順に検証し、最初に合法なものだけを適用する。すべて不成立なら基本のパターンのままにし、エンジンが別の候補を作らない。合法の条件は次のとおり。
   - 対象の小節（`%` でなく、インライン音高を含まない）の長さ・コードの提示・ダウン / アップを満たす。
   - `exact` の場合、歌の終わりより前のリズムを変えない（歌の終わりをまたぐ音の長さだけは変わってよい）。

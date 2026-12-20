@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { findGuitarDslInlineCommentStart, parseGuitarDsl } from './compiler';
+import { isMeasureLyricPosition } from './measureLyrics';
 import { isGuitarDslDocument } from './documentResolver';
 import { resolveLocale, getMessages, type SupportedLocale } from './i18n';
 import {
@@ -101,6 +102,7 @@ function targetAt(score: ReturnType<typeof parseGuitarDsl>, editor: vscode.TextE
     };
   }
   const line = editor.document.lineAt(position.line).text;
+  if (isMeasureLyricPosition(line, position.character)) return undefined;
   const commentStart = findGuitarDslInlineCommentStart(line);
   if (!line.trimStart().startsWith('|') || (commentStart >= 0 && position.character >= commentStart)) return undefined;
   const bar = line.lastIndexOf('|', Math.max(0, position.character - 1));

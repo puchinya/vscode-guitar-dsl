@@ -144,3 +144,7 @@ Invalid positions are reported at the source token; invalid notes are omitted fr
 ## Verification strategy
 
 Pure model tests cover structural token/effect parsing, typed schemas, positions, duplicates, ties, connections, and immutable deep copies. Compiler tests cover pitch authority, relative frets, separate cursors, fragments, repeats, lyrics, diagnostics and deterministic recovery. Renderer/layout tests cover geometry, staff/rhythm/effect marks, Preview/PDF parity, and unchanged no-TAB goldens. Transform suites assert structured failures and unchanged source bytes. Grammar and generated Help/AI checks follow their canonical gates. Required rendered Preview fixtures are inspected and attached to Issue #89 before delivery.
+
+### Measure lyrics (Issue #232)
+
+A top-level quoted token in a TAB cell belongs to `TabVoiceMeasure.measureLyric`. The cell scanner separates it from music before repeat and duration processing, preserving nested effect arguments. Repeats clone music and retain only the destination lyric. The compiler checks for syllable slots after lyric assignment, including explicit skips, and warns at the quote when both are present. Layout reserves space for visible measure lyrics, and the TAB renderer centers them within the measure. Syllables take display priority. The shared page SVG remains the Preview and PDF authority.

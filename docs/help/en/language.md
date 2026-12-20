@@ -151,10 +151,10 @@ A measure with no rhythm gets a default pattern. The beats in a measure must add
 <!-- help-sources: syntax:9 -->
 <!-- learn-id: language-lyrics -->
 
-Put `l:"..."` (or `~"..."`) inside a measure to write lyrics under it:
+Put `"..."` inside a measure to write lyrics under it. TAB uses the same syntax. Each measure accepts one lyric without consuming beats. Legacy `l:` and `~"..."` lyric forms are unsupported.
 
 ```guitardsl
-| C | 8.d 8.u 4.d 8.d 8.u 4.d l:"walking in the morning light" |
+| C | 8.d 8.u 4.d 8.d 8.u 4.d "walking in the morning light" |
 ```
 
 ### Page Breaks

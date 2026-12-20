@@ -17,7 +17,7 @@ Read only the headings you need. Its `## N.` sections: 1–3 overview, lexical r
 
 1. Use only syntax the reference defines. Otherwise say so; never invent notation.
 2. Check the relevant section before writing an unconfirmed construct.
-   Lines never continue: keep each `mel:` / `lyr:` on one line, or repeat the prefix per line (`## 6.3`). Lyrics go only in `lyr:` or `l:"..."`, one syllable per sung note.
+   Lines never continue: keep each `mel:` / `lyr:` on one line, or repeat the prefix per line (`## 6.3`). Use `lyr:` for syllables and `"..."` for one measure lyric in a rhythm or TAB cell.
 3. After you create or materially edit GuitarDSL, run `guitardsl_validate_dsl` (`#guitardslValidate`). Fix every error and revalidate. Fix warnings too (syllable counts, measure lengths) unless the user asked for that notation.
 4. Never compute capo changes, playability, Beginner Mode substitutions or sounding transposition yourself; use:
    - `guitardsl_analyze_playability` (`#guitardslPlayability`)

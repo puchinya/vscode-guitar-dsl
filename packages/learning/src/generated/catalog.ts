@@ -83,8 +83,8 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "en": "Getting Started"
       },
       "body": {
-        "ja": "いちばん簡単な始め方は、アクティビティバーの **GuitarDSL** アイコンからサイドバーを開くことです。**はじめる** の **テンプレートから新規作成** または **サンプルを開く** を選ぶと、編集できる無題の楽譜が開きます。そのまま下の手順 3 に進めます。\n\n自分でファイルを作る場合:\n\n1. `song.guitardsl` などの名前でファイルを作ります。\n2. 短い楽譜を書きます。\n\n   ```guitardsl\n   title: はじめての曲\n   key: G\n   bpm: 96\n\n   [Aメロ]\n   | G | 4.d 4.d 8.d 8.u 4.d |\n   | C D | 8.d 8.u 4.d 8.d 8.u 4.d l:\"こんにちは せかい\" |\n   ```\n\n3. プレビューを開きます。エディタ右上の **プレビューを横に開く** アイコンを押すか、コマンドパレットから **GuitarDSL: プレビューを横に開く** を実行します。入力に合わせてプレビューが更新されます。\n4. PDF を保存します。プレビューのツールバーの **📄 PDF保存** を押すか、**GuitarDSL: PDF出力 / 印刷** を実行します。",
-        "en": "The easiest way to start is the **GuitarDSL** icon in the Activity Bar, which opens the GuitarDSL sidebar. Under **Get Started**, choose **New from Template** or **Open Sample** to open an editable untitled score, then continue with step 3 below.\n\nTo create a file yourself:\n\n1. Create a file named, for example, `song.guitardsl`.\n2. Type a small score:\n\n   ```guitardsl\n   title: My First Song\n   key: G\n   bpm: 96\n\n   [Verse]\n   | G | 4.d 4.d 8.d 8.u 4.d |\n   | C D | 8.d 8.u 4.d 8.d 8.u 4.d l:\"hello world\" |\n   ```\n\n3. Open the preview. Click the **Open Preview to the Side** icon in the editor title bar, or run **GuitarDSL: Open Preview to the Side** from the Command Palette. The preview updates as you type.\n4. Save a PDF. Click **📄 Save PDF** in the preview toolbar, or run **GuitarDSL: Export PDF / Print**."
+        "ja": "いちばん簡単な始め方は、アクティビティバーの **GuitarDSL** アイコンからサイドバーを開くことです。**はじめる** の **テンプレートから新規作成** または **サンプルを開く** を選ぶと、編集できる無題の楽譜が開きます。そのまま下の手順 3 に進めます。\n\n自分でファイルを作る場合:\n\n1. `song.guitardsl` などの名前でファイルを作ります。\n2. 短い楽譜を書きます。\n\n   ```guitardsl\n   title: はじめての曲\n   key: G\n   bpm: 96\n\n   [Aメロ]\n   | G | 4.d 4.d 8.d 8.u 4.d |\n   | C D | 8.d 8.u 4.d 8.d 8.u 4.d \"こんにちは せかい\" |\n   ```\n\n3. プレビューを開きます。エディタ右上の **プレビューを横に開く** アイコンを押すか、コマンドパレットから **GuitarDSL: プレビューを横に開く** を実行します。入力に合わせてプレビューが更新されます。\n4. PDF を保存します。プレビューのツールバーの **📄 PDF保存** を押すか、**GuitarDSL: PDF出力 / 印刷** を実行します。",
+        "en": "The easiest way to start is the **GuitarDSL** icon in the Activity Bar, which opens the GuitarDSL sidebar. Under **Get Started**, choose **New from Template** or **Open Sample** to open an editable untitled score, then continue with step 3 below.\n\nTo create a file yourself:\n\n1. Create a file named, for example, `song.guitardsl`.\n2. Type a small score:\n\n   ```guitardsl\n   title: My First Song\n   key: G\n   bpm: 96\n\n   [Verse]\n   | G | 4.d 4.d 8.d 8.u 4.d |\n   | C D | 8.d 8.u 4.d 8.d 8.u 4.d \"hello world\" |\n   ```\n\n3. Open the preview. Click the **Open Preview to the Side** icon in the editor title bar, or run **GuitarDSL: Open Preview to the Side** from the Command Palette. The preview updates as you type.\n4. Save a PDF. Click **📄 Save PDF** in the preview toolbar, or run **GuitarDSL: Export PDF / Print**."
       },
       "keywords": {
         "ja": [
@@ -107,7 +107,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "15",
-          "reviewedSourceSha256": "023cec33d86883d2f25d9492a04b38e0b27adf0fec32baa0ef92a3cea2041bda"
+          "reviewedSourceSha256": "5d4ff29822aa5f696941da2a984ed7d50933185ffc48043cd5e6bbacb153db5d"
         },
         {
           "source": "extension",
@@ -155,7 +155,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "5A",
-          "reviewedSourceSha256": "49ec8ed8bb2f8282a0c2af7b3f937099c5b1e24ea344ba1c3d797b7280018ea3"
+          "reviewedSourceSha256": "4df0174822fbbddd0dd6021fc92ac0db7e9a70d0ae2902357983f309704c9a20"
         }
       ]
     },
@@ -349,7 +349,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "2",
-          "reviewedSourceSha256": "eac9a1ed59298c3d35b921ece46fbeede4970578ad24b0f3268bb826d89c973b"
+          "reviewedSourceSha256": "2d966f4a425907248352f93d2758746b92d63aea4f98ebce9457abba71da3340"
         },
         {
           "source": "extension",
@@ -359,7 +359,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "5A",
-          "reviewedSourceSha256": "49ec8ed8bb2f8282a0c2af7b3f937099c5b1e24ea344ba1c3d797b7280018ea3"
+          "reviewedSourceSha256": "4df0174822fbbddd0dd6021fc92ac0db7e9a70d0ae2902357983f309704c9a20"
         },
         {
           "source": "extension",
@@ -931,7 +931,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "8",
-          "reviewedSourceSha256": "abc9b65684e9cd52a44d58ee801ee5418fcf5cf3e787e6f8010a423b35d00959"
+          "reviewedSourceSha256": "e5e7d85d0a088216b1265da5444aefc7c2467d02cd5c26d28eed20972d424eaa"
         }
       ]
     },
@@ -1083,7 +1083,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -1126,12 +1126,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ]
     },
@@ -1230,7 +1230,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ]
     },
@@ -1244,8 +1244,8 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "en": "Lyrics"
       },
       "body": {
-        "ja": "小節の中に `l:\"...\"`（または `~\"...\"`）を書くと、その小節の下に歌詞を表示します。\n\n```guitardsl\n| C | 8.d 8.u 4.d 8.d 8.u 4.d l:\"あさのひかりを あびながら\" |\n```",
-        "en": "Put `l:\"...\"` (or `~\"...\"`) inside a measure to write lyrics under it:\n\n```guitardsl\n| C | 8.d 8.u 4.d 8.d 8.u 4.d l:\"walking in the morning light\" |\n```"
+        "ja": "小節に `\"...\"` を書くと、その下に歌詞を表示します。TAB も同じ構文です。歌詞は小節につき1個で、拍を消費しません。旧 `l:` と `~\"...\"` は使用できません。\n\n```guitardsl\n| C | 8.d 8.u 4.d 8.d 8.u 4.d \"あさのひかりを あびながら\" |\n```",
+        "en": "Put `\"...\"` inside a measure to write lyrics under it. TAB uses the same syntax. Each measure accepts one lyric without consuming beats. Legacy `l:` and `~\"...\"` lyric forms are unsupported.\n\n```guitardsl\n| C | 8.d 8.u 4.d 8.d 8.u 4.d \"walking in the morning light\" |\n```"
       },
       "keywords": {
         "ja": [
@@ -1261,7 +1261,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "9",
-          "reviewedSourceSha256": "47ec63c5a6038188fc3dd6f53b8e6a11c91e3754c90228c4a9836ca90f76635f"
+          "reviewedSourceSha256": "a43bd1d6666755ba42082d4a43556ae10ac988e87a8582e16561e17ddba77dbc"
         }
       ]
     },
@@ -1370,7 +1370,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ]
     },
@@ -1568,7 +1568,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "5A",
-          "reviewedSourceSha256": "49ec8ed8bb2f8282a0c2af7b3f937099c5b1e24ea344ba1c3d797b7280018ea3"
+          "reviewedSourceSha256": "4df0174822fbbddd0dd6021fc92ac0db7e9a70d0ae2902357983f309704c9a20"
         }
       ]
     },
@@ -1582,8 +1582,8 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "en": "Squiggles and the Problems Panel"
       },
       "body": {
-        "ja": "GuitarDSL は入力中にファイルを検査します。\n\n- **エラー**: その行・トークンは無視されます（例: 未知のスコアイベント、不正なコード定義）。\n- **警告**: 楽譜は描画されますが、意図どおりでない可能性があります（例: 拍数が合わない小節）。\n\n波線にマウスを置くか、**問題** パネルでメッセージを確認してください。よくある原因は次のとおりです。\n\n| メッセージの内容 | 確認すること |\n|---|---|\n| 小節の長さ | 小節内のリズム・音符の合計を拍子に合わせます（4/4 なら 4 拍）。リズムトークンの付点は `4.` ではなく `4+8` と書きます。 |\n| 音名が大文字 | メロディの音名は小文字です（`e4/8`）。大文字はコード名として扱われます。 |\n| `mel:` の最初の音符 | 各 `mel:` 行と各 `let` 定義の最初の音符には、オクターブと長さが必要です（`e4/8`）。 |\n| `mel:` のセルが多すぎる | 同じセクション内で、メロディのない小節よりメロディのセルが多くなっています。 |\n| 音節の数 | `lyr:` の音節数と歌う音符の数が合っていません。`_` で伸ばし、`*` で音符を飛ばせます。 |\n| `l:\"...\"` とメロディの併記 | メロディのある小節は `lyr:` を使います。その小節の `l:\"...\"` は表示されません。 |\n| チューニング | `tuning:` はヘッダーに1回だけ書きます。プリセット名を確認するか、第6弦から第1弦までの音高を6つ、オクターブ付きで空白区切りにします（例: `D2 A2 D3 G3 A3 D4`）。 |\n| コード定義 | フレットを第6弦から第1弦の順に6つ書きます。数字はカポ位置からの相対フレットで、押弦位置は開始フレットから5フレット以内、カポを含む物理フレット24以下にします。不正な行は無視され、コード名を予約しません。有効な重複定義は最初のものを使います。 |\n| 定義のない `@ラベル` | `C@x` を使っているのに `chord C@x = ...` がありません。ラベルなしの `C` の押さえ方で描画されます。 |\n| `let` / `$名前` | 未定義の名前、循環参照、定義の中の `%`、使えない位置での参照（例: リズムトークンを含む定義を `mel:` で使う）。 |\n| 同時複数音 | `[...]` の各音にオクターブが必要です。括弧の中に空白は書けず、`]` の後の長さは必須です。タイは同じ音高集合のグループへ続けます。単音とグループの間のタイは使えません。 |\n| 解釈できないトークン | 小節には、コード・リズム・音符・`$名前`・`%`・1 番 / 2 番カッコ・演奏順序記号・`l:\"...\"` だけを書けます。歌詞は `lyr:` か `l:\"...\"` に書きます。 |\n| 続きの行 | `mel:` / `lyr:` の次の行を字下げして `\\| ... \\|` と続けることはできません（その行は小節になりません）。1 行にまとめるか、行ごとに `mel:` / `lyr:` を付けます。 |\n| `:\\|` に対応する `\\|:` がない | 繰り返す範囲の最初に `\\|:` を書きます。 |",
-        "en": "GuitarDSL checks your file as you type.\n\n- **Errors** mean a line or token is ignored, for example an unknown score event or an invalid chord definition.\n- **Warnings** mean the score still renders but probably not as intended, for example a measure whose beats do not add up.\n\nHover over a squiggle or open the **Problems** panel to read the message. Common causes:\n\n| Message is about… | What to check |\n|---|---|\n| Measure length | The rhythm or notes in the measure must add up to the time signature (4 beats in 4/4). Remember that dotted rhythm tokens are written `4+8`, not `4.`. |\n| Uppercase note name | Melody notes are lowercase (`e4/8`). Uppercase letters are chord names. |\n| First note of `mel:` | The first note on each `mel:` line, and in each `let` definition, needs both octave and length (`e4/8`). |\n| Too many `mel:` cells | There are more melody cells than measures without a melody above them in the same section. |\n| Syllable count | The number of `lyr:` syllables does not match the sung notes. Use `_` to extend a syllable and `*` to skip a note. |\n| `l:\"...\"` together with a melody | A measure with a melody uses `lyr:` lyrics, so `l:\"...\"` is not drawn there. |\n| Tuning | Write `tuning:` once in the header. Use a known preset or six octave-qualified pitches, separated by spaces, from the 6th string to the 1st (for example, `D2 A2 D3 G3 A3 D4`). |\n| Chord definition | Write six fret values from the 6th string to the 1st. Numbers are relative to the capo; fretted notes must stay within 5 frets of the start fret and at or below physical fret 24, including the capo. Invalid rows are ignored and do not reserve a chord name; among valid duplicates, the first is used. |\n| Unknown `@label` | `C@x` is used but no `chord C@x = ...` exists. The plain `C` shape is drawn instead. |\n| `let` / `$name` | Undefined names, circular references, `%` inside a definition, or a fragment used where it is not allowed (for example, rhythm tokens in `mel:`). |\n| Note groups | Each note in `[...]` needs an octave, there are no spaces inside the brackets, and a length is required after `]`. Group ties must continue into the same pitch group; mixed single/group ties are invalid. |\n| Unrecognized token | A measure can hold only chords, rhythm tokens, notes, `$name`, `%`, volta brackets, navigation marks and `l:\"...\"`. Lyrics belong in `lyr:` or `l:\"...\"`. |\n| Continuation line | A `mel:` / `lyr:` line cannot continue on an indented `\\| ... \\|` line (that line is not read as measures). Put it on one line, or start each line with `mel:` / `lyr:`. |\n| `:\\|` without `\\|:` | Write `\\|:` at the start of the passage to repeat. |"
+        "ja": "GuitarDSL は入力中にファイルを検査します。\n\n- **エラー**: その行・トークンは無視されます（例: 未知のスコアイベント、不正なコード定義）。\n- **警告**: 楽譜は描画されますが、意図どおりでない可能性があります（例: 拍数が合わない小節）。\n\n波線にマウスを置くか、**問題** パネルでメッセージを確認してください。よくある原因は次のとおりです。\n\n| メッセージの内容 | 確認すること |\n|---|---|\n| 小節の長さ | 小節内のリズム・音符の合計を拍子に合わせます（4/4 なら 4 拍）。リズムトークンの付点は `4.` ではなく `4+8` と書きます。 |\n| 音名が大文字 | メロディの音名は小文字です（`e4/8`）。大文字はコード名として扱われます。 |\n| `mel:` の最初の音符 | 各 `mel:` 行と各 `let` 定義の最初の音符には、オクターブと長さが必要です（`e4/8`）。 |\n| `mel:` のセルが多すぎる | 同じセクション内で、メロディのない小節よりメロディのセルが多くなっています。 |\n| 音節の数 | `lyr:` の音節数と歌う音符の数が合っていません。`_` で伸ばし、`*` で音符を飛ばせます。 |\n| `\"...\"` とメロディの併記 | メロディのある小節は `lyr:` を使います。その小節の `\"...\"` は表示されません。 |\n| チューニング | `tuning:` はヘッダーに1回だけ書きます。プリセット名を確認するか、第6弦から第1弦までの音高を6つ、オクターブ付きで空白区切りにします（例: `D2 A2 D3 G3 A3 D4`）。 |\n| コード定義 | フレットを第6弦から第1弦の順に6つ書きます。数字はカポ位置からの相対フレットで、押弦位置は開始フレットから5フレット以内、カポを含む物理フレット24以下にします。不正な行は無視され、コード名を予約しません。有効な重複定義は最初のものを使います。 |\n| 定義のない `@ラベル` | `C@x` を使っているのに `chord C@x = ...` がありません。ラベルなしの `C` の押さえ方で描画されます。 |\n| `let` / `$名前` | 未定義の名前、循環参照、定義の中の `%`、使えない位置での参照（例: リズムトークンを含む定義を `mel:` で使う）。 |\n| 同時複数音 | `[...]` の各音にオクターブが必要です。括弧の中に空白は書けず、`]` の後の長さは必須です。タイは同じ音高集合のグループへ続けます。単音とグループの間のタイは使えません。 |\n| 解釈できないトークン | 小節には、コード・リズム・音符・`$名前`・`%`・1 番 / 2 番カッコ・演奏順序記号・`\"...\"` だけを書けます。歌詞は `lyr:` か `\"...\"` に書きます。 |\n| 続きの行 | `mel:` / `lyr:` の次の行を字下げして `\\| ... \\|` と続けることはできません（その行は小節になりません）。1 行にまとめるか、行ごとに `mel:` / `lyr:` を付けます。 |\n| `:\\|` に対応する `\\|:` がない | 繰り返す範囲の最初に `\\|:` を書きます。 |",
+        "en": "GuitarDSL checks your file as you type.\n\n- **Errors** mean a line or token is ignored, for example an unknown score event or an invalid chord definition.\n- **Warnings** mean the score still renders but probably not as intended, for example a measure whose beats do not add up.\n\nHover over a squiggle or open the **Problems** panel to read the message. Common causes:\n\n| Message is about… | What to check |\n|---|---|\n| Measure length | The rhythm or notes in the measure must add up to the time signature (4 beats in 4/4). Remember that dotted rhythm tokens are written `4+8`, not `4.`. |\n| Uppercase note name | Melody notes are lowercase (`e4/8`). Uppercase letters are chord names. |\n| First note of `mel:` | The first note on each `mel:` line, and in each `let` definition, needs both octave and length (`e4/8`). |\n| Too many `mel:` cells | There are more melody cells than measures without a melody above them in the same section. |\n| Syllable count | The number of `lyr:` syllables does not match the sung notes. Use `_` to extend a syllable and `*` to skip a note. |\n| `\"...\"` together with a melody | A measure with a melody uses `lyr:` lyrics, so `\"...\"` is not drawn there. |\n| Tuning | Write `tuning:` once in the header. Use a known preset or six octave-qualified pitches, separated by spaces, from the 6th string to the 1st (for example, `D2 A2 D3 G3 A3 D4`). |\n| Chord definition | Write six fret values from the 6th string to the 1st. Numbers are relative to the capo; fretted notes must stay within 5 frets of the start fret and at or below physical fret 24, including the capo. Invalid rows are ignored and do not reserve a chord name; among valid duplicates, the first is used. |\n| Unknown `@label` | `C@x` is used but no `chord C@x = ...` exists. The plain `C` shape is drawn instead. |\n| `let` / `$name` | Undefined names, circular references, `%` inside a definition, or a fragment used where it is not allowed (for example, rhythm tokens in `mel:`). |\n| Note groups | Each note in `[...]` needs an octave, there are no spaces inside the brackets, and a length is required after `]`. Group ties must continue into the same pitch group; mixed single/group ties are invalid. |\n| Unrecognized token | A measure can hold only chords, rhythm tokens, notes, `$name`, `%`, volta brackets, navigation marks and `\"...\"`. Use `lyr:` for syllables and `\"...\"` for measure lyrics. Legacy `l:` is unsupported. |\n| Continuation line | A `mel:` / `lyr:` line cannot continue on an indented `\\| ... \\|` line (that line is not read as measures). Put it on one line, or start each line with `mel:` / `lyr:`. |\n| `:\\|` without `\\|:` | Write `\\|:` at the start of the passage to repeat. |"
       },
       "keywords": {
         "ja": [
@@ -1603,12 +1603,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "5A",
-          "reviewedSourceSha256": "49ec8ed8bb2f8282a0c2af7b3f937099c5b1e24ea344ba1c3d797b7280018ea3"
+          "reviewedSourceSha256": "4df0174822fbbddd0dd6021fc92ac0db7e9a70d0ae2902357983f309704c9a20"
         },
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
@@ -1618,7 +1618,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -1993,7 +1993,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         }
       ],
       "topicIds": [
@@ -2067,7 +2067,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
@@ -2077,7 +2077,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "topicIds": [
@@ -2240,7 +2240,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "topicIds": [
@@ -2313,7 +2313,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "topicIds": [
@@ -2386,7 +2386,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "topicIds": [
@@ -2459,7 +2459,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -2611,7 +2611,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
@@ -2768,7 +2768,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "9",
-          "reviewedSourceSha256": "47ec63c5a6038188fc3dd6f53b8e6a11c91e3754c90228c4a9836ca90f76635f"
+          "reviewedSourceSha256": "a43bd1d6666755ba42082d4a43556ae10ac988e87a8582e16561e17ddba77dbc"
         },
         {
           "source": "syntax",
@@ -2797,8 +2797,8 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
             "score-lyrics-starter"
           ],
           "body": {
-            "ja": "## 書式\n\nメロディのない小節では `l:\"うみへ\"` を小節内に書くと、文字列全体が小節の下に出ます。メロディの直後には `lyr: ひ か る` と書き、空白区切りの音節を1音ずつ割り当てます。休符と装飾音符は音節の枠を取りません。\n\n## 譜面で確認\n\n第1小節では「ひ」「か」「る」が別々の符頭の下、第2小節では「うみへ」が小節の下にまとまります。音節が足りなかったり余ったりすると警告になるので、音符と音節の数を確認します。\n\n## 編集課題\n\n第1小節の歌詞が載る3音を、4分の E4、4分の G4、2分の C5 にしてください。",
-            "en": "## Syntax\n\nIn a bar without melody, put `l:\"うみへ\"` inside the bar to place the whole phrase below it. Immediately after a melody line, use `lyr: ひ か る` to assign the space-separated syllables to successive notes. Rests and grace notes take no syllable slots.\n\n## Read the score\n\nIn bar 1, the Japanese syllables hi, ka, and ru sit below separate noteheads. In bar 2, umi e appears together below the measure. A syllable count that differs from the note slots produces a warning.\n\n## Editing task\n\nSet the three notes carrying the lyrics in bar 1 to E4 quarter, G4 quarter, and C5 half."
+            "ja": "## 書式\n\nメロディのない小節では `\"うみへ\"` を小節内に書くと、文字列全体が小節の下に出ます。メロディの直後には `lyr: ひ か る` と書き、空白区切りの音節を1音ずつ割り当てます。休符と装飾音符は音節の枠を取りません。\n\n## 譜面で確認\n\n第1小節では「ひ」「か」「る」が別々の符頭の下、第2小節では「うみへ」が小節の下にまとまります。音節が足りなかったり余ったりすると警告になるので、音符と音節の数を確認します。\n\n## 編集課題\n\n第1小節の歌詞が載る3音を、4分の E4、4分の G4、2分の C5 にしてください。",
+            "en": "## Syntax\n\nIn a bar without melody, put `\"うみへ\"` inside the bar to place the whole phrase below it. Immediately after a melody line, use `lyr: ひ か る` to assign the space-separated syllables to successive notes. Rests and grace notes take no syllable slots.\n\n## Read the score\n\nIn bar 1, the Japanese syllables hi, ka, and ru sit below separate noteheads. In bar 2, umi e appears together below the measure. A syllable count that differs from the note slots produces a warning.\n\n## Editing task\n\nSet the three notes carrying the lyrics in bar 1 to E4 quarter, G4 quarter, and C5 half."
           }
         },
         {
@@ -2941,12 +2941,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "topicIds": [
@@ -3024,7 +3024,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "topicIds": [
@@ -3098,7 +3098,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "topicIds": [
@@ -3181,7 +3181,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "topicIds": [
@@ -3256,12 +3256,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "topicIds": [
@@ -3341,7 +3341,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -3425,7 +3425,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -3593,7 +3593,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "topicIds": [
@@ -3648,7 +3648,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
             "ja": "コード譜の前半8小節に小節単位の l: 歌詞を追加します。例には前半を示しています。歌詞はそれぞれのリズムセルに記します。",
             "en": "Add the first eight bar-level l: lyrics to the chord chart. The example shows the first half; each lyric belongs in its own rhythm cell."
           },
-          "snippet": "| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"秋の\" |\n| C G7     | % l:\"夕日に\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"照る山\" |\n| C G7     | % l:\"紅葉\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"濃いも\" |\n| C G7     | % l:\"薄いも\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"数ある\" |\n| C G7     | % l:\"中に\" |"
+          "snippet": "| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u \"秋の\" |\n| C G7     | % \"夕日に\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u \"照る山\" |\n| C G7     | % \"紅葉\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u \"濃いも\" |\n| C G7     | % \"薄いも\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u \"数ある\" |\n| C G7     | % \"中に\" |"
         },
         {
           "id": "add-lyrics-second-half",
@@ -3661,7 +3661,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
             "ja": "9〜16小節を加えて1番を完成させます。リズムが%の小節でもコードセルは明示します。",
             "en": "Finish the first verse with bars 9–16. Keep each chord cell explicit, including bars whose rhythm uses %."
           },
-          "snippet": "| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u l:\"松を\" |\n| C Em     | % l:\"いろどる\" |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u l:\"楓や\" |\n| G7       | % l:\"蔦は\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"山の\" |\n| Am Fmaj7 | % l:\"ふもとの\" |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u l:\"裾\" |\n| C        | % l:\"模様\" |"
+          "snippet": "| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u \"松を\" |\n| C Em     | % \"いろどる\" |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u \"楓や\" |\n| G7       | % \"蔦は\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u \"山の\" |\n| Am Fmaj7 | % \"ふもとの\" |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u \"裾\" |\n| C        | % \"模様\" |"
         },
         {
           "id": "check-save-a",
@@ -3702,7 +3702,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "topicIds": [
@@ -3780,7 +3780,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -3802,7 +3802,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -3819,12 +3819,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "ja": "コード進行とリズムパターンを使ったオリジナルのアコースティック譜です。",
         "en": "An original acoustic score built around chord changes and rhythm patterns."
       },
-      "source": "title: 風のコンパス - Wind Compass (Acoustic Rhythm Score)\nartist: GuitarDSL Original\ncapo: 0\nkey: C\nbpm: 104\nstyle_chord_size: 15\nstyle_lyric_size: 10\nstyle_title_size: 20\nmemo: 軽快な8ビートストローク。全小節で1小節2回のコードチェンジを行い、小節繰り返し記号（%）とシンコペーションを活用。\n\n[Intro]\n|: C   G   | 4.d 4.d 4.d 4.d |\n|  Am  Em  | % |\n|  F   C   | 4.d 4.d 4.d 4.d |\n|  Dm7 G7  | % :|\n\n[Aメロ]\n| C   G   | 8.d 16.d 16.u 8.d 8.u 8.d 16.d 16.u 8.d 8.u l:\"あさのひかりを あびながら\" |\n| Am  Em  | % l:\"あたらしいドアを ひらく\" |\n| F   C   | 8.d 16.d 16.u 8.d 8.u 8.d 16.d 16.u 8.d 8.u l:\"ちいさなコンパス てににぎり\" |\n| Dm7 G7  | % l:\"まだみぬまちへ あるきだす\" |\n\n[Bメロ]\n| F   C   | 4.d 4.d 4.d 4.d l:\"まよいそうな わかれみちも\" |\n| Dm7 G   | % l:\"かぜが背中を おしてくれる\" |\n| Em  Am  | 4.d 4.d 4.d 4.d l:\"どこまでも ひろがるそらへ\" |\n| Dm7 G7  | % l:\"おもいをとどけよう\" |\n\n---\n\n[サビ]\n| C:2.5 G:1.5   | 4.d 8.d 8.u.a 8.u 8.d 8.d 8.u l:\"めざしたあのばしょへ\" |\n| Am:2.5 Em:1.5 | % l:\"ひかりをつないでゆく\" |\n| F:2.5 C:1.5   | 4.d 8.d 8.u.a 8.u 8.d 8.d 8.u l:\"なみだも えがおにかわる\" |\n| Dm7   G7      | % l:\"ぼくらのものがたり\" |\n\n[間奏]\n|: C   G   | 8.d 16.d 16.u 8.d 8.u 4.d 4.d |\n|  Am  Em  | % |\n|  F   G   | 8.d 16.d 16.u 8.d 8.u 4.d 4.d |\n|  C   C7  | % :|\n\n[Cメロ]\n| F   G   | 4.d 4.d 4.d 4.d l:\"あめのひも かぜのひも\" |\n| Em  Am  | % l:\"あるきつづけてきた\" |\n| Dm7 Em7 | 4.d 4.d 4.d 4.d l:\"つぎのたびが いま\" |\n| F   G7  | 2.d 2.d.a l:\"はじまる\" |\n\n[ラスサビ]\n| C:2.5 G:1.5   | 4.d 8.d 8.u.a 8.u 8.d 8.d 8.u l:\"かがやくみらいへと\" |\n| Am:2.5 Em:1.5 | % l:\"てをのばしてゆこう\" |\n| F:2.5 G:1.5   | 4.d 8.d 8.u.a 8.u 8.d 8.d 8.u l:\"ずっとこのうたを\" |\n| C:2.5 C7:1.5  | % l:\"うたいつづける\" |\n\n[Outro]\n|: C  G   | 4.d 4.d 4.d 4.d l:\"ここからはじまる\" |\n| Am  Em  | % |\n| F   G   | 4.d 4.d 4.d 4.d |\n| C Cadd9 | 2.d 2.d :|\n",
+      "source": "title: 風のコンパス - Wind Compass (Acoustic Rhythm Score)\nartist: GuitarDSL Original\ncapo: 0\nkey: C\nbpm: 104\nstyle_chord_size: 15\nstyle_lyric_size: 10\nstyle_title_size: 20\nmemo: 軽快な8ビートストローク。全小節で1小節2回のコードチェンジを行い、小節繰り返し記号（%）とシンコペーションを活用。\n\n[Intro]\n|: C   G   | 4.d 4.d 4.d 4.d |\n|  Am  Em  | % |\n|  F   C   | 4.d 4.d 4.d 4.d |\n|  Dm7 G7  | % :|\n\n[Aメロ]\n| C   G   | 8.d 16.d 16.u 8.d 8.u 8.d 16.d 16.u 8.d 8.u \"あさのひかりを あびながら\" |\n| Am  Em  | % \"あたらしいドアを ひらく\" |\n| F   C   | 8.d 16.d 16.u 8.d 8.u 8.d 16.d 16.u 8.d 8.u \"ちいさなコンパス てににぎり\" |\n| Dm7 G7  | % \"まだみぬまちへ あるきだす\" |\n\n[Bメロ]\n| F   C   | 4.d 4.d 4.d 4.d \"まよいそうな わかれみちも\" |\n| Dm7 G   | % \"かぜが背中を おしてくれる\" |\n| Em  Am  | 4.d 4.d 4.d 4.d \"どこまでも ひろがるそらへ\" |\n| Dm7 G7  | % \"おもいをとどけよう\" |\n\n---\n\n[サビ]\n| C:2.5 G:1.5   | 4.d 8.d 8.u.a 8.u 8.d 8.d 8.u \"めざしたあのばしょへ\" |\n| Am:2.5 Em:1.5 | % \"ひかりをつないでゆく\" |\n| F:2.5 C:1.5   | 4.d 8.d 8.u.a 8.u 8.d 8.d 8.u \"なみだも えがおにかわる\" |\n| Dm7   G7      | % \"ぼくらのものがたり\" |\n\n[間奏]\n|: C   G   | 8.d 16.d 16.u 8.d 8.u 4.d 4.d |\n|  Am  Em  | % |\n|  F   G   | 8.d 16.d 16.u 8.d 8.u 4.d 4.d |\n|  C   C7  | % :|\n\n[Cメロ]\n| F   G   | 4.d 4.d 4.d 4.d \"あめのひも かぜのひも\" |\n| Em  Am  | % \"あるきつづけてきた\" |\n| Dm7 Em7 | 4.d 4.d 4.d 4.d \"つぎのたびが いま\" |\n| F   G7  | 2.d 2.d.a \"はじまる\" |\n\n[ラスサビ]\n| C:2.5 G:1.5   | 4.d 8.d 8.u.a 8.u 8.d 8.d 8.u \"かがやくみらいへと\" |\n| Am:2.5 Em:1.5 | % \"てをのばしてゆこう\" |\n| F:2.5 G:1.5   | 4.d 8.d 8.u.a 8.u 8.d 8.d 8.u \"ずっとこのうたを\" |\n| C:2.5 C7:1.5  | % \"うたいつづける\" |\n\n[Outro]\n|: C  G   | 4.d 4.d 4.d 4.d \"ここからはじまる\" |\n| Am  Em  | % |\n| F   G   | 4.d 4.d 4.d 4.d |\n| C Cadd9 | 2.d 2.d :|\n",
       "specRefs": [
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -3841,7 +3841,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "ja": "コード伴奏にメロディを重ねたオリジナル譜です。",
         "en": "An original score that layers a melody over chord accompaniment."
       },
-      "source": "title: ゆうやけコンパス - Melody Sample\nartist: GuitarDSL Original\nkey: C\nbpm: 96\nmemo: メロディライン（mel:）と音符単位の歌詞（lyr:）のサンプル。Aメロは4小節まとめて、サビは1小節ごとに mel/lyr を記述。\n\n[Intro]\n| C  | 4.d 4.d 4.d 4.d |\n| G  | 4.d 4.d 4.d 4.d |\n\n[Aメロ]\n| C  | 8.d 8.u 4.d 8.d 8.u 4.d |\n| G  | % |\n| Am | % |\n| Em | 4.d 4.d 2.d |\nmel: | r/8 e4/8 e g a g e d | d4/8 d e d c/4 r/4 | c4/8 c d e a/4 g | g4/2~ g/4 r/4 |\nlyr: | あ さ の ひ か り を | あ び な が ら    | ち い さ な ゆ め | を *          |\nlyr: | ゆ う や け そ ら に | つ き が で る    | しゃ ぼ ん だ ま _ | が *          |\n\n[Bメロ]\n# メロディなし → 従来の小節単位歌詞 l:\"...\" で記述\n| F  | 4.d 4.d 4.d 4.d l:\"まよいそうな わかれみちも\" |\n| G  | % l:\"かぜが せなかを おしてくれる\" |\n\n[サビ]\n| F  | 4.d 8.d 8.u.a 8.u 8.d 4.d |\nmel: | a4/4. g/8 f/4 e |\nlyr: | い ま こ そ |\n| G  | % |\nmel: | d4/8 e f g/4 a r/8 |\nlyr: | あ の そ ら へ |\n| C  | % |\nmel: | % |\nlyr: | (ひか) り の な か |\n| C:3 C7:1 | 2.d 2.d |\nmel: | bb4/4 a g/2 |\nlyr: | ゆ こ う |\n\n[Outro]\n| F/2+8 G/4. | 8t.d 8t.u 8t.d 8t.u 8t.d 8t.u 2.d |\n| C  | 1.d |\n",
+      "source": "title: ゆうやけコンパス - Melody Sample\nartist: GuitarDSL Original\nkey: C\nbpm: 96\nmemo: メロディライン（mel:）と音符単位の歌詞（lyr:）のサンプル。Aメロは4小節まとめて、サビは1小節ごとに mel/lyr を記述。\n\n[Intro]\n| C  | 4.d 4.d 4.d 4.d |\n| G  | 4.d 4.d 4.d 4.d |\n\n[Aメロ]\n| C  | 8.d 8.u 4.d 8.d 8.u 4.d |\n| G  | % |\n| Am | % |\n| Em | 4.d 4.d 2.d |\nmel: | r/8 e4/8 e g a g e d | d4/8 d e d c/4 r/4 | c4/8 c d e a/4 g | g4/2~ g/4 r/4 |\nlyr: | あ さ の ひ か り を | あ び な が ら    | ち い さ な ゆ め | を *          |\nlyr: | ゆ う や け そ ら に | つ き が で る    | しゃ ぼ ん だ ま _ | が *          |\n\n[Bメロ]\n# メロディなし → 従来の小節単位歌詞 \"...\" で記述\n| F  | 4.d 4.d 4.d 4.d \"まよいそうな わかれみちも\" |\n| G  | % \"かぜが せなかを おしてくれる\" |\n\n[サビ]\n| F  | 4.d 8.d 8.u.a 8.u 8.d 4.d |\nmel: | a4/4. g/8 f/4 e |\nlyr: | い ま こ そ |\n| G  | % |\nmel: | d4/8 e f g/4 a r/8 |\nlyr: | あ の そ ら へ |\n| C  | % |\nmel: | % |\nlyr: | (ひか) り の な か |\n| C:3 C7:1 | 2.d 2.d |\nmel: | bb4/4 a g/2 |\nlyr: | ゆ こ う |\n\n[Outro]\n| F/2+8 G/4. | 8t.d 8t.u 8t.d 8t.u 8t.d 8t.u 2.d |\n| C  | 1.d |\n",
       "specRefs": [
         {
           "source": "syntax",
@@ -3912,7 +3912,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -3934,7 +3934,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [
@@ -3960,12 +3960,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "ja": "既存の Untitled.guitardsl を使うか、自分で新しい楽譜を作成します。チュートリアルを始めてもファイルは作成・編集されません。",
         "en": "Use an existing Untitled.guitardsl score, or create one yourself. Starting this tutorial does not create or edit a file."
       },
-      "source": "title: 紅葉（もみじ）\nartist: 作詞 高野辰之 / 作曲 岡野貞一\nkey: C\nbpm: 88\ntime: 4/4\nmeasures_per_row: 4\n\n[Verse 1]\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"秋の\" |\n| C G7     | % l:\"夕日に\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"照る山\" |\n| C G7     | % l:\"紅葉\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"濃いも\" |\n| C G7     | % l:\"薄いも\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"数ある\" |\n| C G7     | % l:\"中に\" |\n\n| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u l:\"松を\" |\n| C Em     | % l:\"いろどる\" |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u l:\"楓や\" |\n| G7       | % l:\"蔦は\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u l:\"山の\" |\n| Am Fmaj7 | % l:\"ふもとの\" |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u l:\"裾\" |\n| C        | % l:\"模様\" |\n",
+      "source": "title: 紅葉（もみじ）\nartist: 作詞 高野辰之 / 作曲 岡野貞一\nkey: C\nbpm: 88\ntime: 4/4\nmeasures_per_row: 4\n\n[Verse 1]\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u \"秋の\" |\n| C G7     | % \"夕日に\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u \"照る山\" |\n| C G7     | % \"紅葉\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u \"濃いも\" |\n| C G7     | % \"薄いも\" |\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u \"数ある\" |\n| C G7     | % \"中に\" |\n\n| C Fmaj7  | 4.d 8.d 8.u 4.d 8.d 8.u \"松を\" |\n| C Em     | % \"いろどる\" |\n| Am Dm    | 4.d 8.d 8.u 4.d 8.d 8.u \"楓や\" |\n| G7       | % \"蔦は\" |\n\n| C G7     | 4.d 8.d 8.u 4.d 8.d 8.u \"山の\" |\n| Am Fmaj7 | % \"ふもとの\" |\n| Dm G7    | 4.d 8.d 8.u 4.d 8.d 8.u \"裾\" |\n| C        | % \"模様\" |\n",
       "specRefs": [
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -3987,7 +3987,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4019,7 +4019,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         }
       ],
       "expectedDiagnostics": [],
@@ -4051,7 +4051,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         }
       ],
       "expectedDiagnostics": [],
@@ -4083,7 +4083,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         }
       ],
       "expectedDiagnostics": [],
@@ -4105,7 +4105,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
@@ -4115,7 +4115,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4137,7 +4137,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
@@ -4147,7 +4147,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4169,7 +4169,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
@@ -4179,7 +4179,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4312,7 +4312,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4334,7 +4334,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4356,7 +4356,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4378,7 +4378,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4400,7 +4400,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4422,7 +4422,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4444,7 +4444,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -4466,7 +4466,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -4493,7 +4493,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -4520,7 +4520,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -4613,7 +4613,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
@@ -4640,7 +4640,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
@@ -4667,7 +4667,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
@@ -4770,12 +4770,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "ja": "歌詞の行を見比べる",
         "en": "Compare the two lyric placements"
       },
-      "source": "title: Salt Air\n| D |\nmel: | f#4/4 a4/4 d5/2 |\nlyr: ひ か る\n| G 4.d 4.d 4.d 4.d l:\"うみへ\" |\n",
+      "source": "title: Salt Air\n| D |\nmel: | f#4/4 a4/4 d5/2 |\nlyr: ひ か る\n| G 4.d 4.d 4.d 4.d \"うみへ\" |\n",
       "specRefs": [
         {
           "source": "syntax",
           "section": "9",
-          "reviewedSourceSha256": "47ec63c5a6038188fc3dd6f53b8e6a11c91e3754c90228c4a9836ca90f76635f"
+          "reviewedSourceSha256": "a43bd1d6666755ba42082d4a43556ae10ac988e87a8582e16561e17ddba77dbc"
         },
         {
           "source": "syntax",
@@ -4802,12 +4802,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "ja": "編集課題の開始用スコアです。",
         "en": "The starting score for the editing task."
       },
-      "source": "title: Shoreline Lights\n| C |\nmel: | c4/2 g4/4 e4/4 |\nlyr: ひ か る\n| Am 4.d 4.d 4.d 4.d l:\"うみへ\" |\n",
+      "source": "title: Shoreline Lights\n| C |\nmel: | c4/2 g4/4 e4/4 |\nlyr: ひ か る\n| Am 4.d 4.d 4.d 4.d \"うみへ\" |\n",
       "specRefs": [
         {
           "source": "syntax",
           "section": "9",
-          "reviewedSourceSha256": "47ec63c5a6038188fc3dd6f53b8e6a11c91e3754c90228c4a9836ca90f76635f"
+          "reviewedSourceSha256": "a43bd1d6666755ba42082d4a43556ae10ac988e87a8582e16561e17ddba77dbc"
         },
         {
           "source": "syntax",
@@ -4834,12 +4834,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         "ja": "編集課題の条件を満たすスコアです。",
         "en": "A score that satisfies the editing task."
       },
-      "source": "title: Shoreline Lights\n| C |\nmel: | e4/4 g4/4 c5/2 |\nlyr: ひ か る\n| Am 4.d 4.d 4.d 4.d l:\"うみへ\" |\n",
+      "source": "title: Shoreline Lights\n| C |\nmel: | e4/4 g4/4 c5/2 |\nlyr: ひ か る\n| Am 4.d 4.d 4.d 4.d \"うみへ\" |\n",
       "specRefs": [
         {
           "source": "syntax",
           "section": "9",
-          "reviewedSourceSha256": "47ec63c5a6038188fc3dd6f53b8e6a11c91e3754c90228c4a9836ca90f76635f"
+          "reviewedSourceSha256": "a43bd1d6666755ba42082d4a43556ae10ac988e87a8582e16561e17ddba77dbc"
         },
         {
           "source": "syntax",
@@ -4982,12 +4982,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5009,12 +5009,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5036,12 +5036,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5068,7 +5068,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5095,7 +5095,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5122,7 +5122,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5144,7 +5144,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5166,7 +5166,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5188,7 +5188,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5220,7 +5220,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5252,7 +5252,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5284,7 +5284,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "19",
-          "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+          "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
         }
       ],
       "expectedDiagnostics": [],
@@ -5306,12 +5306,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -5333,12 +5333,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -5360,12 +5360,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -5387,12 +5387,12 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "6",
-          "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+          "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
         },
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "expectedDiagnostics": [],
@@ -5419,7 +5419,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -5451,7 +5451,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -5483,7 +5483,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -5515,7 +5515,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -5547,7 +5547,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -5579,7 +5579,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         },
         {
           "source": "syntax",
@@ -5725,7 +5725,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "rights": {
@@ -5841,7 +5841,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "syntax",
           "section": "8",
-          "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+          "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
         }
       ],
       "rights": {

@@ -1,3 +1,4 @@
+import { quoteMeasureLyric } from '../measureLyrics';
 // Deterministic serializer: validated Music IR -> GuitarDSL text.
 // Pure module independent of VS Code APIs and network.
 
@@ -196,7 +197,7 @@ export function serializeSongToGuitarDsl(song: TranscribedSong, options?: Serial
       // Only use measure-level lyrics if there is no melody line
       const firstLyric = Array.isArray(measure.lyrics) ? measure.lyrics[0] : measure.lyrics;
       const hasMeasureLyrics = (!measure.melody || measure.melody.length === 0) && !!firstLyric && firstLyric.trim().length > 0;
-      const lyricSuffix = hasMeasureLyrics ? ` l:"${firstLyric.trim().replace(/"/g, "'")}"` : '';
+      const lyricSuffix = hasMeasureLyrics ? ' ' + quoteMeasureLyric(firstLyric.trim()) : '';
 
       const barStart = (doCompress && isFirstBar) ? '|:' : '|';
       const barEnd = (doCompress && isLastBar) ? ':|' : '|';

@@ -88,8 +88,8 @@ describe('compiler - melody (mel:)', () => {
     assert.deepStrictEqual(codes(['| C | % |', 'mel: | c5/8t d e f/4 g/2 |'].join('\n')), []);
   });
 
-  it('warns about l:"..." in a measure that has a melody', () => {
-    assert.deepStrictEqual(codes(['| C | 1.d l:"あ" |', 'mel: | c5/1 |'].join('\n')), ['measureLyricWithMelody']);
+  it('warns about "..." in a measure that has a melody', () => {
+    assert.deepStrictEqual(codes(['| C | 1.d "あ" |', 'mel: | c5/1 |'].join('\n')), ['measureLyricWithMelody']);
   });
 
   it('marks tie continuations', () => {

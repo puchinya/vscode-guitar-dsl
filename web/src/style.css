@@ -854,3 +854,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app-shell[data-theme="dark"] .developer-log-row:hover, .app-shell[data-theme="dark"] .developer-log-row.selected { background: #343b6f; }
 .app-shell[data-theme="dark"] .developer-log-level { color: #bdc7e0; }
 .app-shell[data-theme="dark"] .developer-log-empty { color: #aeb5c2; }
+
+.gds-lyric { color: var(--gds-comment); }
+.gds-invalid { text-decoration: underline wavy #d33; }

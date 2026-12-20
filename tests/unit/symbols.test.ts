@@ -35,7 +35,7 @@ describe('symbols - formatMeasureSummary', () => {
   });
 
   it('should strip lyrics when formatting summary', () => {
-    const line = '| C G | Am Em | l:"思い出すメロディ"';
+    const line = '| C G | Am Em | "思い出すメロディ"';
     const summary = formatMeasureSummary(line);
     assert.strictEqual(summary, '| C G | Am Em |');
   });

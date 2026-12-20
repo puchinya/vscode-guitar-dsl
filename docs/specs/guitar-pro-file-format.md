@@ -109,3 +109,7 @@ GuitarDSL の lyric slot と TAB attack の詳細な記法は [言語構文仕�
 ## Verification strategy
 
 GPIF の参照・意味対応は本書の fixture matrix と [互換性証拠](../status/evidence/issue-97/compatibility-matrix.md) に従って検証する。コマンド動作と loss 確認は [拡張機能仕様 §3.15](extension.md#315-guitardslimportguitarpro) に従う。
+
+### Measure lyric conversion boundary (Issue #232)
+
+GuitarDSL の通常小節歌詞と TAB 小節歌詞を GP の音節へ暗黙に割り当てない。GP 出力で表現できない小節歌詞は保存前に診断する。既存の GPIF 音節読み取り規則は維持する。

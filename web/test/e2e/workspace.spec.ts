@@ -9,6 +9,38 @@ const DEFAULT_CAPTURE_SOURCE = 'title: Cloud song\n\n[Verse]\nC | G | Am | F |\n
 const PRODUCT_INTRO_URL = process.env.VITE_GUITARDSL_PRODUCT_INTRO_URL ?? 'https://www.guitardsl.app/';
 const REQUIRED_DRIVE_SCOPES = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata';
 
+test('Issue 232 renders independent measure and TAB lyrics in Preview', async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto('/');
+  await waitForInitialPreviewToSettle(page);
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const examples = [
+    ['rhythm', '| C 4.d 4.d 4.d 4.d "Morning light" | G "Open sky" |'],
+    ['tab', '| C | G |\ntab: | 6f0/1 "Morning light" | 1f3/1 "Open sky" |'],
+    ['mixed', 'show_rhythm: true\n| C 4.d 4.d 4.d 4.d "Rhythm" |\ntab: | 6f0/1 "Tab" |'],
+    ['syllables', '| C | G |\ntab: | 6f0/1 "Hidden" | 1f3/1 "Open sky" |\nlyr: la']
+  ] as const;
+  for (const [name, source] of examples) {
+    await editor.fill('title: Measure lyrics\nkey: C\n' + source);
+    const svg = preview.locator('.spread-sheet svg').first();
+    await expect(svg).toBeVisible();
+    const expected = name === 'rhythm' ? svg.locator('text').filter({ hasText: 'Morning light' }) : svg.locator('.tab-measure-lyric');
+    if (name === 'syllables') {
+      await expect(expected).toHaveCount(1);
+      await expect(svg.locator('.tab-lyric').filter({ hasText: 'la' })).toHaveCount(1);
+    } else {
+      await expect(expected.filter({ hasText: name === 'mixed' ? 'Tab' : 'Morning light' }).first()).toBeVisible();
+    }
+    if (process.env.GUITARDSL_ISSUE_232_EVIDENCE && browserName === 'chromium') {
+      await editor.press('Escape');
+      const dir = resolve(process.env.GUITARDSL_ISSUE_232_EVIDENCE);
+      await mkdir(dir, { recursive: true });
+      await page.screenshot({ path: resolve(dir, 'web-' + name + '.png') });
+    }
+  }
+});
+
 interface DriveSeed {
   accountId: string;
   fileId: string;
@@ -2823,7 +2855,7 @@ test('Issue #217 copies all five tutorial snippets with exact source grouping', 
   const melodyFixture = (await readFile(new URL('../../../docs/tutorials/momiji-4-4-with-melody.guitardsl', import.meta.url), 'utf8')).replace(/\r\n?/gu, '\n');
   const split = (f:string) => { const [header,body=''] = f.split('\n\n[Verse 1]\n'); return {header, groups:body.trimEnd().split('\n\n')}; };
   const a=split(chordFixture), b=split(melodyFixture);
-  const groups=a.groups.map(g=>g.replace(/ l:"[^"]*"/gu,''));
+  const groups=a.groups.map(g=>g.replace(/ "[^"]*"/gu,''));
   const cases: Array<[string,string]> = [
     ['add-chords-strumming', a.header+'\n\n[Verse 1]\n'+groups.join('\n\n')],
     ['add-lyrics-first-half',a.groups.slice(0,2).join('\n\n')],

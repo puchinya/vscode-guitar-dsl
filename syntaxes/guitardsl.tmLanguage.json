@@ -93,6 +93,10 @@
       "end": "$",
       "patterns": [
         {
+          "name": "string.quoted.double.lyric.guitardsl",
+          "match": "(?<![^\\s|])\"(?:\\\\.|[^\"\\\\])*\"(?=[\\s|:]|$)"
+        },
+        {
           "name": "comment.line.number-sign.guitardsl",
           "match": "(?<=\\s)#.*$"
         },
@@ -588,7 +592,7 @@
     },
     {
       "name": "string.quoted.double.lyric.guitardsl",
-      "match": "l:\"[^\"]*\"|~\"[^\"]*\""
+      "match": "(?<![^\\s|])\"(?:\\\\.|[^\"\\\\])*\"(?=[\\s|:]|$)"
     },
     {
       "name": "keyword.operator.barline.guitardsl",

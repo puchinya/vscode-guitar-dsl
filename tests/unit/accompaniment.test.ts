@@ -290,14 +290,14 @@ describe('accompaniment engine (Issue #101)', () => {
 
     it('T022 several measures on one line are edited individually; chords, lyrics, repeats, brackets and comments stay', () => {
       const text = [
-        '|: C | 4.d 4.d 4.d 4.d l:"one" | [1.] G 4 4 4 4 :| [2.] Am 2.d 2.d l:"two" ||',
+        '|: C | 4.d 4.d 4.d 4.d "one" | [1.] G 4 4 4 4 :| [2.] Am 2.d 2.d "two" ||',
         '# comment'
       ].join('\n');
       const r = ok(text, [{ sectionIndex: 0, mode: 'preset', presetId: 'rock_4_4_eighth_full' }], { phraseVariation: false });
       assert.strictEqual(
         r.text,
         [
-          '|: C | 8.d 8.u 8.d 8.u 8.d 8.u 8.d 8.u l:"one" | [1.] G 8.d 8.u 8.d 8.u 8.d 8.u 8.d 8.u :| [2.] Am 8.d 8.u 8.d 8.u 8.d 8.u 8.d 8.u l:"two" ||',
+          '|: C | 8.d 8.u 8.d 8.u 8.d 8.u 8.d 8.u "one" | [1.] G 8.d 8.u 8.d 8.u 8.d 8.u 8.d 8.u :| [2.] Am 8.d 8.u 8.d 8.u 8.d 8.u 8.d 8.u "two" ||',
           '# comment'
         ].join('\n')
       );
@@ -307,8 +307,8 @@ describe('accompaniment engine (Issue #101)', () => {
     });
 
     it('T023 implicit rhythm: the pattern is inserted after the chord; CRLF sources keep their line endings', () => {
-      const r = ok('| C | G l:"la" |\r\n| Am |', [{ sectionIndex: 0, mode: 'preset', presetId: 'pop_4_4_eighth_orthodox' }], { phraseVariation: false });
-      assert.strictEqual(r.text, '| C 4.d 8.d 8.u 8.d 8.u 8.d 8.u | G 4.d 8.d 8.u 8.d 8.u 8.d 8.u l:"la" |\r\n| Am 4.d 8.d 8.u 8.d 8.u 8.d 8.u |');
+      const r = ok('| C | G "la" |\r\n| Am |', [{ sectionIndex: 0, mode: 'preset', presetId: 'pop_4_4_eighth_orthodox' }], { phraseVariation: false });
+      assert.strictEqual(r.text, '| C 4.d 8.d 8.u 8.d 8.u 8.d 8.u | G 4.d 8.d 8.u 8.d 8.u 8.d 8.u "la" |\r\n| Am 4.d 8.d 8.u 8.d 8.u 8.d 8.u |');
       assert.deepStrictEqual(parseGuitarDsl(r.text).diagnostics, []);
     });
 

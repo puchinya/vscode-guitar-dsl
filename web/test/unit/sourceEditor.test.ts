@@ -2,6 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { preserveLineEndings, tokenizeGuitarDslRanges } from '../../src/editor/sourceEditor';
 
+test('keeps quoted measure and TAB lyrics opaque to highlighting', () => {
+  const source = '| C "G | # 4.d" |\ntab: | 6f0/1 "2f7 | # C" | # end';
+  const ranges = tokenizeGuitarDslRanges(source);
+  for (const text of ['"G | # 4.d"', '"2f7 | # C"']) {
+    const start = source.indexOf(text);
+    assert.deepEqual(ranges.filter(range => range.from >= start && range.from < start + text.length),
+      [{ from: start, to: start + text.length, kind: 'lyric' }]);
+  }
+  assert.ok(ranges.some(range => range.kind === 'comment' && source.slice(range.from, range.to).includes('# end')));
+});
+
 test('tokenizes GuitarDSL headers, sections, chord cells, comments and directives into source ranges', () => {
   const source = 'title: Song <script>\n[Verse]\nC | G | Am | F | # comment\nmel: | c4/4 d4/4 |\ntab: | 6f3/4 5f2/4 |';
   const ranges = tokenizeGuitarDslRanges(source);

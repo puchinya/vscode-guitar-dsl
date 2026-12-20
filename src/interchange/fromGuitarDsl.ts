@@ -94,6 +94,7 @@ function convertNote(value: import('../melody').MelodyNote): InterchangeNote {
 function convertTabVoices(value: NonNullable<import('../compiler').MeasureData['tabVoices']>): InterchangeTabVoice[] {
   return value.map(voice => ({
     voice: voice.voice,
+    ...(voice.measureLyric === undefined ? {} : { measureLyric: voice.measureLyric }),
     beats: voice.beats.map(beat => ({
       isRest: beat.isRest,
       duration: noteValue(beat.duration),

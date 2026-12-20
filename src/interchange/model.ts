@@ -131,6 +131,7 @@ export interface InterchangeTabBeat {
 }
 
 export interface InterchangeTabVoice {
+  readonly measureLyric?: string;
   readonly voice: 1 | 2 | 3 | 4;
   readonly beats: readonly InterchangeTabBeat[];
 }

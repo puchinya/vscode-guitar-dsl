@@ -15,7 +15,7 @@ describe('pdf - browser-free export', () => {
     'title: 風のコンパス',
     'artist: テスト',
     '[Aメロ]',
-    '| C | G | Am | F | l:"あさのひかり"',
+    '| C | G | Am | F | "あさのひかり"',
     'pagebreak',
     '| C | G | Am | F |'
   ].join('\n');

@@ -76,7 +76,7 @@ The compiler adds only parser-owned provenance needed to distinguish authored ma
 
 The existing numeric `ChordPlacement.beat` and renderer positions do not change. In particular, the interchange layer never reconstructs an exact rational from a rounded beat number. A written `%` measure has its own written index and copies exact onset data only when its chords are inherited; authored overrides use their own parsed data.
 
-For Issue #124, the GP78 chord-strum planner consumes this existing representation: exact inline chord onsets, explicit-duration rhythm events, and measure-level `measureLyric` for the narrowly supported lyric approximation. It does not change the schema, GuitarDSL grammar, canonical writer semantics, or play-order authority. The adapter still uses the canonical serializer and parser to verify semantic and occurrence equality.
+For Issue #124, the GP78 chord-strum planner consumes this existing representation: exact inline chord onsets, explicit-duration rhythm events, and measure-level `measureLyric` for the narrowly supported lyric approximation. It retains the play-order authority and canonical writer checks. The adapter still uses the canonical serializer and parser to verify semantic and occurrence equality.
 
 ### Melody, rhythm, lyrics, and TAB
 
@@ -84,7 +84,7 @@ Explicit rhythm retains chronological attacks, rests, inline notes/groups, durat
 
 Melody is a separate ordered stream. Notes retain sounding step, alteration, octave, exact note-value parts, beat fraction, ties, typed techniques, and per-verse `Syllable` semantics. A note-group tie links the entire group to the next group with the same pitch set; single-note/group transitions and changed pitch sets are invalid. Inline note groups use the same tie rule. `melodyGroups` copies the parser-owned start measure, exclusive end measure, and final lyric-row count for each authored `mel:` group. The writer uses these boundaries instead of merging adjacent measures from their note contents. A group cannot cross a named section boundary; page breaks do not split it.
 
-Lyric arrays are dense and JSON-safe. An `InterchangeSyllable` is an authored token, `null` is an authored `*` skip, and `{ kind: 'omitted' }` means that the source row had no token in that verse slot. The omitted sentinel is never serialized as a skip. Melody rows retain exactly the parser's group verse count and emit only their contiguous authored prefix; an authored token after an omitted slot is unrepresentable. Measure-level `l:"..."` text is separate from syllable lyrics. Rests and grace notes do not consume melody lyric slots; a tied continuation may carry its own syllable. TAB tie continuations retain their separate no-slot rule.
+Lyric arrays are dense and JSON-safe. An `InterchangeSyllable` is an authored token, `null` is an authored `*` skip, and `{ kind: 'omitted' }` means that the source row had no token in that verse slot. The omitted sentinel is never serialized as a skip. Melody rows retain exactly the parser's group verse count and emit only their contiguous authored prefix; an authored token after an omitted slot is unrepresentable. Measure-level `"..."` text is separate from syllable lyrics. Rests and grace notes do not consume melody lyric slots; a tied continuation may carry its own syllable. TAB tie continuations retain their separate no-slot rule.
 
 TAB remains position-first and independent of `mel:`. Each voice contains beats with the existing note-value type, rest state, explicit string/fret notes, per-note ties/links, per-note effects, per-beat effects, and its lyric verses. Dead notes have no pitch. `InstrumentModel.pitchAt()` validates/supplies the sounding pitch for a written string/fret and tuning/capo; TAB is never inferred from melody. Current voice and effect-scope validation remains authoritative.
 
@@ -155,3 +155,7 @@ The helpers `emptyLossReport()`, `appendLoss()`, `mergeLossReports()`, and `hasB
 - Run existing compiler, TAB, arrangement, play-order, chord, melody, and playback-timeline regression suites. Keep the existing numeric chord-position and source-span behavior unchanged.
 - Validate this document with `python -m agent_workflow validate-docs --issue 96` and `--changed origin/main`. Final verification follows `docs/agents/testing.md` and Issue #96's required quick/final gates, Help/AI checks, packaging list, and `git diff --check`.
 - This design changes no public syntax, command, setting, or user workflow. The normative spec, Help, and generated AI reference remain unchanged.
+
+### TAB measure lyrics (Issue #232)
+
+Schema 1 adds an optional nonempty, single-line `InterchangeTabVoice.measureLyric`. It remains independent of beat syllables and ordinary measure lyrics. The reader, validator, semantic projection and canonical writer preserve it. Invalid values fail with a typed error and field path before output. The shared quote helper writes both kinds of measure lyrics.

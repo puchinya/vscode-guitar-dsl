@@ -100,13 +100,13 @@ describe('section arrangement (Issue #88)', () => {
     assert.deepStrictEqual(score.playOrder, { valid: false, occurrences: [], diagnostics: [] });
 
     for (const entry of ['Intro(lyr=1)', 'Verse(lyr=0)', 'Verse(lyr=abc)']) {
-      const invalid = parseGuitarDsl(`arrangement {\n${entry}\n}\n[Intro]\n| C l:"fixed lyric" |`);
+      const invalid = parseGuitarDsl(`arrangement {\n${entry}\n}\n[Intro]\n| C "fixed lyric" |`);
       assert.strictEqual(invalid.playOrder.valid, false, entry);
       assert.deepStrictEqual(invalid.playOrder.occurrences, [], entry);
       assert.ok(invalid.diagnostics.some(d => d.code === (entry.startsWith('Intro') ? 'arrangementLyricVerseUnavailable' : 'arrangementInvalidSyntax')), entry);
     }
 
-    const autoWithoutSungLyrics = validScore('arrangement {\nIntro\n}\n[Intro]\n| C l:"fixed lyric" |');
+    const autoWithoutSungLyrics = validScore('arrangement {\nIntro\n}\n[Intro]\n| C "fixed lyric" |');
     assert.strictEqual(autoWithoutSungLyrics.playOrder.occurrences[0].lyricVerse, undefined);
     assert.strictEqual(autoWithoutSungLyrics.measures[0].lyric, 'fixed lyric');
   });

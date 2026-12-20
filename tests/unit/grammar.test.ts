@@ -7,6 +7,16 @@ const grammar = JSON.parse(fs.readFileSync(path.join(__dirname, '../../syntaxes/
 const all: any[] = grammar.patterns.flatMap((p: any) => [p, ...(p.patterns ?? [])]);
 const byName = (name: string) => all.filter(p => p.name === name);
 
+describe('grammar - quoted measure lyrics (Issue #232)', () => {
+  it('recognizes a standalone quote without accepting legacy prefixes', () => {
+    const rule = new RegExp(byName('string.quoted.double.lyric.guitardsl')[0].match);
+    assert.ok(rule.test(' C "G | # 4.d" |'));
+    assert.ok(!rule.test(' l:"old" |'));
+    assert.ok(!rule.test(' ~"old" |'));
+    assert.ok(!rule.test(' C"bad" |'));
+  });
+});
+
 describe('grammar - advanced notation (T046)', () => {
   it('highlights section arrangement blocks before ordinary section labels', () => {
     const rule = grammar.patterns[0];
