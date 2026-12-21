@@ -332,6 +332,18 @@ async function setPreviewPracticeEnabled(enabled: boolean): Promise<void> {
   assert.fail(`Preview did not converge to ${targetMode} mode with matching Practice aria/row state: ${JSON.stringify(lastState)}`);
 }
 
+async function ensurePreviewGuideMelodyVisible(): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const pressed = await evaluatePreviewWebview<string>(`document.getElementById('practice-guide-melody-toggle')?.getAttribute('aria-pressed')`);
+    if (pressed === 'true') return;
+    if (attempt === 0 && pressed === 'false') {
+      await evaluatePreviewWebview<void>(`document.getElementById('practice-guide-melody-toggle').click()`);
+    }
+    await settle(20);
+  }
+  throw new Error('Practice Guide melody did not become visible');
+}
+
 async function waitForPracticeGuideLayout(width: number, grid: number): Promise<void> {
   const read = async (): Promise<PracticeGuideLayoutObservation> =>
     JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
@@ -557,10 +569,12 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       await evaluateInspectorWebview<void>(`(() => {
         const input = document.getElementById('property-title');
         if (!(input instanceof HTMLInputElement)) throw new Error('Title property input is unavailable');
+        input.focus();
         input.value = 'After';
         input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       })()`);
+      await evaluateInspectorWebview<void>(`document.getElementById('property-title').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
       const changed = source.replace('title: Before', 'title: After');
       for (let attempt = 0; attempt < 100 && doc.getText() !== changed; attempt++) await settle(20);
       assert.strictEqual(doc.getText(), changed, 'the Inspector commits the title through a host WorkspaceEdit');
@@ -572,6 +586,11 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       assert.strictEqual(previewTitle, true, 'the ordinary Preview source update renders the new title');
 
       await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-analysis").click()');
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (await evaluateInspectorWebview<boolean>(`document.getElementById('inspector-tab-analysis')?.getAttribute('aria-selected') === 'true'
+          && document.getElementById('analysis-state')?.hidden === false`)) break;
+        await settle(20);
+      }
       const analysis = await evaluateInspectorWebview<string>(`JSON.stringify({
         selected: document.getElementById('inspector-tab-analysis')?.getAttribute('aria-selected'),
         visible: document.getElementById('analysis-state')?.hidden === false,
@@ -638,6 +657,13 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       for (let attempt = 0; attempt < 100 && inspector.ready !== true; attempt++) await settle(20);
       assert.strictEqual(inspector.ready, true, 'the Inspector view is ready before Pickup is edited');
       await evaluateInspectorWebview<void>('document.getElementById("inspector-tab-document").click()');
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const ready = await evaluateInspectorWebview<boolean>(`document.getElementById('inspector-state')?.dataset.documentUri === ${JSON.stringify(doc.uri.toString())}
+          && document.getElementById('inspector-tab-document')?.getAttribute('aria-selected') === 'true'
+          && document.getElementById('property-pickup')?.value === '8'`);
+        if (ready) break;
+        await settle(20);
+      }
       await evaluateInspectorWebview<void>(`(() => {
         const pickup = document.getElementById('property-pickup');
         if (!(pickup instanceof HTMLSelectElement)) throw new Error('Pickup select is unavailable');
@@ -680,7 +706,9 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'guitardsl-e2e-issue212-'));
     try {
       await withWorkbenchSnapshotRestored(async () => {
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+        // Keep pre-existing untitled documents and Preview tabs alive for snapshot restoration.
+        const placeholder = await vscode.workspace.openTextDocument({ language: 'plaintext', content: 'Inspector context placeholder' });
+        await showAndFocus(placeholder);
         const sourceA = 'title: Secret A\n\n| C | G |\n';
         const sourceB = 'title: Visible B\n\n| D | A |\n';
         const fileA = path.join(tempDir, 'document-a.guitardsl');
@@ -3084,6 +3112,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
         });
         await waitForPreviewDocument();
         await setPreviewPracticeEnabled(true);
+        await ensurePreviewGuideMelodyVisible();
         await setPreviewWebviewViewportWidth(600);
         await settle(180);
       };
@@ -3298,6 +3327,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
           previewGeneration: previewLifecycle.generation });
         await waitForPreviewDocument();
         await setPreviewPracticeEnabled(true);
+        await ensurePreviewGuideMelodyVisible();
         await setPreviewWebviewViewportWidth(600);
         await settle(180);
         return JSON.parse(await evaluatePreviewWebview<string>(`JSON.stringify((() => {
@@ -3621,6 +3651,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
       await vscode.commands.executeCommand('guitardsl.showPreview', doc.uri);
       await waitForPreviewDocument();
       await setPreviewPracticeEnabled(true);
+      await ensurePreviewGuideMelodyVisible();
       const locale = (process.env.GUITARDSL_E2E_LOCALE ?? vscode.env.language).toLowerCase().split('-')[0];
       const theme = process.env.GUITARDSL_E2E_THEME ?? 'Default Dark Modern';
       const themeName = theme.toLowerCase().includes('light') ? 'light' : 'dark';
@@ -4813,6 +4844,7 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
 
   test('P145 Preview settings and P136 toolbar layout, focus, and transport remain usable', async function () {
     this.timeout(30000);
+    await resetPreviewWebviewViewport();
     const useWideMatrixViewport = Number(process.env.GUITARDSL_E2E_VIEWPORT_WIDTH ?? 1200) >= 2200;
     try {
       await withWorkbenchSnapshotRestored(async () => {
@@ -4847,8 +4879,11 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
 
     await vscode.commands.executeCommand('workbench.action.focusSecondEditorGroup');
     await resizeActiveEditorGroupToWidth(600);
-    await settle(200);
-    const previewWidth = await evaluatePreviewWebview<number>('window.innerWidth');
+    let previewWidth = 0;
+    for (let attempt = 0; attempt < 30 && previewWidth !== 600; attempt++) {
+      await settle(50);
+      previewWidth = await evaluatePreviewWebview<number>('window.innerWidth');
+    }
     const workbenchLayout = await inspectWorkbenchLayout();
     assert.strictEqual(previewWidth, 600,
       `real Preview Webview acceptance runs at exactly 600 CSS px (measured ${previewWidth}px; workbench layout ${workbenchLayout})`);
@@ -12939,6 +12974,22 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
           course.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
         assert.ok(await waitFor("document.querySelector('.tutorial-panel select:nth-of-type(1)')?.value === 'rhythm-foundations'"));
+        assert.ok(await waitFor("[...document.querySelectorAll('.tutorial-panel select')[1]?.options ?? []].some(option => option.value === 'stroke-basics')"));
+        await evaluateLearningWebview<void>(`(() => {
+          const lesson = document.querySelectorAll('.tutorial-panel select')[1];
+          if (lesson.value !== 'stroke-basics') {
+            lesson.value = 'stroke-basics';
+            lesson.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        })()`);
+        assert.ok(await waitFor("[...document.querySelectorAll('.tutorial-panel select')[2]?.options ?? []].some(option => option.value === 'read-stroke-markers')"));
+        await evaluateLearningWebview<void>(`(() => {
+          const step = document.querySelectorAll('.tutorial-panel select')[2];
+          if (step.value !== 'read-stroke-markers') {
+            step.value = 'read-stroke-markers';
+            step.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        })()`);
         if (process.env.GUITARDSL_E2E_CAPTURE_217 === '1') {
           const config=vscode.workspace.getConfiguration('workbench');
           const originalTheme=config.get<string>('colorTheme');
@@ -12950,6 +13001,10 @@ suite('GuitarDSL Inspector foundation (Issue #133)', () => {
             }
           } finally { await config.update('colorTheme',originalTheme,vscode.ConfigurationTarget.Global); }
         }
+        assert.ok(await waitFor(`[...document.querySelectorAll('.tutorial-step .learning-example')].some(
+          element => element.querySelector('h3')?.textContent.trim() === 'Stroke Practice Starter'
+            && [...element.querySelectorAll('button')].some(button => button.textContent.trim() === 'Open example'))`),
+          'The selected rhythm course renders its starter example');
         await evaluateLearningWebview<void>(`(() => {
           const example = [...document.querySelectorAll('.tutorial-step .learning-example')].find(
             element => element.querySelector('h3')?.textContent.trim() === 'Stroke Practice Starter');

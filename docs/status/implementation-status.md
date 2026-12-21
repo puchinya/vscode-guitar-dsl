@@ -703,3 +703,5 @@
 - VS Code と Chromium の4例の描画証拠を [issue-232](evidence/issue-232/vscode-mixed.png) に保存した。VS Code の900px撮影はホスト画面の切れで失敗し、通常幅で取得した画像を採用した。Windows/Linux と実機音声出力は未実施。
 
 - 紹介ページの CI で英日 HTML 内の旧歌詞構文が検出されたため、表示例を移行済み fixture と同期した。開発・本番の marketing build/check は Chromium/WebKit を含め PASS。混在譜面の生成 PDF を画像化し、歌詞の中央配置と間隔を目視確認した。
+- 必須ゲート対応で VS Code E2E を独立した3プロファイルに分け、Inspector と Preview の操作完了待ちを追加した。WebKit の Drive 操作も初期 Preview の準備完了後に実行する。先行する失敗は上記の記録に残す。
+- 最終 `npm test` は PASS。VS Code E2E 152件成功、7件 pending、Web E2E 474件成功、6件スキップ。単体 1,232件と Web 単体 134件も成功。 `npm run compile`、`npm run vscode:prepublish`、`npx @vscode/vsce ls`、`validate-docs --issue 232` は PASS。

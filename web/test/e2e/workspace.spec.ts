@@ -7087,12 +7087,12 @@ test('a Picker recovery selection is imported as a library copy instead of opene
     schemaVersion: 1, selectedFolderId: 'folder-account-a', folderPrompt: 'completed',
     openDriveFileIds: ['old-appdata-file'], activeDriveFileId: 'old-appdata-file', recentDriveFileIds: ['old-appdata-file']
   } });
+  await waitForInitialPreviewToSettle(page);
   const dialogPromise = page.waitForEvent('dialog').then(async dialog => {
     expect(dialog.message()).toContain('not authorized for GuitarDSL');
     await dialog.accept();
   });
-  await performAccountAction(page);
-  await dialogPromise;
+  await Promise.all([performAccountAction(page), dialogPromise]);
   await expect(page.locator('.drive-library-entry').filter({ hasText: selected.name })).toBeVisible();
   await expect(page.getByRole('tab', { name: selected.name })).toHaveCount(0);
   await expect(page.locator('#app-message')).toContainText('Import: 1 confirmed, 0 failed, 0 unconfirmed');
@@ -7115,9 +7115,9 @@ test('a Picker reauthorization of the same old external ID still copies it into 
     schemaVersion: 1, selectedFolderId: 'folder-account-a', folderPrompt: 'completed',
     openDriveFileIds: [externalId], activeDriveFileId: externalId, recentDriveFileIds: [externalId]
   } });
+  await waitForInitialPreviewToSettle(page);
   const dialogPromise = page.waitForEvent('dialog').then(dialog => dialog.accept());
-  await performAccountAction(page);
-  await dialogPromise;
+  await Promise.all([performAccountAction(page), dialogPromise]);
   await expect(page.locator('.drive-library-entry').filter({ hasText: 'External score.guitardsl' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'External score.guitardsl' })).toHaveCount(0);
   expect(drive.copySourceIds).toEqual([externalId]);
@@ -9004,6 +9004,7 @@ for (const locale of ['en', 'ja'] as const) {
 test('shows the connected Japanese Drive status in dark theme at 220px', async ({ page }) => {
   await installDriveBrowserMock(page, ['account-a']);
   await page.goto('/');
+  await waitForInitialPreviewToSettle(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Language: 日本語' }).click();
   await page.getByRole('button', { name: '設定', exact: true }).click();
@@ -9695,6 +9696,7 @@ test('restores a Drive draft as a local draft, not as remotely saved', async ({ 
   await page.reload();
   page.off('dialog', acceptBeforeUnload);
   if (beforeUnloadType !== undefined) expect(beforeUnloadType).toBe('beforeunload');
+  await waitForInitialPreviewToSettle(page);
   await reconnectDriveKeepingLocalSettings(page);
   await expect(page.getByRole('tab', { name: 'Drive draft.guitardsl' })).toBeVisible();
   await expectEditorSource(page, 'title: Local draft\n');

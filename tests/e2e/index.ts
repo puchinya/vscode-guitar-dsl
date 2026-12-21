@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import Mocha from 'mocha';
 import { glob } from 'glob';
 import { beginWorkbenchFocusTrace, endWorkbenchFocusTrace, ensureWorkbenchTestHostWindowFocused } from './workbenchFocus';
+import { applyE2EShard } from './testShards';
 
 export async function run(): Promise<void> {
   // Create the mocha test
@@ -26,6 +27,8 @@ export async function run(): Promise<void> {
     mocha.grep(process.env.GUITARDSL_E2E_GREP);
   } else if (process.env.GUITARDSL_E2E_SCREENSHOT_ONLY === '1') {
     mocha.grep('ED-01/ED-02 CodeLens opens the Inspector and candidate selection only decorates the editor');
+  } else {
+    applyE2EShard(mocha);
   }
 
   const testsRoot = path.resolve(__dirname, '.');
