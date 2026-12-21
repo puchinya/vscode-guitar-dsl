@@ -99,3 +99,5 @@ The Practice guide is a pure projection of the parsed score and its source spans
 The shared compiler owns quote recognition, decoding and UTF-16 half-open source spans. A pure `measureLyrics` scanner splits cells outside quoted text, retaining original offsets through code/rhythm cell merging. Music parsing receives only music tokens. The source spans for chords, actions and rhythm come from the original tokens. A lyric between rhythm tokens prevents a contiguous rhythm edit. An implicit insertion requires a safe music anchor.
 
 The scanner consumes malformed or legacy quoted tokens as opaque ranges and reports positioned errors. Duplicate valid lyrics retain the first value. A missing closing quote ends at the physical line boundary. Headers, directives, melody, fragment arguments and syllable rows keep their own grammars. The quote writer escapes quotes and backslashes and rejects physical newlines.
+
+The scanner also records repeat and ending delimiters outside quotes. Editor target lookup maps physical cells to the compiler’s logical measure spans, including merged cells. A trailing comment does not affect ending flags.

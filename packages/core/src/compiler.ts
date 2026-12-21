@@ -1,4 +1,4 @@
-import { measureCommentStart, measureCellSpans, measureTokens, parseMeasureLyricToken, type MeasureToken } from './measureLyrics';
+import { measureCommentStart, measureCellSpans, scanMeasureCells, measureTokens, parseMeasureLyricToken, type MeasureToken, type MeasureCell } from './measureLyrics';
 // GuitarDSL compiler front-end: parses DSL text into the score AST (ParsedScore).
 // Rendering (SVG / HTML / PDF) lives in src/render and src/pdf.ts.
 
@@ -1449,16 +1449,9 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
   }
 
   function parseMeasureLine(rawLine: string, lineIdx: number) {
-    const rawBars = measureCellSpans(rawLine).map(cell => {
-      let start = 0, end = cell.text.length;
-      while (start < end && /[:\s]/.test(cell.text[start])) start++;
-      while (end > start && /[:\s]/.test(cell.text[end - 1])) end--;
-      if (end > start && cell.text[end - 1] === ']' && !/\[[^\]]+\]$/.test(cell.text.slice(start, end))) end--;
-      const body = { text: cell.text.slice(start, end), startCol: cell.startCol + start, endCol: cell.startCol + end };
-      return { text: cell.text, tokens: measureTokens(body) };
-    });
-
-    const bars: { text: string; tokens: MeasureToken[] }[] = [];
+    const rawBars = scanMeasureCells(rawLine).filter(cell => cell.text.length > 0)
+      .map(cell => ({ ...cell, tokens: measureTokens(cell) }));
+    const bars: (MeasureCell & { tokens: MeasureToken[] })[] = [];
     const CHORD_REGEX = new RegExp(`^${CHORD_NAME_PATTERN}(?:@${CHORD_LABEL_PATTERN})?(?::[0-9][0-9.]*|\\/[0-9][0-9.t+{}:]*)?$`);
     const musicTokens = (items: MeasureToken[]) => items.filter(token => parseMeasureLyricToken(token.text, token.startCol).kind === 'notLyric');
     let bi = 0;
@@ -1471,7 +1464,8 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
         const nextHasChord = nextTokens.some(t => CHORD_REGEX.test(t));
         const nextHasRhythm = nextTokens.some(t => RHYTHM_REGEX.test(t.split('.')[0]) || t === '%' || NOTE_TOKEN_REGEX.test(t) || NOTE_GROUP_START.test(t) || isMeasureReference(t));
         if (!nextHasChord && nextHasRhythm) {
-          bars.push({ text: cur.text + ' ' + next.text, tokens: [...cur.tokens, ...next.tokens] });
+          bars.push({ ...cur, text: cur.text + ' ' + next.text, tokens: [...cur.tokens, ...next.tokens],
+            repeatEnd: next.repeatEnd, doubleEnd: next.doubleEnd, finalEnd: next.finalEnd, delimiterStart: next.delimiterStart });
           bi += 2;
           continue;
         }
@@ -1494,19 +1488,7 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
         else { mLyric = lyric.text; seenLyric = true; }
       }
 
-      let rStart = false;
-      let rEnd = false;
-      let dEnd = false;
-      let fEnd = false;
-
-      if (bar.startsWith(':') || (barIdx === 0 && rawLine.trim().startsWith('|:'))) rStart = true;
-      if (bar.endsWith(':') || (barIdx === bars.length - 1 && rawLine.trim().endsWith(':|'))) rEnd = true;
-      if (barIdx === bars.length - 1) {
-        const trimmedLine = rawLine.trim();
-        if (trimmedLine.endsWith('|]') || trimmedLine.endsWith(':|]')) fEnd = true;
-        else if (trimmedLine.endsWith('||')) dEnd = true;
-      }
-      if (bar.endsWith(']') && !/\[[^\]]+\]$/.test(bar)) fEnd = true;
+      const { repeatStart: rStart, repeatEnd: rEnd, doubleEnd: dEnd, finalEnd: fEnd } = bars[barIdx];
       const tokens = music.map(token => token.text);
       interface RawParsedChord {
         name: string;
@@ -1838,9 +1820,9 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
       if (mBracket !== undefined) voltaSinceEnd = true;
       if (rEnd) {
         if (!repeatOpen && !sharedStartOpen) {
-          const endCol = rawLine.indexOf(':|', Math.max(firstTokenCol, 0));
-          const col = endCol >= 0 ? endCol : Math.max(firstTokenCol, 0);
-          report(lineIdx, col, endCol >= 0 ? endCol + 2 : rawLine.trimEnd().length, 'repeatEndWithoutStart');
+          const endCol = bars[barIdx].delimiterStart;
+          const col = endCol ?? Math.max(firstTokenCol, 0);
+          report(lineIdx, col, endCol === undefined ? rawLine.trimEnd().length : endCol + 2, 'repeatEndWithoutStart');
         }
         awaitingNextEnding = voltaSinceEnd;
         endingPage = currentPageIndex;

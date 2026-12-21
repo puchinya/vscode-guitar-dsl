@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { findGuitarDslInlineCommentStart, parseGuitarDsl } from './compiler';
-import { isMeasureLyricPosition } from './measureLyrics';
+import { isMeasureLyricPosition, measureAtColumn } from './measureLyrics';
 import { isGuitarDslDocument } from './documentResolver';
 import { resolveLocale, getMessages, type SupportedLocale } from './i18n';
 import {
@@ -105,10 +105,8 @@ function targetAt(score: ReturnType<typeof parseGuitarDsl>, editor: vscode.TextE
   if (isMeasureLyricPosition(line, position.character)) return undefined;
   const commentStart = findGuitarDslInlineCommentStart(line);
   if (!line.trimStart().startsWith('|') || (commentStart >= 0 && position.character >= commentStart)) return undefined;
-  const bar = line.lastIndexOf('|', Math.max(0, position.character - 1));
-  const cellStart = bar + 1;
-  const measureIndex = (score.measureSourceSpans ?? []).filter(span => span.line < position.line
-    || (span.line === position.line && span.endCol <= cellStart)).length;
+  const measureIndex = measureAtColumn(line, position.character, position.line, score.measureSourceSpans ?? []);
+  if (measureIndex === undefined) return undefined;
   const key = resolveProgressionTargetKey(score, measureIndex, true);
   return {
     startMeasure: measureIndex,

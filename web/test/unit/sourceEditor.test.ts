@@ -2,6 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { preserveLineEndings, tokenizeGuitarDslRanges } from '../../src/editor/sourceEditor';
 
+test('highlights repeat-adjacent lyrics and masks invalid quoted text through the line end', () => {
+  const source = '|: C 1.d "words":|\n|:"words" C 1.d :|\n| C ~"G | # C" |\n| C "unfinished | # G\n| G "ok" |';
+  const ranges = tokenizeGuitarDslRanges(source);
+  for (const [text, kind] of [['"words"', 'lyric'], ['~"G | # C"', 'invalid'], ['"unfinished | # G', 'invalid'], ['"ok"', 'lyric']]) {
+    const start = source.indexOf(text);
+    assert.deepEqual(ranges.filter(range => range.from >= start && range.from < start + text.length),
+      [{ from: start, to: start + text.length, kind }]);
+  }
+  assert.equal(ranges.filter(range => range.kind === 'lyric' && source.slice(range.from, range.to) === '"words"').length, 2);
+});
+
 test('keeps quoted measure and TAB lyrics opaque to highlighting', () => {
   const source = '| C "G | # 4.d" |\ntab: | 6f0/1 "2f7 | # C" | # end';
   const ranges = tokenizeGuitarDslRanges(source);

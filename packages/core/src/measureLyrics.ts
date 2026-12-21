@@ -33,30 +33,67 @@ export function quoteMeasureLyric(text: string): string {
   return '"' + text.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 }
 
-/** Split top-level cells, retaining source offsets and treating quoted text as opaque. */
-export function measureCellSpans(line: string): MeasureToken[] {
-  const cells: MeasureToken[] = [];
-  let start = 0, quote = '', escaped = false;
-  const push = (end: number) => {
+export interface MeasureCell extends MeasureToken {
+  readonly rangeStart: number;
+  readonly rangeEnd: number;
+  readonly repeatStart: boolean;
+  readonly repeatEnd: boolean;
+  readonly doubleEnd: boolean;
+  readonly finalEnd: boolean;
+  readonly delimiterStart?: number;
+}
+
+/** Scan structural barlines outside quotes, keeping even empty cells for editor positions. */
+export function scanMeasureCells(line: string): MeasureCell[] {
+  const cells: MeasureCell[] = [];
+  let start = 0, quoted = false, escaped = false, repeatStart = false;
+  const push = (end: number, repeatEnd = false, doubleEnd = false, finalEnd = false, delimiterStart?: number) => {
     let a = start, b = end;
     while (a < b && /\s/.test(line[a])) a++;
-    while (b > a && /\s/.test(line[b - 1])) b--;
-    if (a < b && ![':', ']', ':]'].includes(line.slice(a, b))) cells.push({ text: line.slice(a, b), startCol: a, endCol: b });
+    while (!quoted && b > a && /\s/.test(line[b - 1])) b--;
+    cells.push({ text: line.slice(a, b), startCol: a, endCol: b, rangeStart: start, rangeEnd: end,
+      repeatStart, repeatEnd, doubleEnd, finalEnd, delimiterStart });
   };
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (quote) {
+    if (quoted) {
       if (escaped) escaped = false;
       else if (ch === '\\') escaped = true;
-      else if (ch === quote) quote = '';
+      else if (ch === '"') quoted = false;
       continue;
     }
-    if (ch === '"') { quote = ch; continue; }
+    if (ch === '"') { quoted = true; continue; }
     if (ch === '#' && i > 0 && /\s/.test(line[i - 1])) { push(i); return cells; }
-    if (ch === '|') { push(i); start = i + 1; }
+    if (ch !== '|') continue;
+    const repeatEnd = i > start && line[i - 1] === ':';
+    const end = repeatEnd ? i - 1 : i;
+    const doubleEnd = line[i + 1] === '|';
+    const finalEnd = line[i + 1] === ']';
+    push(end, repeatEnd, doubleEnd, finalEnd, repeatEnd ? i - 1 : i);
+    if (doubleEnd || finalEnd) i++;
+    repeatStart = line[i + 1] === ':';
+    if (repeatStart) i++;
+    start = i + 1;
   }
   push(line.length);
   return cells;
+}
+
+export function measureCellSpans(line: string): MeasureToken[] {
+  return scanMeasureCells(line).filter(cell => cell.text.length > 0).map(({ text, startCol, endCol }) => ({ text, startCol, endCol }));
+}
+
+/** Map a physical cell to the parser's logical measure, including two-cell measures. */
+export function measureAtColumn(
+  line: string, column: number, lineNumber: number,
+  spans: readonly { line: number; startCol: number; endCol: number; measureIndex: number }[]
+): number | undefined {
+  const cell = scanMeasureCells(line).find(part => part.rangeStart <= column && column <= part.rangeEnd);
+  if (!cell) return undefined;
+  const onLine = spans.filter(span => span.line === lineNumber);
+  const match = onLine.find(span => span.startCol < cell.rangeEnd && span.endCol > cell.rangeStart);
+  if (match) return match.measureIndex;
+  return spans.filter(span => span.line < lineNumber || (span.line === lineNumber && span.endCol <= cell.rangeStart)).length;
 }
 
 /** Split a measure cell without splitting whitespace inside a quoted lyric. */

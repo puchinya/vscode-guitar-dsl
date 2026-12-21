@@ -5738,6 +5738,25 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     assert.ok(commands.includes('guitardsl.openSample'), 'Command guitardsl.openSample should be registered');
   });
 
+  test('Issue #232 progression assistant targets the logical measure after quoted pipes', async () => {
+    const progression = require('../../progressionAssistant').progressionAssistantProbe;
+    for (const lyric of ['words | more', 'words more']) {
+      for (const merged of [false, true]) {
+        const first = merged ? `| C "${lyric}" | 4.d 4.d 4.d 4.d ` : `| C 4.d 4.d 4.d 4.d "${lyric}"   `;
+        const source = `key: C\n${first}| G | Am | F |`;
+        const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+        const editor = await showAndFocus(doc);
+        const column = first.indexOf('"', first.indexOf('"') + 1) + 1;
+        editor.selection = new vscode.Selection(new vscode.Position(1, column), new vscode.Position(1, column));
+        await vscode.commands.executeCommand('guitardsl.suggestChordProgression');
+        assert.strictEqual(progression.getLastResolvedTarget()?.startMeasure, 0);
+        assert.strictEqual(progression.getSession()?.target.startMeasure, 0);
+        await vscode.commands.executeCommand('guitardsl.progression.close');
+        assert.strictEqual(doc.getText(), source);
+      }
+    }
+  });
+
   test('ED-05 empty chord completion and editor command use the target key after @key', async () => {
     const source = 'key: C\n| C | Dm | Em | F |\n@key: D\n|   |';
     const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });

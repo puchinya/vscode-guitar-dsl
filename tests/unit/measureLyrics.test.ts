@@ -1,12 +1,78 @@
 import * as assert from 'assert';
 import { parseGuitarDsl, expandMeasureRepeat } from '../../src/compiler';
-import { parseMeasureLyricToken, quoteMeasureLyric } from '../../src/measureLyrics';
+import { measureAtColumn, parseMeasureLyricToken, quoteMeasureLyric } from '../../src/measureLyrics';
+import { getSystemGeometry } from '../../src/render/layout';
 import { renderContinuousSvg, renderScoreSheets } from '../../src/render/svg';
 import { guitarDslToInterchange, interchangeToGuitarDsl } from '../../src/interchange';
 import { exportGp78, planGp78ChordStrum } from '../../src/gp78';
 import { getBundledFontFiles, renderScorePdf } from '../../src/pdf';
 
 describe('quoted measure lyrics (Issue #232)', () => {
+  it('uses only unquoted barlines and comments for repeat and ending flags', () => {
+    const flags = (source: string) => {
+      const score = parseGuitarDsl(source);
+      return { measures: score.measures.map(m => [m.lyric, m.repeatStart, m.repeatEnd, m.doubleEnd, m.finalEnd]),
+        diagnostics: score.diagnostics.map(d => d.code) };
+    };
+    for (const source of ['|: C 1.d "words" :|]', '| C 1.d "words" ||', '|: "words" C 1.d :|']) {
+      assert.deepStrictEqual(flags(source + ' # comment'), flags(source));
+    }
+    assert.deepStrictEqual(flags('|: C 1.d "words" :|]').measures, [['words', true, true, false, true]]);
+    assert.deepStrictEqual(flags('| C 1.d "words" ||').measures, [['words', false, false, true, false]]);
+    const source = '| C 1.d "unfinished:|]  \n| G "ok" |';
+    const score = parseGuitarDsl(source);
+    const errors = score.diagnostics.filter(d => d.severity === 'error');
+    assert.deepStrictEqual(errors.map(d => d.code), ['unterminatedMeasureLyric']);
+    assert.strictEqual(errors[0].endCol, source.split('\n')[0].length);
+    assert.strictEqual(score.measures[0].repeatEnd, false);
+    assert.strictEqual(score.measures[0].finalEnd, false);
+    assert.strictEqual(score.measures[1].lyric, 'ok');
+  });
+
+  it('maps cursor positions through quoted pipes and merged physical cells', () => {
+    for (const line of ['| C 1.d "words | more"   | G 1.d |', '| C 1.d "words more"   | G 1.d |',
+      '| C "words | more" | 1.d | G 1.d |']) {
+      const score = parseGuitarDsl(line);
+      const spans = score.measureSourceSpans ?? [];
+      const afterLyric = line.indexOf('"', line.indexOf('"') + 1) + 1;
+      assert.strictEqual(measureAtColumn(line, afterLyric, 0, spans), 0);
+      assert.strictEqual(measureAtColumn(line, line.indexOf('G 1.d') + 3, 0, spans), 1);
+      if (line.includes('| 1.d')) assert.strictEqual(measureAtColumn(line, line.indexOf('1.d'), 0, spans), 0);
+    }
+  });
+
+  it('reserves ink and a gap for large TAB measure lyrics before the next staff', () => {
+    for (const size of [8, 48]) {
+      const score = parseGuitarDsl(`lyric_size: ${size}\nshow_rhythm: true\n@dynamic: mf\n| C 1.d |\ntab: | 1f0/2 6f12/2 "TEST" |`);
+      const geometry = getSystemGeometry(score.measures, score);
+      const baseline = geometry.tabLyricBaseline - geometry.tabOffset;
+      assert.ok(baseline - size * 0.9 >= geometry.tabStaffHeight + 7.9);
+      assert.ok(geometry.finalRhythmOffset + 70 > geometry.tabLyricBaseline + size * 0.25 + 4);
+      assert.ok(geometry.dynamicsBaseline - geometry.annotationTop + geometry.lift
+        > geometry.tabLyricBaseline + size * 0.25 + 4);
+      const svg = renderContinuousSvg(score);
+      const match = /class="tab-measure-lyric"[^>]* y="([\d.]+)" font-size="([\d.]+)"/.exec(svg);
+      assert.ok(match);
+      assert.ok(Math.abs(Number(match[1]) - baseline) < 0.01);
+      assert.strictEqual(Number(match[2]), size);
+    }
+    const plain = parseGuitarDsl('| C |\ntab: | 6f0/1 |\nlyr: la');
+    const large = parseGuitarDsl('lyric_size: 48\n| C |\ntab: | 6f0/1 |\nlyr: la');
+    assert.strictEqual(getSystemGeometry(plain.measures, plain).tabLyricBaseline,
+      getSystemGeometry(large.measures, large).tabLyricBaseline);
+  });
+
+  it('breaks syllable extensions and hyphens at visible TAB measure lyrics', () => {
+    for (const first of ['la', 'sun-']) {
+      const score = parseGuitarDsl(`| C | G | Am |\ntab: | 2f5/1 |\nlyr: ${first}\ntab: | 2f7/1 "between" |\ntab: | 2f8/1 |\nlyr: _`);
+      const svg = renderContinuousSvg(score);
+      assert.ok(svg.includes('>between</text>'));
+      assert.ok(!svg.includes('class="tab-lyric-extension"'));
+      assert.ok(!svg.includes('class="tab-lyric-hyphen"'));
+    }
+    const ordinary = renderContinuousSvg(parseGuitarDsl('| C | G |\ntab: | 2f5/1 | 2f8/1 |\nlyr: sun- | _'));
+    assert.ok(ordinary.includes('class="tab-lyric-extension"'));
+  });
   it('decodes escapes and preserves punctuation and whitespace', () => {
     const text = '  C | # % $riff "hi" \\ path  ';
     const token = quoteMeasureLyric(text);

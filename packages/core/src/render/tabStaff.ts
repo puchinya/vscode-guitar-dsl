@@ -428,7 +428,19 @@ function renderTabLyrics(entries: BeatPosition[], geometry: SystemGeometry, scor
     const baseline = localLyricBaseline + verse * geometry.tabLyricLineHeight;
     let lastEnd: number | null = null;
     let pendingHyphenFrom: number | null = null;
+    let previousMeasure = -1;
     for (const position of entries) {
+      if (position.measureIndex !== previousMeasure) {
+        const start = previousMeasure < 0 ? position.measureIndex : previousMeasure + 1;
+        for (let index = start; index <= position.measureIndex; index++) {
+          const voice = voiceOne(score.measures[index]);
+          if (voice?.measureLyric && !voice.beats.some(beat => beat.syllables.length > 0)) {
+            lastEnd = null;
+            pendingHyphenFrom = null;
+          }
+        }
+        previousMeasure = position.measureIndex;
+      }
       const syllable = position.beat.syllables[verse];
       if (!syllable) continue;
       if (syllable.extend) {

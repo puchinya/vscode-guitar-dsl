@@ -705,3 +705,10 @@
 - 紹介ページの CI で英日 HTML 内の旧歌詞構文が検出されたため、表示例を移行済み fixture と同期した。開発・本番の marketing build/check は Chromium/WebKit を含め PASS。混在譜面の生成 PDF を画像化し、歌詞の中央配置と間隔を目視確認した。
 - 必須ゲート対応で VS Code E2E を独立した3プロファイルに分け、Inspector と Preview の操作完了待ちを追加した。WebKit の Drive 操作も初期 Preview の準備完了後に実行する。先行する失敗は上記の記録に残す。
 - 最終 `npm test` は PASS。VS Code E2E 152件成功、7件 pending、Web E2E 474件成功、6件スキップ。単体 1,232件と Web 単体 134件も成功。 `npm run compile`、`npm run vscode:prepublish`、`npx @vscode/vsce ls`、`validate-docs --issue 232` は PASS。
+
+### PR #233 独立レビュー対応
+
+- 引用符外の小節線とコメントを共通スキャナーで判定し、終止線と反復フラグを修正した。進行アシスタントと補完は物理セルを論理小節に対応づける。
+- TAB の表示歌詞サイズに応じて上下の余白を確保し、引用符歌詞で音節の連結を止める。TextMate と Web の引用符範囲を回帰確認した。
+- `npm test` は PASS。単体 1,237件、VS Code E2E 153件成功 / 7 pending、Web E2E 474件成功 / 6スキップ。実 VS Code 進行アシスタント、TextMate tokenizer、Web tokenizer の対象回帰も成功。
+- compile、vscode:prepublish、VSIX 一覧、validate-docs は PASS。描画画像は [Issue #232 evidence](evidence/issue-232/README.md) に記録。
