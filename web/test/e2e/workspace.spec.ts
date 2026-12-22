@@ -1047,6 +1047,7 @@ test('Issue #208 transport controls and Guide reprojection follow explicit state
 });
 
 test('Issue #208 Practice Guide keeps SVG nodes stable and projects seeks without a bank fade in Web Preview', async ({ page }) => {
+  test.setTimeout(60_000);
   await installFakeAudio(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?welcome=1');

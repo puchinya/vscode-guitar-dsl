@@ -60,7 +60,7 @@ jobs:
         run: npm run test:e2e --workspace web -- --project=webkit
 
   safari-smoke:
-    runs-on: macos-26-intel
+    runs-on: macos-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
