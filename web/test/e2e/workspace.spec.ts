@@ -1064,6 +1064,18 @@ test('Issue #208 Practice Guide keeps SVG nodes stable and projects seeks withou
   });
   expect(playback.occurrences).toHaveLength(32);
   const guide = preview.locator('#practice-guide-panel');
+  // Capture the outgoing bank while it exists, even if a slow runner polls after the fade.
+  await guide.evaluate(panel => {
+    const win = panel.ownerDocument.defaultView as Window & { __issue208FadedOccurrences?: Set<string> };
+    const faded = new Set<string>();
+    win.__issue208FadedOccurrences = faded;
+    const record = () => {
+      const occurrence = panel.querySelector('#practice-guide-pair-page')?.getAttribute('data-guide-occurrence-index');
+      if (occurrence && panel.querySelector('.practice-guide-bank-content[aria-hidden="true"]')) faded.add(occurrence);
+    };
+    new MutationObserver(record).observe(panel, { subtree: true, childList: true, attributes: true });
+    record();
+  });
   const seekTo = async (position: number): Promise<void> => preview.locator('#playback-seek').evaluate((element, value) => {
     const input = element as HTMLInputElement;
     input.value = String(value);
@@ -1113,8 +1125,10 @@ test('Issue #208 Practice Guide keeps SVG nodes stable and projects seeks withou
   const waitForFade = async (occurrenceIndex: number): Promise<void> => {
     await expect.poll(async () => Number(await guide.locator('#practice-guide-pair-page').getAttribute('data-guide-occurrence-index')),
       { timeout: 5000 }).toBe(occurrenceIndex);
-    await expect.poll(async () => guide.locator('.practice-guide-bank-content[aria-hidden="true"]').count(),
-      { timeout: 5000 }).toBeGreaterThan(0);
+    await expect.poll(async () => guide.evaluate(panel => {
+      const win = panel.ownerDocument.defaultView as Window & { __issue208FadedOccurrences?: Set<string> };
+      return [...(win.__issue208FadedOccurrences ?? [])];
+    }), { timeout: 5000 }).toContain(String(occurrenceIndex));
   };
   const clearOutgoing = async (occurrenceIndex: number): Promise<void> => {
     await expect.poll(async () => Number(await guide.locator('#practice-guide-pair-page').getAttribute('data-guide-occurrence-index')),
