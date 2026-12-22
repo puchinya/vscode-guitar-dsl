@@ -86,14 +86,15 @@ export function measureCellSpans(line: string): MeasureToken[] {
 /** Map a physical cell to the parser's logical measure, including two-cell measures. */
 export function measureAtColumn(
   line: string, column: number, lineNumber: number,
-  spans: readonly { line: number; startCol: number; endCol: number; measureIndex: number }[]
+  spans: readonly { line: number; cellRanges: readonly SourceSpan[]; measureIndex: number }[]
 ): number | undefined {
   const cell = scanMeasureCells(line).find(part => part.rangeStart <= column && column <= part.rangeEnd);
   if (!cell) return undefined;
   const onLine = spans.filter(span => span.line === lineNumber);
-  const match = onLine.find(span => span.startCol < cell.rangeEnd && span.endCol > cell.rangeStart);
+  const match = onLine.find(span => span.cellRanges.some(range => range.startCol === cell.rangeStart && range.endCol === cell.rangeEnd));
   if (match) return match.measureIndex;
-  return spans.filter(span => span.line < lineNumber || (span.line === lineNumber && span.endCol <= cell.rangeStart)).length;
+  return spans.filter(span => span.line < lineNumber || (span.line === lineNumber
+    && span.cellRanges.every(range => range.endCol <= cell.rangeStart))).length;
 }
 
 /** Split a measure cell without splitting whitespace inside a quoted lyric. */

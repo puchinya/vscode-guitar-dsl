@@ -1,4 +1,4 @@
-import { measureCommentStart, measureCellSpans, scanMeasureCells, measureTokens, parseMeasureLyricToken, type MeasureToken, type MeasureCell } from './measureLyrics';
+import { measureCommentStart, measureCellSpans, scanMeasureCells, measureTokens, parseMeasureLyricToken, type MeasureToken, type MeasureCell, type SourceSpan as MeasureColumnSpan } from './measureLyrics';
 // GuitarDSL compiler front-end: parses DSL text into the score AST (ParsedScore).
 // Rendering (SVG / HTML / PDF) lives in src/render and src/pdf.ts.
 
@@ -171,6 +171,8 @@ export interface MeasureSourceSpan {
   line: number;
   startCol: number;
   endCol: number;
+  /** Physical cells owned by this measure, including their surrounding whitespace. */
+  cellRanges: readonly MeasureColumnSpan[];
 }
 
 /** Parser-owned source data for a complete authored token used by music-aware editor actions. */
@@ -812,6 +814,7 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
     line: number;
     startCol: number;
     endCol: number;
+    cellRanges: readonly MeasureColumnSpan[];
   }
   const measureSourceLocations: MeasureSourceLocation[] = [];
   const pages: ScorePage[] = [{ pageNumber: 1, measures: [] }];
@@ -1451,7 +1454,8 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
   function parseMeasureLine(rawLine: string, lineIdx: number) {
     const rawBars = scanMeasureCells(rawLine).filter(cell => cell.text.length > 0)
       .map(cell => ({ ...cell, tokens: measureTokens(cell) }));
-    const bars: (MeasureCell & { tokens: MeasureToken[] })[] = [];
+    const bars: (MeasureCell & { tokens: MeasureToken[]; cellRanges: MeasureColumnSpan[] })[] = [];
+    const cellRange = (cell: MeasureCell): MeasureColumnSpan => ({ startCol: cell.rangeStart, endCol: cell.rangeEnd });
     const CHORD_REGEX = new RegExp(`^${CHORD_NAME_PATTERN}(?:@${CHORD_LABEL_PATTERN})?(?::[0-9][0-9.]*|\\/[0-9][0-9.t+{}:]*)?$`);
     const musicTokens = (items: MeasureToken[]) => items.filter(token => parseMeasureLyricToken(token.text, token.startCol).kind === 'notLyric');
     let bi = 0;
@@ -1465,12 +1469,13 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
         const nextHasRhythm = nextTokens.some(t => RHYTHM_REGEX.test(t.split('.')[0]) || t === '%' || NOTE_TOKEN_REGEX.test(t) || NOTE_GROUP_START.test(t) || isMeasureReference(t));
         if (!nextHasChord && nextHasRhythm) {
           bars.push({ ...cur, text: cur.text + ' ' + next.text, tokens: [...cur.tokens, ...next.tokens],
+            cellRanges: [cellRange(cur), cellRange(next)],
             repeatEnd: next.repeatEnd, doubleEnd: next.doubleEnd, finalEnd: next.finalEnd, delimiterStart: next.delimiterStart });
           bi += 2;
           continue;
         }
       }
-      bars.push(cur);
+      bars.push({ ...cur, cellRanges: [cellRange(cur)] });
       bi++;
     }
 
@@ -1841,11 +1846,11 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
       }
       if (!isMeasureRepeat && !noChordMarker && rhythms.length === 0) defaultRhythmMeasures.add(mData);
       if (multiChordEqualSplit) equalSplitChords.add(mData);
-      const sourceStart = firstTokenCol >= 0 ? firstTokenCol : 0;
+      const sourceStart = firstTokenCol >= 0 ? firstTokenCol : bars[barIdx].startCol;
       const sourceEnd = firstTokenCol >= 0
         ? Math.max(sourceStart + 1, Math.min(rawLine.length, searchPos))
-        : Math.max(1, rawLine.length);
-      measureSourceLocations.push({ line: lineIdx, startCol: sourceStart, endCol: sourceEnd });
+        : sourceStart;
+      measureSourceLocations.push({ line: lineIdx, startCol: sourceStart, endCol: sourceEnd, cellRanges: bars[barIdx].cellRanges });
       measures.push(mData);
       pages[currentPageIndex].measures.push(mData);
       currentSection = ''; // consume section for the first bar

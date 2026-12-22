@@ -41,6 +41,38 @@ describe('quoted measure lyrics (Issue #232)', () => {
     }
   });
 
+  it('maps lyric-only, empty and merged cells without widening music spans', () => {
+    const source = '| "only" | G 1.d   | Am |\n| F | 4.d 4.d 4.d 4.d |   |';
+    const score = parseGuitarDsl(source);
+    const spans = score.measureSourceSpans ?? [];
+    const [first, second] = source.split('\n');
+    assert.deepStrictEqual(spans.map(span => [span.line, span.cellRanges.length]), [[0, 1], [0, 1], [0, 1], [1, 2]]);
+    assert.strictEqual(spans[0].startCol, spans[0].endCol);
+    for (const [column, expected] of [[first.indexOf('"', first.indexOf('"') + 1) + 1, 0],
+      [first.indexOf('1.d') + 4, 1], [first.indexOf('Am') + 2, 2]]) {
+      assert.strictEqual(measureAtColumn(first, column, 0, spans), expected);
+    }
+    assert.strictEqual(measureAtColumn(second, second.indexOf('F') + 1, 1, spans), 3);
+    assert.strictEqual(measureAtColumn(second, second.indexOf('4.d') + 3, 1, spans), 3);
+    assert.strictEqual(measureAtColumn(second, second.lastIndexOf('   ') + 1, 1, spans), 4);
+  });
+
+  it('preserves the existing TAB geometry for multiple syllable verses without visible measure lyrics', () => {
+    for (const size of [8, 48]) {
+      const score = parseGuitarDsl(`lyric_size: ${size}\n| C |\ntab: | 6f0/1 |\nlyr: la\nlyr: second`);
+      const geometry = getSystemGeometry(score.measures, score);
+      const lineHeight = Math.round(size * 1.5 * 100) / 100;
+      assert.strictEqual(geometry.tabLyricLineHeight, lineHeight);
+      assert.strictEqual(geometry.tabLyricBaseline, 150);
+      assert.strictEqual(geometry.unitHeight, Math.max(140, 150 + lineHeight + 8 + 12)
+        - geometry.lift + geometry.annotationTop + geometry.annotationBottom);
+      const svg = renderContinuousSvg(score);
+      const lyrics = [...svg.matchAll(/class="tab-lyric"[^>]* y="([\d.]+)"/g)];
+      assert.strictEqual(lyrics.length, 2);
+      assert.strictEqual(Number(lyrics[1][1]) - Number(lyrics[0][1]), lineHeight);
+    }
+  });
+
   it('reserves ink and a gap for large TAB measure lyrics before the next staff', () => {
     for (const size of [8, 48]) {
       const score = parseGuitarDsl(`lyric_size: ${size}\nshow_rhythm: true\n@dynamic: mf\n| C 1.d |\ntab: | 1f0/2 6f12/2 "TEST" |`);

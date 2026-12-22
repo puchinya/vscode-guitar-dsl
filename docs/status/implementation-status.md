@@ -712,3 +712,10 @@
 - TAB の表示歌詞サイズに応じて上下の余白を確保し、引用符歌詞で音節の連結を止める。TextMate と Web の引用符範囲を回帰確認した。
 - `npm test` は PASS。単体 1,237件、VS Code E2E 153件成功 / 7 pending、Web E2E 474件成功 / 6スキップ。実 VS Code 進行アシスタント、TextMate tokenizer、Web tokenizer の対象回帰も成功。
 - compile、vscode:prepublish、VSIX 一覧、validate-docs は PASS。描画画像は [Issue #232 evidence](evidence/issue-232/README.md) に記録。
+
+### PR #233 再レビュー対応
+
+- 論理小節ごとの物理セル範囲を保持し、歌詞のみのセルと後続セルを正しく選択する。TextMate の反復境界と末尾の単独バックスラッシュの範囲を修正した。
+- 音節のみの TAB は従来の行高と下端余白を使用する。表示される小節歌詞の余白は維持する。物理セル、実 VS Code 選択、複数節のサイズ 8/48、実 TextMate tokenizer の回帰を追加した。
+- 単体 1,239件、Web E2E 474件成功 / 6スキップ、prepublish、VSIX 一覧、validate-docs は PASS。Web 単体 134件も成功した。
+- `npm test` の全体実行は VS Code のフォーカス、Inspector 操作、Undo の既存テストで失敗した。最終実行は VS Code 152件成功 / 7 pending / 2失敗で、失敗ケースの個別診断は成功。Web は別実行で検証した。全体ゲートは PASS としない。

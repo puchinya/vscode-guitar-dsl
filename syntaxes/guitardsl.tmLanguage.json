@@ -98,7 +98,7 @@
         },
         {
           "name": "invalid.illegal.measure-lyric.guitardsl",
-          "match": "(?<![^\\s|])[^\\s|\"]*\"(?:\\\\.|[^\"\\\\])*(?:\"[^\\s|]*|$)"
+          "match": "(?:(?<![^\\s|])|(?<=\\|:))[^\\s|\"]*\"(?:\\\\.|[^\"\\\\])*(?:\"[^\\s|]*|\\\\?$)"
         },
         {
           "name": "comment.line.number-sign.guitardsl",
@@ -106,7 +106,7 @@
         },
         {
           "name": "keyword.operator.barline.guitardsl",
-          "match": "\\|"
+          "match": "\\|:|:\\||\\|\\||\\|\\]|\\|"
         },
         {
           "name": "keyword.operator.repeat.guitardsl",
@@ -600,7 +600,7 @@
     },
     {
       "name": "invalid.illegal.measure-lyric.guitardsl",
-      "match": "(?<![^\\s|])[^\\s|\"]*\"(?:\\\\.|[^\"\\\\])*(?:\"[^\\s|]*|$)"
+      "match": "(?:(?<![^\\s|])|(?<=\\|:))[^\\s|\"]*\"(?:\\\\.|[^\"\\\\])*(?:\"[^\\s|]*|\\\\?$)"
     },
     {
       "name": "keyword.operator.barline.guitardsl",

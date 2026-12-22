@@ -455,8 +455,8 @@ export function getSystemGeometry(measures: MeasureData[], score: GeometryScore)
     const tabLyricBaseline = tabOffset + TAB_STAFF_HEIGHT + (hasVisibleTabMeasureLyric
       ? Math.max(TAB_LYRIC_BASELINE_GAP, lyricSize * 0.9 + 8) : TAB_LYRIC_BASELINE_GAP);
     const tabEnd = tabVerseCount > 0
-      ? tabLyricBaseline + (tabVerseCount - 1) * lyricLineHeight(10)
-        + Math.max(8, hasVisibleTabMeasureLyric ? lyricSize * 0.25 + 4 : 8)
+      ? tabLyricBaseline + (tabVerseCount - 1) * lineHeight
+        + (hasVisibleTabMeasureLyric ? Math.max(8, lyricSize * 0.25 + 4) : 8)
       : tabOffset + TAB_STAFF_HEIGHT + 20;
     const rhythmRendered = score.showRhythm && measures.some(measure => measure.rhythmSource?.kind === 'explicit');
     const finalRhythmOffset = rhythmRendered ? Math.max(SYSTEM_UNIT_HEIGHT, tabEnd + 12) - 70 : 0;
@@ -474,7 +474,7 @@ export function getSystemGeometry(measures: MeasureData[], score: GeometryScore)
       tabOffset,
       tabStaffHeight: TAB_STAFF_HEIGHT,
       tabLyricBaseline,
-      tabLyricLineHeight: lyricLineHeight(10),
+      tabLyricLineHeight: lineHeight,
       tabVerseCount,
       finalRhythmOffset,
       rhythmRendered

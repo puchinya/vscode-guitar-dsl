@@ -5738,6 +5738,20 @@ suite('GuitarDSL Extension E2E Test Suite', () => {
     assert.ok(commands.includes('guitardsl.openSample'), 'Command guitardsl.openSample should be registered');
   });
 
+  test('Issue #232 progression assistant targets a measure after a lyric-only cell', async () => {
+    const progression = require('../../progressionAssistant').progressionAssistantProbe;
+    const source = 'key: C\n| "only" | G 1.d   | Am | F | Dm | Em |';
+    const doc = await vscode.workspace.openTextDocument({ language: 'guitardsl', content: source });
+    const editor = await showAndFocus(doc);
+    const column = doc.lineAt(1).text.indexOf('1.d') + 4;
+    editor.selection = new vscode.Selection(new vscode.Position(1, column), new vscode.Position(1, column));
+    await vscode.commands.executeCommand('guitardsl.suggestChordProgression');
+    assert.strictEqual(progression.getLastResolvedTarget()?.startMeasure, 1);
+    assert.strictEqual(progression.getSession()?.target.startMeasure, 1);
+    await vscode.commands.executeCommand('guitardsl.progression.close');
+    assert.strictEqual(doc.getText(), source);
+  });
+
   test('Issue #232 progression assistant targets the logical measure after quoted pipes', async () => {
     const progression = require('../../progressionAssistant').progressionAssistantProbe;
     for (const lyric of ['words | more', 'words more']) {
