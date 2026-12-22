@@ -37,7 +37,8 @@ jobs:
         run: npm run test:e2e:pwa --workspace web
 
   web-spa-webkit:
-    runs-on: macos-latest
+    # Keep WebKit on macOS while using a separate runner pool from Safari smoke.
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
