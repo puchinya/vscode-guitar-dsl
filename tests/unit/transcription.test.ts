@@ -544,7 +544,7 @@ describe('transcription - serializer', () => {
     assert.ok(dsl.includes('mel: | % |'));
     assert.ok(dsl.includes('lyr: あ し た も'));
     assert.ok(dsl.includes('| F/2 G/2 | % |'));
-    assert.ok(dsl.includes('| C/1 | 1.d l:"インスト終了" |'));
+    assert.ok(dsl.includes('| C/1 | 1.d "インスト終了" |'));
 
     const parsed = parseGuitarDsl(dsl);
     const errors = parsed.diagnostics.filter(d => d.severity === 'error');

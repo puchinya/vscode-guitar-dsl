@@ -1,3 +1,5 @@
+import { isMeasureLyricPosition, measureCellSpans, measureTokens, parseMeasureLyricToken } from '@guitardsl/core/measureLyrics';
+import { splitTabCells, tokenizeTabItems, parseTabLinePrefix } from '@guitardsl/core/tab';
 import { autocompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, isolateHistory, redo as runRedo, redoDepth, selectAll as runSelectAll, undo as runUndo, undoDepth } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language';
@@ -22,8 +24,22 @@ function addMatches(ranges: HighlightRange[], line: string, absolute: number, pa
 }
 
 function addLineRanges(ranges: HighlightRange[], line: string, absolute: number): void {
-  const comment = /^\s*#/u.test(line) ? line.search(/#/u) : (/(?<!\S)#/u.exec(line)?.index ?? -1);
-  const content = comment >= 0 ? line.slice(0, comment) : line;
+  let masked = line;
+  const tab = parseTabLinePrefix(line);
+  const measureLine = line.includes('|') && !/^\s*(?:[\p{L}_][\p{L}\p{N}_-]*\s*:|(?:let|chord)\s|\[)/u.test(line);
+  if (tab || measureLine) {
+    const tokens = tab
+      ? splitTabCells(line, tab.bodyStart).flatMap(cell => tokenizeTabItems(cell.text).map(token => ({ text: token.text, startCol: cell.startCol + token.start })))
+      : measureCellSpans(line).flatMap(measureTokens);
+    for (const token of tokens) {
+      const lyric = parseMeasureLyricToken(token.text, token.startCol);
+      if (lyric.kind === 'notLyric') continue;
+      ranges.push({ from: absolute + lyric.span.startCol, to: absolute + lyric.span.endCol, kind: lyric.kind === 'valid' ? 'lyric' : 'invalid' });
+      masked = masked.slice(0, lyric.span.startCol) + ' '.repeat(lyric.span.endCol - lyric.span.startCol) + masked.slice(lyric.span.endCol);
+    }
+  }
+  const comment = /^\s*#/u.test(masked) ? masked.search(/#/u) : (/(?<!\S)#/u.exec(masked)?.index ?? -1);
+  const content = comment >= 0 ? masked.slice(0, comment) : masked;
   if (comment >= 0) ranges.push({ from: absolute + comment, to: absolute + line.length, kind: 'comment' });
   const arrangement = /^(\s*)(arrangement)(\s*)(\{)(.*?)(\s*\})?\s*$/u.exec(content);
   if (arrangement) {
@@ -99,6 +115,7 @@ function createSyntaxDecorations(view: EditorView): DecorationSet {
 
 function completionOptions(context: CompletionContext): CompletionResult | null {
   const line = context.state.doc.lineAt(context.pos);
+  if (isMeasureLyricPosition(line.text, context.pos - line.from)) return null;
   const before = line.text.slice(0, context.pos - line.from);
   const word = /[$\w@-]*$/u.exec(before)?.[0] ?? '';
   const document = context.state.doc.toString();

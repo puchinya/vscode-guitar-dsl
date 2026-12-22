@@ -31,7 +31,7 @@ To create a file yourself:
 
    [Verse]
    | G | 4.d 4.d 8.d 8.u 4.d |
-   | C D | 8.d 8.u 4.d 8.d 8.u 4.d l:"hello world" |
+   | C D | 8.d 8.u 4.d 8.d 8.u 4.d "hello world" |
    ```
 
 3. Open the preview. Click the **Open Preview to the Side** icon in the editor title bar, or run **GuitarDSL: Open Preview to the Side** from the Command Palette. The preview updates as you type.

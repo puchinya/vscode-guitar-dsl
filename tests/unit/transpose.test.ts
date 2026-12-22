@@ -67,7 +67,7 @@ describe('transpose - planSoundingTranspose', () => {
       'style_chord_size: 16',
       '',
       '[Verse]  ',
-      '|  A   E/G#  |  8.d  8.u   8.d 8.d 8.u 8.d  l:"A la"  |',
+      '|  A   E/G#  |  8.d  8.u   8.d 8.d 8.u 8.d  "A la"  |',
       'mel: |  a4/8{hammer}  b   c#5/4.~  |',
       'lyr: あ い う',
       '@key:  B   # up',

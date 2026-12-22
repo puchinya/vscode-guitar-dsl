@@ -24,7 +24,7 @@ describe('紅葉 tutorial fixtures', () => {
     assert.equal(chordOnly.measuresPerRow, 4);
     assert.equal(diagnosticCount(chordOnly, 'error'), 0);
     assert.equal(diagnosticCount(chordOnly, 'warning'), 0);
-    assert.equal((source.match(/\bl:/g) ?? []).length, 16);
+    assert.equal(chordOnly.measures.filter(measure => measure.lyric.length > 0).length, 16);
     assert.equal((source.match(/\bmel:/g) ?? []).length, 0);
     assert.equal((source.match(/\blyr:/g) ?? []).length, 0);
     assert.equal(chordOnly.measures.filter(measure => measure.rhythmOrigin === 'explicit').length, 8);
@@ -40,7 +40,7 @@ describe('紅葉 tutorial fixtures', () => {
     assert.equal(withMelody.originalKey, 'C');
     assert.equal(diagnosticCount(withMelody, 'error'), 0);
     assert.equal(diagnosticCount(withMelody, 'warning'), 0);
-    assert.equal((source.match(/\bl:/g) ?? []).length, 0);
+    assert.equal(withMelody.measures.filter(measure => measure.lyric.length > 0).length, 0);
     assert.equal((source.match(/\blyr:/g) ?? []).length, 4);
     assert.equal((source.match(/\bmel:/g) ?? []).length, 4);
     assert.deepEqual(withMelody.measures.map(measure => measure.chord), chordOnly.measures.map(measure => measure.chord));

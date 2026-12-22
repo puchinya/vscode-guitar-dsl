@@ -352,12 +352,12 @@ describe('render - melody systems', () => {
       'show_rhythm: false',
       'measures_per_row: 2',
       '[A]',
-      '| C | 4.d 4.d 4.d 4.d l:"らら" |',
+      '| C | 4.d 4.d 4.d 4.d "らら" |',
       '[B]',
       '| G | 4.d 4.d 4.d 4.d |',
       'mel: | c5/1 |'
     ].join('\n')));
-    // 4 beat slashes (no stems, no stroke marks) for the melody-less measure, plus its l:"..." lyric.
+    // 4 beat slashes (no stems, no stroke marks) for the melody-less measure, plus its "..." lyric.
     assert.strictEqual(count(mixed, 'stroke-linejoin="round" opacity="1.0"/>'), 0);
     assert.strictEqual(count(mixed, '<polygon'), 4);
     assert.ok(mixed.includes('らら'));
@@ -402,8 +402,8 @@ describe('render - melody systems', () => {
     assert.strictEqual(count(svg, 'font-style="italic" text-anchor="middle" fill="#000">3</text>'), 2);
   });
 
-  it('suppresses l:"..." in measures that have a melody', () => {
-    const svg = svgOf(['| C | 1.d l:"MEASURELYRIC" |', '| G | 1.d l:"KEPT" |', 'mel: | c5/1 |'].join('\n'));
+  it('suppresses "..." in measures that have a melody', () => {
+    const svg = svgOf(['| C | 1.d "MEASURELYRIC" |', '| G | 1.d "KEPT" |', 'mel: | c5/1 |'].join('\n'));
     assert.ok(!svg.includes('MEASURELYRIC'));
     assert.ok(svg.includes('KEPT'));
   });

@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { findGuitarDslInlineCommentStart, parseGuitarDsl } from './compiler';
+import { isMeasureLyricPosition, measureAtColumn, scanMeasureCells } from './measureLyrics';
 import { resolveLocale, getMessages, type SupportedLocale } from './i18n';
 import { spliceSourceColumns } from './sourceEdits';
 import { resolveProgressionTargetKey, suggestNextChords, type ProgressionCandidate, type ProgressionTarget } from './progressionSuggestions';
@@ -20,24 +21,14 @@ function isDisallowedLine(line: string): boolean {
 }
 
 function currentCellRange(line: string, character: number): { start: number; end: number; empty: boolean } | undefined {
-  const previousBar = line.lastIndexOf('|', Math.max(0, character - 1));
-  const nextBar = line.indexOf('|', character);
-  if (previousBar < 0 && nextBar < 0) return undefined;
-  const start = previousBar + 1;
-  const end = nextBar < 0 ? line.length : nextBar;
-  const cell = line.slice(start, end);
-  return { start, end, empty: cell.trim() === '' };
-}
-
-function measureBeforeCell(score: ReturnType<typeof parseGuitarDsl>, line: number, cellStart: number): number {
-  return (score.measureSourceSpans ?? []).filter(span =>
-    span.line < line || (span.line === line && span.endCol <= cellStart)
-  ).length;
+  const cell = scanMeasureCells(line).find(part => part.rangeStart <= character && character <= part.rangeEnd);
+  return cell && line.includes('|') ? { start: cell.rangeStart, end: cell.rangeEnd, empty: !cell.text } : undefined;
 }
 
 function findCompletionContext(document: vscode.TextDocument, position: vscode.Position, score: ReturnType<typeof parseGuitarDsl>): CompletionContext | undefined {
   const line = document.lineAt(position.line).text;
   if (isDisallowedLine(line)) return undefined;
+  if (isMeasureLyricPosition(line, position.character)) return undefined;
   const comment = findGuitarDslInlineCommentStart(line);
   if (comment >= 0 && comment <= position.character) return undefined;
   const cell = currentCellRange(line, position.character);
@@ -70,7 +61,8 @@ function findCompletionContext(document: vscode.TextDocument, position: vscode.P
   }
 
   if (!cell.empty) return undefined;
-  const measureIndex = measureBeforeCell(score, position.line, cell.start);
+  const measureIndex = measureAtColumn(line, position.character, position.line, score.measureSourceSpans ?? []);
+  if (measureIndex === undefined) return undefined;
   const contextKey = resolveProgressionTargetKey(score, measureIndex, true);
   const prior = (score.codeActionTokens ?? [])
     .filter(token => token.kind === 'chord' && token.measureIndex !== undefined && token.measureIndex < measureIndex)

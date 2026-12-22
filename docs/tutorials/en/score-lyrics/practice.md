@@ -1,6 +1,6 @@
 ## Syntax
 
-In a bar without melody, put `l:"うみへ"` inside the bar to place the whole phrase below it. Immediately after a melody line, use `lyr: ひ か る` to assign the space-separated syllables to successive notes. Rests and grace notes take no syllable slots.
+In a bar without melody, put `"うみへ"` inside the bar to place the whole phrase below it. Immediately after a melody line, use `lyr: ひ か る` to assign the space-separated syllables to successive notes. Rests and grace notes take no syllable slots.
 
 ## Read the score
 

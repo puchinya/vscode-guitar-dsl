@@ -1,3 +1,4 @@
+import { measureCellSpans, measureTokens, parseMeasureLyricToken } from './measureLyrics';
 import * as vscode from 'vscode';
 import { splitHeaderValue } from './headerValue';
 
@@ -5,8 +6,9 @@ const CHORD_REGEX = /^[A-G][b#]?(?:maj|m|min|aug|dim|sus[24]|add9|[0-9]+)*(?:\/[
 
 export function formatMeasureSummary(lineText: string): string {
   // Strip lyrics first
-  const noLyrics = lineText.replace(/l:\"[^\"]*\"/g, '').trim();
-  const rawBars = noLyrics.split('|').map(s => s.trim()).filter(Boolean);
+  const rawBars = measureCellSpans(lineText).map(cell => measureTokens(cell)
+    .filter(token => parseMeasureLyricToken(token.text, token.startCol).kind === 'notLyric')
+    .map(token => token.text).join(' ')).filter(Boolean);
 
   const barSummaries: string[] = [];
   let hasAnyChord = false;
@@ -38,7 +40,7 @@ export function formatMeasureSummary(lineText: string): string {
   if (barSummaries.length > 0) {
     return '| ' + barSummaries.join(' | ') + ' |';
   }
-  return noLyrics || lineText.trim();
+  return rawBars.join(" | ") || lineText.trim();
 }
 
 export class GuitarDslDocumentSymbolProvider implements vscode.DocumentSymbolProvider {
@@ -125,17 +127,15 @@ export class GuitarDslDocumentSymbolProvider implements vscode.DocumentSymbolPro
 
       // Measure line: | C | 4.d ... |
       if (text.includes('|')) {
-        let lyric = '';
-        const lyricMatch = text.match(/l:\"([^\"]*)\"/);
-        if (lyricMatch) {
-          lyric = lyricMatch[1];
-        }
+        const lyric = measureCellSpans(text).flatMap(measureTokens)
+          .map(token => parseMeasureLyricToken(token.text, token.startCol))
+          .find(token => token.kind === 'valid');
 
         const summary = formatMeasureSummary(text);
 
         const measureSymbol = new vscode.DocumentSymbol(
           summary,
-          lyric,
+          lyric?.kind === 'valid' ? lyric.text : '',
           vscode.SymbolKind.String,
           line.range,
           line.range

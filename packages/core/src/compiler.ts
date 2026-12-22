@@ -1,3 +1,4 @@
+import { measureCommentStart, measureCellSpans, scanMeasureCells, measureTokens, parseMeasureLyricToken, type MeasureToken, type MeasureCell, type SourceSpan as MeasureColumnSpan } from './measureLyrics';
 // GuitarDSL compiler front-end: parses DSL text into the score AST (ParsedScore).
 // Rendering (SVG / HTML / PDF) lives in src/render and src/pdf.ts.
 
@@ -170,6 +171,8 @@ export interface MeasureSourceSpan {
   line: number;
   startCol: number;
   endCol: number;
+  /** Physical cells owned by this measure, including their surrounding whitespace. */
+  cellRanges: readonly MeasureColumnSpan[];
 }
 
 /** Parser-owned source data for a complete authored token used by music-aware editor actions. */
@@ -337,6 +340,11 @@ export type DiagnosticCode =
   | 'invalidRhythmTie'
   | 'syllableCountMismatch'
   | 'lyricBarMismatch'
+  | 'legacyMeasureLyricSyntax'
+  | 'unterminatedMeasureLyric'
+  | 'duplicateMeasureLyric'
+  | 'invalidMeasureLyricToken'
+  | 'tabMeasureLyricWithSyllables'
   | 'measureLyricWithMelody'
   | 'invalidMeasuresPerRow'
   | 'invalidChordDefinition'
@@ -401,6 +409,11 @@ const DIAGNOSTIC_SEVERITY: Record<DiagnosticCode, DiagnosticSeverity> = {
   invalidRhythmTie: 'error',
   syllableCountMismatch: 'warning',
   lyricBarMismatch: 'warning',
+  legacyMeasureLyricSyntax: 'error',
+  unterminatedMeasureLyric: 'error',
+  duplicateMeasureLyric: 'error',
+  invalidMeasureLyricToken: 'error',
+  tabMeasureLyricWithSyllables: 'warning',
   measureLyricWithMelody: 'warning',
   invalidMeasuresPerRow: 'warning',
   invalidChordDefinition: 'error',
@@ -711,7 +724,8 @@ export type SourceLineKind =
 
 /** Returns the leading whitespace position of a trailing GuitarDSL comment, or -1 when none is present. */
 export function findGuitarDslInlineCommentStart(rawLine: string): number {
-  return rawLine.search(/\s+#/);
+  return (rawLine.includes('|') && !/^\s*(?:[\p{L}_][\p{L}\p{N}_-]*\s*:|(?:let|chord)\s)/u.test(rawLine)) || /^\s*tab(?:\[[1-4]\])?:/.test(rawLine)
+    ? measureCommentStart(rawLine) : rawLine.search(/\s+#/);
 }
 
 /**
@@ -741,7 +755,7 @@ export const continuesMelodyContext = (kind: SourceLineKind): boolean => kind ==
 
 /** Non-empty measure cells of a measure line; the line yields a measure per cell (after chord/rhythm merging). */
 export function measureCellsOf(rawLine: string): string[] {
-  return rawLine.split('|').map(s => s.trim()).filter(s => s.length > 0 && s !== ':' && s !== ']' && s !== ':]');
+  return measureCellSpans(rawLine).map(cell => cell.text);
 }
 
 export interface ParseGuitarDslOptions {
@@ -800,6 +814,7 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
     line: number;
     startCol: number;
     endCol: number;
+    cellRanges: readonly MeasureColumnSpan[];
   }
   const measureSourceLocations: MeasureSourceLocation[] = [];
   const pages: ScorePage[] = [{ pageNumber: 1, measures: [] }];
@@ -1437,88 +1452,49 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
   }
 
   function parseMeasureLine(rawLine: string, lineIdx: number) {
-    const rawBars = measureCellsOf(rawLine);
-
-    const bars: string[] = [];
+    const rawBars = scanMeasureCells(rawLine).filter(cell => cell.text.length > 0)
+      .map(cell => ({ ...cell, tokens: measureTokens(cell) }));
+    const bars: (MeasureCell & { tokens: MeasureToken[]; cellRanges: MeasureColumnSpan[] })[] = [];
+    const cellRange = (cell: MeasureCell): MeasureColumnSpan => ({ startCol: cell.rangeStart, endCol: cell.rangeEnd });
     const CHORD_REGEX = new RegExp(`^${CHORD_NAME_PATTERN}(?:@${CHORD_LABEL_PATTERN})?(?::[0-9][0-9.]*|\\/[0-9][0-9.t+{}:]*)?$`);
-    let searchPos = 0;
-
+    const musicTokens = (items: MeasureToken[]) => items.filter(token => parseMeasureLyricToken(token.text, token.startCol).kind === 'notLyric');
     let bi = 0;
     while (bi < rawBars.length) {
-      const cur = rawBars[bi];
-      const next = rawBars[bi + 1];
-      const curTokens = cur.replace(/^:+|:+$/g, '').trim().split(/\s+/).filter(Boolean);
-      const isCurOnlyChords = curTokens.length >= 1 && curTokens.every(t => CHORD_REGEX.test(t));
-
+      const cur = rawBars[bi], next = rawBars[bi + 1];
+      const curTokens = musicTokens(cur.tokens);
+      const isCurOnlyChords = curTokens.length > 0 && curTokens.every(t => CHORD_REGEX.test(t.text));
       if (isCurOnlyChords && next) {
-        const nextClean = next.replace(/l:\"[^\"]*\"/, '').trim();
-        const nextTokens = nextClean.replace(/^:+|:+$/g, '').trim().split(/\s+/).filter(Boolean);
+        const nextTokens = musicTokens(next.tokens).map(t => t.text);
         const nextHasChord = nextTokens.some(t => CHORD_REGEX.test(t));
-        const isNoteToken = (t: string) => NOTE_TOKEN_REGEX.test(t);
-        const nextHasRhythm = nextTokens.some(t => RHYTHM_REGEX.test(t.split('.')[0]) || t === '%' || isNoteToken(t) || NOTE_GROUP_START.test(t) || isMeasureReference(t));
-
+        const nextHasRhythm = nextTokens.some(t => RHYTHM_REGEX.test(t.split('.')[0]) || t === '%' || NOTE_TOKEN_REGEX.test(t) || NOTE_GROUP_START.test(t) || isMeasureReference(t));
         if (!nextHasChord && nextHasRhythm) {
-          bars.push(cur + ' ' + next);
+          bars.push({ ...cur, text: cur.text + ' ' + next.text, tokens: [...cur.tokens, ...next.tokens],
+            cellRanges: [cellRange(cur), cellRange(next)],
+            repeatEnd: next.repeatEnd, doubleEnd: next.doubleEnd, finalEnd: next.finalEnd, delimiterStart: next.delimiterStart });
           bi += 2;
           continue;
         }
       }
-      bars.push(cur);
+      bars.push({ ...cur, cellRanges: [cellRange(cur)] });
       bi++;
     }
 
     for (let barIdx = 0; barIdx < bars.length; barIdx++) {
-      const bar = bars[barIdx];
+      const bar = bars[barIdx].text;
+      let searchPos = 0;
       if (bar === ':' || bar === '') continue;
-
-      let mLyric = '';
-      let cleanBar = bar;
-
-      // Extract l:"..."
-      const lyricMatch = cleanBar.match(/l:\"([^\"]*)\"/);
-      if (lyricMatch) {
-        mLyric = lyricMatch[1];
-        cleanBar = cleanBar.replace(/l:\"([^\"]*)\"/, '').trim();
+      let mLyric = '', seenLyric = false;
+      const music: MeasureToken[] = [];
+      for (const token of bars[barIdx].tokens) {
+        const lyric = parseMeasureLyricToken(token.text, token.startCol);
+        if (lyric.kind === 'notLyric') music.push(token);
+        else if (lyric.kind === 'invalid') report(lineIdx, lyric.span.startCol, lyric.span.endCol, lyric.code);
+        else if (seenLyric) report(lineIdx, lyric.span.startCol, lyric.span.endCol, 'duplicateMeasureLyric');
+        else { mLyric = lyric.text; seenLyric = true; }
       }
 
-      let rStart = false;
-      let rEnd = false;
-      let dEnd = false;
-      let fEnd = false;
-
-      if (cleanBar.startsWith(':')) {
-        rStart = true;
-        cleanBar = cleanBar.replace(/^:+/, '').trim();
-      } else if (barIdx === 0 && rawLine.trim().startsWith('|:')) {
-        rStart = true;
-      }
-
-      if (cleanBar.endsWith(':')) {
-        rEnd = true;
-        cleanBar = cleanBar.replace(/:+$/, '').trim();
-      } else if (barIdx === bars.length - 1 && rawLine.trim().endsWith(':|')) {
-        rEnd = true;
-      }
-
-      if (barIdx === bars.length - 1) {
-        const trimmedLine = rawLine.trim();
-        if (trimmedLine.endsWith('|]') || trimmedLine.endsWith(':|]')) {
-          fEnd = true;
-        } else if (trimmedLine.endsWith('||')) {
-          dEnd = true;
-        }
-      }
-      if (cleanBar.endsWith(']') && !/\[[^\]]+\]$/.test(cleanBar)) {
-        fEnd = true;
-        cleanBar = cleanBar.replace(/\]+$/, '').trim();
-      }
-
-      if (cleanBar.endsWith('||')) {
-        dEnd = true;
-        cleanBar = cleanBar.replace(/\|\|+$/, '').trim();
-      }
-
-      const tokens = cleanBar.split(/\s+/);
+      const { repeatStart: rStart, repeatEnd: rEnd, doubleEnd: dEnd, finalEnd: fEnd } = bars[barIdx];
+      const tokens = music.map(token => token.text);
       interface RawParsedChord {
         name: string;
         label?: string;
@@ -1555,9 +1531,8 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
       for (let tokIdx = 0; tokIdx < tokens.length; tokIdx++) {
         const tok = tokens[tokIdx];
         if (!tok || tok === ':' || tok === '|') continue;
-        const found = rawLine.indexOf(tok, searchPos);
-        const tokCol = found >= 0 ? found : searchPos;
-        if (found >= 0) searchPos = found + tok.length;
+        const tokCol = music[tokIdx].startCol;
+        searchPos = tokCol + tok.length;
         if (firstTokenCol < 0) firstTokenCol = tokCol;
         const isRhythmToken = tok.startsWith('$') || RHYTHM_REGEX.test(tok) || NOTE_GROUP_START.test(tok) || (NOTE_TOKEN_REGEX.test(tok) && !CHORD_REGEX.test(tok));
         if (isRhythmToken) {
@@ -1625,7 +1600,7 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
         if (tok.toLowerCase() === 'to' && tokens[tokIdx + 1]?.toLowerCase() === 'coda') {
           mSpecialMark = 'to_coda';
           tokIdx++;
-          const codaCol = rawLine.indexOf(tokens[tokIdx], searchPos);
+          const codaCol = music[tokIdx].startCol;
           if (codaCol >= 0) {
             searchPos = codaCol + tokens[tokIdx].length;
             lastTokenEnd = Math.max(lastTokenEnd, searchPos);
@@ -1657,7 +1632,7 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
           });
           const key = chordKey(parsedChord.name, parsedChord.label);
           usedChordsSet.add(key);
-          const spanCol = locateToken(rawLine, tok, tokCol);
+          const spanCol = tokCol;
           if (spanCol >= 0) {
             const span: ChordTokenSpan = { line: lineIdx, startCol: spanCol, endCol: spanCol + parsedChord.name.length, name: parsedChord.name };
             if (parsedChord.label !== undefined) span.label = parsedChord.label;
@@ -1850,9 +1825,9 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
       if (mBracket !== undefined) voltaSinceEnd = true;
       if (rEnd) {
         if (!repeatOpen && !sharedStartOpen) {
-          const endCol = rawLine.indexOf(':|', Math.max(firstTokenCol, 0));
-          const col = endCol >= 0 ? endCol : Math.max(firstTokenCol, 0);
-          report(lineIdx, col, endCol >= 0 ? endCol + 2 : rawLine.trimEnd().length, 'repeatEndWithoutStart');
+          const endCol = bars[barIdx].delimiterStart;
+          const col = endCol ?? Math.max(firstTokenCol, 0);
+          report(lineIdx, col, endCol === undefined ? rawLine.trimEnd().length : endCol + 2, 'repeatEndWithoutStart');
         }
         awaitingNextEnding = voltaSinceEnd;
         endingPage = currentPageIndex;
@@ -1863,7 +1838,7 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
       if (isMeasureRepeat && repeatTokenCol >= 0) {
         mData.rhythmSource = { line: lineIdx, startCol: repeatTokenCol, endCol: repeatTokenCol + 1, kind: 'repeat' };
       } else if (rhythmStartCol >= 0) {
-        if (!rhythmInterleaved && !rawLine.slice(rhythmStartCol, rhythmEndCol).includes('l:"')) {
+        if (!rhythmInterleaved && !bars[barIdx].tokens.some(t => t.startCol >= rhythmStartCol && t.startCol < rhythmEndCol && parseMeasureLyricToken(t.text, t.startCol).kind !== 'notLyric')) {
           mData.rhythmSource = { line: lineIdx, startCol: rhythmStartCol, endCol: rhythmEndCol, kind: 'explicit' };
         }
       } else if (lastTokenEnd >= 0) {
@@ -1871,11 +1846,11 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
       }
       if (!isMeasureRepeat && !noChordMarker && rhythms.length === 0) defaultRhythmMeasures.add(mData);
       if (multiChordEqualSplit) equalSplitChords.add(mData);
-      const sourceStart = firstTokenCol >= 0 ? firstTokenCol : 0;
+      const sourceStart = firstTokenCol >= 0 ? firstTokenCol : bars[barIdx].startCol;
       const sourceEnd = firstTokenCol >= 0
         ? Math.max(sourceStart + 1, Math.min(rawLine.length, searchPos))
-        : Math.max(1, rawLine.length);
-      measureSourceLocations.push({ line: lineIdx, startCol: sourceStart, endCol: sourceEnd });
+        : sourceStart;
+      measureSourceLocations.push({ line: lineIdx, startCol: sourceStart, endCol: sourceEnd, cellRanges: bars[barIdx].cellRanges });
       measures.push(mData);
       pages[currentPageIndex].measures.push(mData);
       currentSection = ''; // consume section for the first bar
@@ -2606,6 +2581,7 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
   /** Connection targets, slurs and grace notes (spec §12.2.1) over the melody and the inline-note sequences. */
   function compileTabGroups() {
     const byMeasure = new Map<number, TabBeat[]>();
+    const lyricSpans = new Map<number, { line: number; startCol: number; endCol: number }>();
     let cursor = 0;
     const cloneMeasure = (source: TabVoiceMeasure): TabVoiceMeasure => ({
       voice: source.voice,
@@ -2634,14 +2610,28 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
         }
         cursor = measureIndex + 1;
         const targetMeasure = measures[measureIndex];
-        const parsed = parseTabCell(cell);
-        if (parsed.isRepeat) {
+        const musicTokens: ReturnType<typeof tokenizeTabItems> = [];
+        let measureLyric: string | undefined;
+        let sawLyric = false;
+        for (const token of tokenizeTabItems(cell.text)) {
+          const lyric = parseMeasureLyricToken(token.text, cell.startCol + token.start);
+          if (lyric.kind === 'notLyric') musicTokens.push(token);
+          else if (lyric.kind === 'invalid') report(group.line, lyric.span.startCol, lyric.span.endCol, lyric.code);
+          else if (sawLyric) report(group.line, lyric.span.startCol, lyric.span.endCol, 'duplicateMeasureLyric');
+          else {
+            sawLyric = true;
+            measureLyric = lyric.text || undefined;
+            if (measureLyric !== undefined) lyricSpans.set(measureIndex, { line: group.line, ...lyric.span });
+          }
+        }
+        if (sawLyric && musicTokens.length === 0) report(group.line, cell.startCol, cell.endCol, 'invalidTabToken', { token: cell.text });
+        if (musicTokens.length === 1 && musicTokens[0].text === '%') {
           const previous = measures[measureIndex - 1]?.tabVoices?.find(voice => voice.voice === 1);
           if (!previous) {
             report(group.line, cell.startCol, cell.endCol, 'tabRepeatWithoutPrevious');
             continue;
           }
-          const cloned = cloneMeasure(previous);
+          const cloned = { ...cloneMeasure(previous), ...(measureLyric === undefined ? {} : { measureLyric }) };
           targetMeasure.tabVoices = [cloned];
           byMeasure.set(measureIndex, [...cloned.beats]);
           group.assignedCells.push({ measureIndex, beatIndices: cloned.beats.map((_beat, index) => index) });
@@ -2650,8 +2640,7 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
 
         const beats: TabBeat[] = [];
         let total = frac(0);
-        const tokenized = tokenizeTabItems(cell.text);
-        for (const token of tokenized) {
+        for (const token of musicTokens) {
           const tokenStart = cell.startCol + token.start;
           const tokenEventStart = beats.length;
           const sourceToken: CodeActionSourceToken = {
@@ -2741,7 +2730,7 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
             }));
           }
         }
-        targetMeasure.tabVoices = [{ voice: 1, beats }];
+        targetMeasure.tabVoices = [{ voice: 1, beats, ...(measureLyric === undefined ? {} : { measureLyric }) }];
         byMeasure.set(measureIndex, beats);
         group.assignedCells.push({ measureIndex, beatIndices: beats.map((_beat, index) => index) });
         if (beats.length > 0 && !feq(total, targetMeasure.expectedBeats)) {
@@ -2752,6 +2741,11 @@ export function parseGuitarDsl(dslContent: string, options?: ParseGuitarDslOptio
 
     validateTabConnections(byMeasure);
     for (const group of tabGroups) assignTabLyrics(group, byMeasure);
+    for (const [index, span] of lyricSpans) {
+      if (byMeasure.get(index)?.some(beat => beat.syllables.length > 0)) {
+        report(span.line, span.startCol, span.endCol, 'tabMeasureLyricWithSyllables');
+      }
+    }
   }
 
   function validateTabConnections(byMeasure: Map<number, TabBeat[]>) {
@@ -3130,6 +3124,7 @@ export function expandMeasureRepeat(measure: MeasureData, allMeasures: MeasureDa
   const clonePitches = (n: MelodyNote) => (n.pitches ? { pitches: n.pitches.map(p => ({ ...p })) } : {});
   const tabVoices = measure.tabVoices?.map(voice => ({
     voice: voice.voice,
+    ...(voice.measureLyric === undefined ? {} : { measureLyric: voice.measureLyric }),
     beats: voice.beats.map(beat => ({
       ...beat,
       duration: { ...beat.duration, parts: beat.duration.parts.map(part => ({ ...part, ...(part.tuplet ? { tuplet: { ...part.tuplet } } : {}) })) },

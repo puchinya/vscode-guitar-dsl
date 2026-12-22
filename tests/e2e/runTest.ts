@@ -3,7 +3,9 @@ import { createHash } from 'crypto';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import { spawnSync } from 'child_process';
 import { runTests } from '@vscode/test-electron';
+import { E2E_SHARDS } from './testShards';
 
 async function main() {
   // Keep VS Code's IPC socket paths short on macOS, where AF_UNIX paths have
@@ -131,4 +133,19 @@ async function main() {
   }
 }
 
-main();
+if (!process.env.GUITARDSL_E2E_SHARD && !process.env.GUITARDSL_E2E_GREP
+  && process.env.GUITARDSL_E2E_SCREENSHOT_ONLY !== '1' && process.env.GUITARDSL_E2E_CAPTURE_SCREENSHOTS !== '1') {
+  let failed = false;
+  for (const shard of E2E_SHARDS) {
+    console.log('Running isolated VS Code E2E group: ' + shard);
+    const result = spawnSync(process.execPath, [__filename], {
+      stdio: 'inherit',
+      env: { ...process.env, GUITARDSL_E2E_SHARD: shard }
+    });
+    if (result.error) console.error(result.error);
+    if (result.status !== 0) failed = true;
+  }
+  if (failed) process.exitCode = 1;
+} else {
+  void main();
+}

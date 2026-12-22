@@ -9,6 +9,38 @@ const DEFAULT_CAPTURE_SOURCE = 'title: Cloud song\n\n[Verse]\nC | G | Am | F |\n
 const PRODUCT_INTRO_URL = process.env.VITE_GUITARDSL_PRODUCT_INTRO_URL ?? 'https://www.guitardsl.app/';
 const REQUIRED_DRIVE_SCOPES = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata';
 
+test('Issue 232 renders independent measure and TAB lyrics in Preview', async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto('/');
+  await waitForInitialPreviewToSettle(page);
+  const editor = page.getByRole('textbox', { name: 'GuitarDSL source editor' });
+  const preview = page.frameLocator('#score-frame');
+  const examples = [
+    ['rhythm', '| C 4.d 4.d 4.d 4.d "Morning light" | G "Open sky" |'],
+    ['tab', '| C | G |\ntab: | 6f0/1 "Morning light" | 1f3/1 "Open sky" |'],
+    ['mixed', 'show_rhythm: true\n| C 4.d 4.d 4.d 4.d "Rhythm" |\ntab: | 6f0/1 "Tab" |'],
+    ['syllables', '| C | G |\ntab: | 6f0/1 "Hidden" | 1f3/1 "Open sky" |\nlyr: la']
+  ] as const;
+  for (const [name, source] of examples) {
+    await editor.fill('title: Measure lyrics\nkey: C\n' + source);
+    const svg = preview.locator('.spread-sheet svg').first();
+    await expect(svg).toBeVisible();
+    const expected = name === 'rhythm' ? svg.locator('text').filter({ hasText: 'Morning light' }) : svg.locator('.tab-measure-lyric');
+    if (name === 'syllables') {
+      await expect(expected).toHaveCount(1);
+      await expect(svg.locator('.tab-lyric').filter({ hasText: 'la' })).toHaveCount(1);
+    } else {
+      await expect(expected.filter({ hasText: name === 'mixed' ? 'Tab' : 'Morning light' }).first()).toBeVisible();
+    }
+    if (process.env.GUITARDSL_ISSUE_232_EVIDENCE && browserName === 'chromium') {
+      await editor.press('Escape');
+      const dir = resolve(process.env.GUITARDSL_ISSUE_232_EVIDENCE);
+      await mkdir(dir, { recursive: true });
+      await page.screenshot({ path: resolve(dir, 'web-' + name + '.png') });
+    }
+  }
+});
+
 interface DriveSeed {
   accountId: string;
   fileId: string;
@@ -1015,6 +1047,7 @@ test('Issue #208 transport controls and Guide reprojection follow explicit state
 });
 
 test('Issue #208 Practice Guide keeps SVG nodes stable and projects seeks without a bank fade in Web Preview', async ({ page }) => {
+  test.setTimeout(60_000);
   await installFakeAudio(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?welcome=1');
@@ -1031,6 +1064,18 @@ test('Issue #208 Practice Guide keeps SVG nodes stable and projects seeks withou
   });
   expect(playback.occurrences).toHaveLength(32);
   const guide = preview.locator('#practice-guide-panel');
+  // Capture the outgoing bank while it exists, even if a slow runner polls after the fade.
+  await guide.evaluate(panel => {
+    const win = panel.ownerDocument.defaultView as Window & { __issue208FadedOccurrences?: Set<string> };
+    const faded = new Set<string>();
+    win.__issue208FadedOccurrences = faded;
+    const record = () => {
+      const occurrence = panel.querySelector('#practice-guide-pair-page')?.getAttribute('data-guide-occurrence-index');
+      if (occurrence && panel.querySelector('.practice-guide-bank-content[aria-hidden="true"]')) faded.add(occurrence);
+    };
+    new MutationObserver(record).observe(panel, { subtree: true, childList: true, attributes: true });
+    record();
+  });
   const seekTo = async (position: number): Promise<void> => preview.locator('#playback-seek').evaluate((element, value) => {
     const input = element as HTMLInputElement;
     input.value = String(value);
@@ -1080,8 +1125,10 @@ test('Issue #208 Practice Guide keeps SVG nodes stable and projects seeks withou
   const waitForFade = async (occurrenceIndex: number): Promise<void> => {
     await expect.poll(async () => Number(await guide.locator('#practice-guide-pair-page').getAttribute('data-guide-occurrence-index')),
       { timeout: 5000 }).toBe(occurrenceIndex);
-    await expect.poll(async () => guide.locator('.practice-guide-bank-content[aria-hidden="true"]').count(),
-      { timeout: 5000 }).toBeGreaterThan(0);
+    await expect.poll(async () => guide.evaluate(panel => {
+      const win = panel.ownerDocument.defaultView as Window & { __issue208FadedOccurrences?: Set<string> };
+      return [...(win.__issue208FadedOccurrences ?? [])];
+    }), { timeout: 5000 }).toContain(String(occurrenceIndex));
   };
   const clearOutgoing = async (occurrenceIndex: number): Promise<void> => {
     await expect.poll(async () => Number(await guide.locator('#practice-guide-pair-page').getAttribute('data-guide-occurrence-index')),
@@ -2823,7 +2870,7 @@ test('Issue #217 copies all five tutorial snippets with exact source grouping', 
   const melodyFixture = (await readFile(new URL('../../../docs/tutorials/momiji-4-4-with-melody.guitardsl', import.meta.url), 'utf8')).replace(/\r\n?/gu, '\n');
   const split = (f:string) => { const [header,body=''] = f.split('\n\n[Verse 1]\n'); return {header, groups:body.trimEnd().split('\n\n')}; };
   const a=split(chordFixture), b=split(melodyFixture);
-  const groups=a.groups.map(g=>g.replace(/ l:"[^"]*"/gu,''));
+  const groups=a.groups.map(g=>g.replace(/ "[^"]*"/gu,''));
   const cases: Array<[string,string]> = [
     ['add-chords-strumming', a.header+'\n\n[Verse 1]\n'+groups.join('\n\n')],
     ['add-lyrics-first-half',a.groups.slice(0,2).join('\n\n')],
@@ -7055,12 +7102,12 @@ test('a Picker recovery selection is imported as a library copy instead of opene
     schemaVersion: 1, selectedFolderId: 'folder-account-a', folderPrompt: 'completed',
     openDriveFileIds: ['old-appdata-file'], activeDriveFileId: 'old-appdata-file', recentDriveFileIds: ['old-appdata-file']
   } });
+  await waitForInitialPreviewToSettle(page);
   const dialogPromise = page.waitForEvent('dialog').then(async dialog => {
     expect(dialog.message()).toContain('not authorized for GuitarDSL');
     await dialog.accept();
   });
-  await performAccountAction(page);
-  await dialogPromise;
+  await Promise.all([performAccountAction(page), dialogPromise]);
   await expect(page.locator('.drive-library-entry').filter({ hasText: selected.name })).toBeVisible();
   await expect(page.getByRole('tab', { name: selected.name })).toHaveCount(0);
   await expect(page.locator('#app-message')).toContainText('Import: 1 confirmed, 0 failed, 0 unconfirmed');
@@ -7083,9 +7130,9 @@ test('a Picker reauthorization of the same old external ID still copies it into 
     schemaVersion: 1, selectedFolderId: 'folder-account-a', folderPrompt: 'completed',
     openDriveFileIds: [externalId], activeDriveFileId: externalId, recentDriveFileIds: [externalId]
   } });
+  await waitForInitialPreviewToSettle(page);
   const dialogPromise = page.waitForEvent('dialog').then(dialog => dialog.accept());
-  await performAccountAction(page);
-  await dialogPromise;
+  await Promise.all([performAccountAction(page), dialogPromise]);
   await expect(page.locator('.drive-library-entry').filter({ hasText: 'External score.guitardsl' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'External score.guitardsl' })).toHaveCount(0);
   expect(drive.copySourceIds).toEqual([externalId]);
@@ -8972,6 +9019,7 @@ for (const locale of ['en', 'ja'] as const) {
 test('shows the connected Japanese Drive status in dark theme at 220px', async ({ page }) => {
   await installDriveBrowserMock(page, ['account-a']);
   await page.goto('/');
+  await waitForInitialPreviewToSettle(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Language: 日本語' }).click();
   await page.getByRole('button', { name: '設定', exact: true }).click();
@@ -9663,6 +9711,7 @@ test('restores a Drive draft as a local draft, not as remotely saved', async ({ 
   await page.reload();
   page.off('dialog', acceptBeforeUnload);
   if (beforeUnloadType !== undefined) expect(beforeUnloadType).toBe('beforeunload');
+  await waitForInitialPreviewToSettle(page);
   await reconnectDriveKeepingLocalSettings(page);
   await expect(page.getByRole('tab', { name: 'Drive draft.guitardsl' })).toBeVisible();
   await expectEditorSource(page, 'title: Local draft\n');

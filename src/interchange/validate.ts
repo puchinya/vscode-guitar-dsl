@@ -514,7 +514,7 @@ export function validateInterchangeScore(score: InterchangeScore): readonly Inte
       if (event.isRest && (event.pitch !== undefined || event.pitches !== undefined)) add(errors, 'restHasPitch', rhythmPath, 'A rest cannot contain a pitch.');
       });
     }
-    if (measure.measureLyric !== undefined && typeof measure.measureLyric !== 'string') add(errors, 'invalidMeasureLyric', `${path}/measureLyric`, 'Measure lyric must be text.');
+    if (measure.measureLyric !== undefined && (typeof measure.measureLyric !== 'string' || /[\r\n]/.test(measure.measureLyric))) add(errors, 'invalidMeasureLyric', `${path}/measureLyric`, 'Measure lyric must be text.');
     if (measure.melody !== undefined) {
       if (!Array.isArray(measure.melody)) add(errors, 'invalidMelody', `${path}/melody`, 'Melody must be a note array.');
       else measure.melody.forEach((note, i) => validateNote(note, `${path}/melody/${i}`, errors));
@@ -524,7 +524,8 @@ export function validateInterchangeScore(score: InterchangeScore): readonly Inte
       else measure.tabVoices.forEach((voice, voiceIndex) => {
         const voicePath = `${path}/tabVoices/${voiceIndex}`;
         if (!isRecord(voice) || ![1, 2, 3, 4].includes(voice.voice as number) || voice.voice !== 1 || !Array.isArray(voice.beats)) { add(errors, 'invalidTabVoice', voicePath, 'Only parsed voice 1 with a beat array is supported.'); return; }
-        rejectUnknownFields(voice, ['voice', 'beats'], voicePath, errors);
+        rejectUnknownFields(voice, ['voice', 'beats', 'measureLyric'], voicePath, errors);
+        if (voice.measureLyric !== undefined && (typeof voice.measureLyric !== 'string' || !voice.measureLyric.length || /[\r\n]/.test(voice.measureLyric))) add(errors, 'invalidMeasureLyric', `${voicePath}/measureLyric`, 'TAB measure lyric must be nonempty single-line text.');
         voice.beats.forEach((beat, beatIndex) => {
           const beatPath = `${voicePath}/beats/${beatIndex}`;
           if (!isRecord(beat) || typeof beat.isRest !== 'boolean' || !Array.isArray(beat.notes) || !Array.isArray(beat.syllables)) { add(errors, 'invalidTabBeat', beatPath, 'TAB beat is invalid.'); return; }

@@ -31,7 +31,7 @@ const sampleDsl = [
   'artist: Test Artist',
   'capo: 1',
   '[Verse]',
-  '| C G | Am Em | l:"テスト歌詞"',
+  '| C G | Am Em | "テスト歌詞"',
   '| 4.d 4.d 4.d 4.d |'
 ].join('\n');
 
@@ -170,7 +170,7 @@ describe('render - HTML and SVG', () => {
       'title: A <B> & "C"',
       'artist: X&Y',
       '[<Intro>]',
-      '| C | G | l:"<la> & la"'
+      '| C | G | "<la> & la"'
     ].join('\n');
     const svg = renderScoreSheets(parseGuitarDsl(dsl), 'A4', 'portrait')[0];
     assert.ok(svg.includes('A &lt;B&gt; &amp; &quot;C&quot;'));

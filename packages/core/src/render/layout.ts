@@ -380,7 +380,7 @@ export function getSystemGeometry(measures: MeasureData[], score: GeometryScore)
     }
   }
   const leadSheet = !score.showRhythm;
-  // Lead sheets draw the measure lyric (l:"...") of melody-less measures on the first lyric line.
+  // Lead sheets draw the measure lyric ("...") of melody-less measures on the first lyric line.
   if (leadSheet && verseCount === 0 && measures.some(m => !m.melody && m.lyric)) {
     verseCount = 1;
   }
@@ -440,16 +440,23 @@ export function getSystemGeometry(measures: MeasureData[], score: GeometryScore)
   const top = contentInkTop(measures, score, inkTop - lift);
   if (containsTab) {
     let tabVerseCount = 0;
+    let hasVisibleTabMeasureLyric = false;
     for (const measure of measures) {
       for (const voice of measure.tabVoices ?? []) {
+        if (voice.measureLyric && !voice.beats.some(beat => beat.syllables.length > 0)) {
+          hasVisibleTabMeasureLyric = true;
+          tabVerseCount = Math.max(tabVerseCount, 1);
+        }
         for (const beat of voice.beats) tabVerseCount = Math.max(tabVerseCount, beat.syllables.length);
       }
     }
     // Leave room above TAB for its rhythm and technique marks while keeping the system geometry authoritative.
     const tabOffset = hasMelody ? Math.max(melodyBottom + 34, MELODY_STAVE_BOTTOM + 68) : 78;
-    const tabLyricBaseline = tabOffset + TAB_STAFF_HEIGHT + TAB_LYRIC_BASELINE_GAP;
+    const tabLyricBaseline = tabOffset + TAB_STAFF_HEIGHT + (hasVisibleTabMeasureLyric
+      ? Math.max(TAB_LYRIC_BASELINE_GAP, lyricSize * 0.9 + 8) : TAB_LYRIC_BASELINE_GAP);
     const tabEnd = tabVerseCount > 0
-      ? tabLyricBaseline + (tabVerseCount - 1) * lineHeight + 8
+      ? tabLyricBaseline + (tabVerseCount - 1) * lineHeight
+        + (hasVisibleTabMeasureLyric ? Math.max(8, lyricSize * 0.25 + 4) : 8)
       : tabOffset + TAB_STAFF_HEIGHT + 20;
     const rhythmRendered = score.showRhythm && measures.some(measure => measure.rhythmSource?.kind === 'explicit');
     const finalRhythmOffset = rhythmRendered ? Math.max(SYSTEM_UNIT_HEIGHT, tabEnd + 12) - 70 : 0;

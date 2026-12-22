@@ -77,6 +77,10 @@ export function renderTabStaff(
     const voice = voiceOne(measure);
     const beats = voice?.beats ?? [];
     const { bx, width } = measureBounds(ctx, measures.length, localMeasure);
+    if (voice?.measureLyric && !voice.beats.some(beat => beat.syllables.length > 0)) {
+      const baseline = geometry.tabLyricBaseline - geometry.tabOffset;
+      out += `<text class="tab-measure-lyric" data-measure-index="${measure.measureIndex}" x="${fmt(bx + width / 2)}" y="${fmt(baseline)}" font-size="${ctx.score.style.lyricSize ?? 10}" text-anchor="middle" fill="#222">${escapeXml(voice.measureLyric)}</text>`;
+    }
     const inset = 15;
     let offset = { n: 0, d: 1 };
     const expected = Math.max(0.000001, barBeats(measure));
@@ -424,7 +428,19 @@ function renderTabLyrics(entries: BeatPosition[], geometry: SystemGeometry, scor
     const baseline = localLyricBaseline + verse * geometry.tabLyricLineHeight;
     let lastEnd: number | null = null;
     let pendingHyphenFrom: number | null = null;
+    let previousMeasure = -1;
     for (const position of entries) {
+      if (position.measureIndex !== previousMeasure) {
+        const start = previousMeasure < 0 ? position.measureIndex : previousMeasure + 1;
+        for (let index = start; index <= position.measureIndex; index++) {
+          const voice = voiceOne(score.measures[index]);
+          if (voice?.measureLyric && !voice.beats.some(beat => beat.syllables.length > 0)) {
+            lastEnd = null;
+            pendingHyphenFrom = null;
+          }
+        }
+        previousMeasure = position.measureIndex;
+      }
       const syllable = position.beat.syllables[verse];
       if (!syllable) continue;
       if (syllable.extend) {

@@ -93,12 +93,20 @@
       "end": "$",
       "patterns": [
         {
+          "name": "string.quoted.double.lyric.guitardsl",
+          "match": "(?:(?<![^\\s|])|(?<=\\|:))\"(?:\\\\.|[^\"\\\\])*\"(?=\\s|\\||:\\||$)"
+        },
+        {
+          "name": "invalid.illegal.measure-lyric.guitardsl",
+          "match": "(?:(?<![^\\s|])|(?<=\\|:))[^\\s|\"]*\"(?:\\\\.|[^\"\\\\])*(?:\"[^\\s|]*|\\\\?$)"
+        },
+        {
           "name": "comment.line.number-sign.guitardsl",
           "match": "(?<=\\s)#.*$"
         },
         {
           "name": "keyword.operator.barline.guitardsl",
-          "match": "\\|"
+          "match": "\\|:|:\\||\\|\\||\\|\\]|\\|"
         },
         {
           "name": "keyword.operator.repeat.guitardsl",
@@ -588,7 +596,11 @@
     },
     {
       "name": "string.quoted.double.lyric.guitardsl",
-      "match": "l:\"[^\"]*\"|~\"[^\"]*\""
+      "match": "(?:(?<![^\\s|])|(?<=\\|:))\"(?:\\\\.|[^\"\\\\])*\"(?=\\s|\\||:\\||$)"
+    },
+    {
+      "name": "invalid.illegal.measure-lyric.guitardsl",
+      "match": "(?:(?<![^\\s|])|(?<=\\|:))[^\\s|\"]*\"(?:\\\\.|[^\"\\\\])*(?:\"[^\\s|]*|\\\\?$)"
     },
     {
       "name": "keyword.operator.barline.guitardsl",

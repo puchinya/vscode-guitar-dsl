@@ -31,7 +31,7 @@
 
 ### 2つの成果物
 
-- [A: メロディなし歌詞付きコード譜](momiji-4-4-no-melody.guitardsl) — 16小節それぞれに`l:"..."`を1つ記述。
+- [A: メロディなし歌詞付きコード譜](momiji-4-4-no-melody.guitardsl) — 16小節それぞれに`"..."`を1つ記述。
 - [B: 原譜メロディ付き譜面](momiji-4-4-with-melody.guitardsl) — Aと同じコード／リズム配置。`l:`を使わず、原譜から移調した`mel:`と音符単位の`lyr:`を記述。
 
 小書きかなは直前のかなと組み合わせ、`ー`は独立した音節です。`_`は直前の音節を次の音符へ伸ばし、`*`は歌詞なしで音符を1つ進めます。休符は歌詞の枠を消費しません。
@@ -67,7 +67,7 @@ Each cell lists sounding pitches in score order. `rest` denotes a rest. Every no
 
 ### The two artifacts
 
-- [A: melody-free chord chart with lyrics](momiji-4-4-no-melody.guitardsl) — one `l:"..."` lyric field in each of the 16 bars.
+- [A: melody-free chord chart with lyrics](momiji-4-4-no-melody.guitardsl) — one `"..."` lyric field in each of the 16 bars.
 - [B: score with the historical melody](momiji-4-4-with-melody.guitardsl) — same chord and rhythm placement as A, with transposed `mel:` and note-level `lyr:` and no `l:` fields.
 
 In Japanese lyrics, a small kana joins the preceding kana; `ー` is a separate syllable. `_` extends the previous syllable over the next note, and `*` skips one note without lyrics. Rests do not consume a lyric slot.

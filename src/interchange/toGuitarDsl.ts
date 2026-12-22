@@ -1,3 +1,4 @@
+import { quoteMeasureLyric } from '../measureLyrics';
 import { parseGuitarDsl } from '../compiler';
 import type { ScoreDiagnostic } from '../compiler';
 import { decomposeBeats, fcmp, fsub, frac, formatNoteValuePart, parseNoteValueDetailed, type Fraction } from '../duration';
@@ -470,8 +471,8 @@ function serializeMeasureBody(measure: InterchangeMeasure): string[] {
     tokens.push(...rhythm.map((event, index) => rhythmEventText(event, `/measures/${measure.index}/rhythm/events/${index}`)));
   }
   if (measure.measureLyric !== undefined) {
-    if (/["\r\n]/.test(measure.measureLyric)) throw new Unrepresentable('measureLyric', `/measures/${measure.index}/measureLyric`, 'Measure lyric text cannot be quoted safely.');
-    tokens.push(`l:"${measure.measureLyric}"`);
+    if (/[\r\n]/.test(measure.measureLyric)) throw new Unrepresentable('measureLyric', `/measures/${measure.index}/measureLyric`, 'Measure lyric text must be a single line.');
+    tokens.push(quoteMeasureLyric(measure.measureLyric));
   }
   if (measure.chords.length === 0 && measure.rhythm.origin === 'implicit' && rhythm.length === 0) tokens.push('N.C.');
   if (!tokens.length) throw new Unrepresentable('emptyMeasure', `/measures/${measure.index}`, 'A written measure requires at least one token in the current GuitarDSL syntax.');
@@ -561,7 +562,7 @@ function serialize(score: InterchangeScore): string {
         const voice = measure.tabVoices![0];
         const beats = voice.beats.map((beat, index) => tabBeatText(beat, `/measures/${measure.index}/tabVoices/0/beats/${index}`));
         if (!beats.length) throw new Unrepresentable('emptyTabCell', `/measures/${measure.index}/tabVoices/0/beats`, 'An empty TAB cell cannot be distinguished from an absent cell in the current syntax.');
-        return beats.join(' ');
+        return [...beats, ...(voice.measureLyric === undefined ? [] : [quoteMeasureLyric(voice.measureLyric)])].join(' ');
       });
       output.push(`tab: | ${cells.join(' | ')} |`);
       output.push(...tabLyricLines(group));

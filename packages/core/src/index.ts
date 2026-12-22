@@ -15,3 +15,4 @@ export * as render from './render/svg';
 export * as playOrder from './playOrder';
 export * as playback from './playbackTimeline';
 export * as editing from './visualEditing/planners';
+export * from './measureLyrics';

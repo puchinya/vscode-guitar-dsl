@@ -49,6 +49,8 @@ npm run test:e2e
 - Compiles the extension and test files (`npm run compile:all`).
 - Launches VS Code and runs the E2E test suite.
 
+The default runner executes complementary Preview, Inspector, and other groups in separate temporary VS Code profiles. This prevents workbench and webview state from leaking between groups. All groups run once and any failure makes the command fail. An explicit `GUITARDSL_E2E_GREP` or screenshot capture runs in a single profile.
+
 For a stability series, run each E2E suite in a separate npm process and its own temporary VS Code profile:
 
 ```bash

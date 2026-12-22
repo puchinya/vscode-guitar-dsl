@@ -203,7 +203,7 @@ describe('capo - GuitarDSL source transformation', () => {
       '',
       '[Intro]',
       '|  B  | F#m7:2   E/G#:2 |',
-      '|: B 4.d 4.u 4.d 4.u l:"B la" | % :|',
+      '|: B 4.d 4.u 4.d 4.u "B la" | % :|',
       'mel: | b4/4 c#5 d#5 e5 | f#5/1 |',
       'lyr: あ い う え | お',
       '---',
@@ -220,7 +220,7 @@ describe('capo - GuitarDSL source transformation', () => {
       '',
       '[Intro]',
       '|  A  | Em7:2   D/F#:2 |',
-      '|: A 4.d 4.u 4.d 4.u l:"B la" | % :|',
+      '|: A 4.d 4.u 4.d 4.u "B la" | % :|',
       'mel: | b4/4 c#5 d#5 e5 | f#5/1 |',
       'lyr: あ い う え | お',
       '---',
@@ -255,9 +255,9 @@ describe('capo - GuitarDSL source transformation', () => {
     assert.ok(plan.text.includes('chord B = x24442'));
   });
 
-  it('transforms each chord when l:"..." precedes chords with the same text (lyric unchanged)', () => {
-    assert.strictEqual(planText('| l:"C" C C |\n', 2), 'capo: 2\n| l:"C" Bb Bb |\n');
-    assert.strictEqual(planText('| l:"B B" B B |\n', 2), 'capo: 2\n| l:"B B" A A |\n');
+  it('transforms each chord when "..." precedes chords with the same text (lyric unchanged)', () => {
+    assert.strictEqual(planText('| "C" C C |\n', 2), 'capo: 2\n| "C" Bb Bb |\n');
+    assert.strictEqual(planText('| "B B" B B |\n', 2), 'capo: 2\n| "B B" A A |\n');
   });
 
   it('CAPO inline comment preservation: only the capo value changes', () => {
@@ -344,7 +344,7 @@ describe('capo - DSL-backed candidates', () => {
 
 describe('compiler - chord token source spans', () => {
   it('records the chord-name span of every written chord token', () => {
-    const dsl = '| l:"Am" Am:2 G@x/2 | % |\n|: C/E 4 4 4 4 :|';
+    const dsl = '| "Am" Am:2 G@x/2 | % |\n|: C/E 4 4 4 4 :|';
     const score = parseGuitarDsl(dsl);
     const lines = dsl.split('\n');
     const spans = score.chordTokens!;
@@ -355,8 +355,8 @@ describe('compiler - chord token source spans', () => {
     assert.strictEqual(score.firstBodyLine, 0);
   });
 
-  it('records distinct spans when l:"..." precedes chords with the same text', () => {
-    for (const line of ['| l:"C" C C |', '| l:"B B" B B |']) {
+  it('records distinct spans when "..." precedes chords with the same text', () => {
+    for (const line of ['| "C" C C |', '| "B B" B B |']) {
       const spans = parseGuitarDsl(line).chordTokens!;
       assert.strictEqual(spans.length, 2, line);
       assert.notStrictEqual(spans[0].startCol, spans[1].startCol, line);

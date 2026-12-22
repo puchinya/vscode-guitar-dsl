@@ -30,6 +30,7 @@ export interface TabBeat {
 
 export interface TabVoiceMeasure {
   readonly voice: TabVoiceNumber;
+  readonly measureLyric?: string;
   readonly beats: readonly TabBeat[];
 }
 

@@ -788,77 +788,12 @@ export function parsePresetStrokes(pattern: string): PresetStroke[] {
  * Preserves chords, barlines (|:, :|, ||, |]), brackets ([1.], [2.]), special marks, and lyrics (l:"...").
  */
 export function replaceMeasureLineRhythm(line: string, newRhythmPattern: string): string {
-  const trimmed = line.trim();
-  if (!trimmed.includes('|')) return line;
-
-  // Split line by '|'
-  const rawParts = line.split('|');
-  if (rawParts.length < 2) return line;
-
-  // We want to handle format:
-  // '| chords | rhythm |'
-  // '| chords | rhythm l:"..." |'
-  // '| % |' -> '| % | newRhythm |'
-  // '| chords | % |' -> '| chords | newRhythm |'
-
-  const firstBar = rawParts[0]; // e.g. "" or "  "
-  const lastBar = rawParts[rawParts.length - 1]; // e.g. "" or "  "
-
-  const cells = rawParts.slice(1, rawParts.length - 1);
-
-  if (cells.length === 1) {
-    // Single cell: '| chords rhythm |' or '| % |'
-    const cell = cells[0];
-    const lyricMatch = cell.match(/l:\"([^\"]*)\"/);
-    const lyric = lyricMatch ? ` l:"${lyricMatch[1]}"` : '';
-    const cleanCell = cell.replace(/l:\"[^\"]*\"/, '').trim();
-
-    // Check if repeat
-    if (cleanCell === '%') {
-      return `${firstBar}| % | ${newRhythmPattern}${lyric} |${lastBar}`;
-    }
-
-    // Try to extract chords
-    // Chord token pattern
-    const tokens = cleanCell.split(/\s+/).filter(Boolean);
-    const chords: string[] = [];
-    for (const t of tokens) {
-      if (/^[A-G][b#]?(?:m|maj|min|dim|aug|sus[24]|add9|[0-9])*(?:\/[A-G][b#]?)?(?:@[A-Za-z0-9_]+)?(?::[0-9.]+|\/[0-9.t+]+)?$/.test(t)) {
-        chords.push(t);
-      } else {
-        break;
-      }
-    }
-
-    if (chords.length > 0) {
-      return `${firstBar}| ${chords.join(' ')} | ${newRhythmPattern}${lyric} |${lastBar}`;
-    } else {
-      return `${firstBar}| % | ${newRhythmPattern}${lyric} |${lastBar}`;
-    }
-  } else if (cells.length >= 2) {
-    // Standard format: cell 0 is chords, cell 1 is rhythm
-    const chordCell = cells[0];
-    const rhythmCell = cells[1];
-
-    const lyricMatch = rhythmCell.match(/l:\"([^\"]*)\"/);
-    const lyric = lyricMatch ? ` l:"${lyricMatch[1]}"` : '';
-
-    const hasColonStart = rhythmCell.trim().startsWith(':');
-    const hasColonEnd = rhythmCell.trim().endsWith(':');
-    const colonStart = hasColonStart ? ': ' : '';
-    const colonEnd = hasColonEnd ? ' :' : '';
-
-    const chordHasBracket = /\[([0-9]+[.,\-0-9]*)\]/.test(chordCell);
-    const rhythmBracketMatch = rhythmCell.match(/\[([0-9]+[.,\-0-9]*)\]/);
-    const bracket = (!chordHasBracket && rhythmBracketMatch) ? `${rhythmBracketMatch[0]} ` : '';
-
-    const rightPad = hasColonEnd ? '' : ' ';
-    cells[1] = ` ${colonStart}${bracket}${newRhythmPattern}${lyric}${colonEnd}${rightPad}`;
-
-    return `${firstBar}|${cells.join('|')}|${lastBar}`;
-  }
-
-  return line;
+  const parsed = parseGuitarDsl(line);
+  const spans = parsed.measures.flatMap(measure => measure.rhythmSource && measure.rhythmSource.kind !== 'repeat' ? [measure.rhythmSource] : []);
+  if (!spans.length || parsed.diagnostics.some(diagnostic => diagnostic.severity === 'error')) return line;
+  const span = spans[0];
+  const replacement = span.kind === 'implicit' ? ' ' + newRhythmPattern : newRhythmPattern;
+  return line.slice(0, span.startCol) + replacement + line.slice(span.endCol);
 }
 
 /**

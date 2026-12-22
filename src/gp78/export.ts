@@ -178,6 +178,7 @@ function validateExportScore(score: InterchangeScore): void {
       if (!chordNames.has(chord.name)) error('unrepresentableValue', `${path}/chords/${chordIndex}`, `Chord ${chord.name} has no diagram definition.`);
     }
     for (const [voiceIndex, voice] of (measure.tabVoices ?? []).entries()) {
+      if (voice.measureLyric) error('unrepresentableValue', `${path}/tabVoices/${voiceIndex}/measureLyric`, 'TAB measure lyrics are not emitted.');
       for (const [beatIndex, beat] of voice.beats.entries()) {
         const beatPath = `${path}/tabVoices/${voiceIndex}/beats/${beatIndex}`;
         noteValueBase(beat.duration, `${beatPath}/duration`);

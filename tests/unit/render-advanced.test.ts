@@ -359,7 +359,7 @@ describe('render - annotation lanes close to the staff', () => {
   });
 
   it('keeps dynamics below a measure lyric and low inline notes, growing the system only as needed', () => {
-    const lyric = geometry(`@dynamic: mf\n| C | 4 4 4 4 l:"words" |`);
+    const lyric = geometry(`@dynamic: mf\n| C | 4 4 4 4 "words" |`);
     assert.ok(lyric.dynamicsBaseline - staffBottom(lyric) >= 18 + 12, 'below the lyric line (staff + 18)');
     assert.strictEqual(lyric.unitHeight, SYSTEM_UNIT_HEIGHT + lyric.annotationBottom);
     const low = geometry(`@dynamic: mf\n| C | e3/8{hammer} f3/8 g3/4 a3/4 b3/4 |`);

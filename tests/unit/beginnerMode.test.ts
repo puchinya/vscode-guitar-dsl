@@ -330,7 +330,7 @@ describe('beginnerMode - source preservation and reparse', () => {
       '',
       '[Intro]',
       '|  F  | Cmaj9:2   D9:2 |',
-      '|: F 4.d 4.u 4.d 4.u l:"F la" | % :|',
+      '|: F 4.d 4.u 4.d 4.u "F la" | % :|',
       'mel: | c4/4 d4 e4 f4 | g4/1 |',
       'lyr: あ い う え | お',
       '---',
@@ -343,7 +343,7 @@ describe('beginnerMode - source preservation and reparse', () => {
     assert.strictEqual(parseGuitarDsl(source).diagnostics.filter(d => d.severity === 'error').length, 0);
     const p = plan(source, 'forbid', 0);
     assert.strictEqual(p.text, expected);
-    assert.ok(p.text.includes('l:"F la"'), 'text inside lyrics is not a chord token');
+    assert.ok(p.text.includes('"F la"'), 'text inside lyrics is not a chord token');
   });
 
   it('does not treat a Standard preset shape as playable when Open G changes its sounding name', () => {

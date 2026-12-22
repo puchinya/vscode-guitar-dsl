@@ -294,7 +294,7 @@ describe('compiler - parseGuitarDsl', () => {
     });
 
     it('should parse lyrics on the corresponding measure', () => {
-      const dsl = '| C G | Am Em l:"Hello beautiful world" |';
+      const dsl = '| C G | Am Em "Hello beautiful world" |';
       const parsed = parseGuitarDsl(dsl);
       assert.strictEqual(parsed.measures.length, 2);
       const m2 = parsed.measures[1];

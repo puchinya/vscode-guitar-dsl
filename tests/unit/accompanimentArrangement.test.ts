@@ -63,7 +63,7 @@ describe('AI-planned transitions and endings (Issue #101)', () => {
     });
 
     it('T027H measure lyrics are measureOnly; no lyrics is none', () => {
-      const measureOnly = analyzeAccompaniment(['[A]', `| C | ${Q4} l:"la la" |`, '[B]', `| G | ${Q4} |`].join('\n'), {});
+      const measureOnly = analyzeAccompaniment(['[A]', `| C | ${Q4} "la la" |`, '[B]', `| G | ${Q4} |`].join('\n'), {});
       const none = analyzeAccompaniment(['[A]', `| C | ${Q4} |`, '[B]', `| G | ${Q4} |`].join('\n'), {});
       assert.ok(measureOnly.ok && none.ok);
       if (!measureOnly.ok || !none.ok) return;
@@ -140,7 +140,7 @@ describe('AI-planned transitions and endings (Issue #101)', () => {
     });
 
     it('T027J without exact timing fills and lifts are never adopted', () => {
-      const text = ['[A]', `| C | ${Q4} l:"la" |`, '[B]', `| G | ${Q4} |`].join('\n');
+      const text = ['[A]', `| C | ${Q4} "la" |`, '[B]', `| G | ${Q4} |`].join('\n');
       const r = ok(text, { plans: [], transitions: [{ afterSectionIndex: 0, candidates: [fillGrid([0, 2, 4, 5, 6, 7]), { intent: 'hold', targetMeasureOffset: -1, pattern: { source: 'hold' } }] }] });
       assert.strictEqual(r.transitionResults?.[0].candidateIndex, 1);
       assert.deepStrictEqual(r.warnings, [{ code: 'vocalTimingUnknown', sectionIndex: 0 }]);
@@ -228,7 +228,7 @@ describe('AI-planned transitions and endings (Issue #101)', () => {
     });
 
     it('T027M / T027R unknown vocal timing allows only conservative endings', () => {
-      const text = ['[Outro]', `| C | ${Q4} l:"la" |]`].join('\n');
+      const text = ['[Outro]', `| C | ${Q4} "la" |]`].join('\n');
       const r = ok(text, end({ kind: 'fillToHold', measures: [grid(-1, 'eighth', [0, 2, 3, 4, 5, 6])] }, { kind: 'finalHit', measures: [grid(-1, 'quarter', [0])] }));
       assert.deepStrictEqual([r.endingResult?.kind, r.warnings], ['finalHit', [{ code: 'vocalTimingUnknown', sectionIndex: 0 }]]);
     });

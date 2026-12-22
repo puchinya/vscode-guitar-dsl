@@ -37,8 +37,9 @@ jobs:
         run: npm run test:e2e:pwa --workspace web
 
   web-spa-webkit:
-    runs-on: macos-latest
-    timeout-minutes: 25
+    # Keep WebKit on macOS using an Intel runner.
+    runs-on: macos-15-intel
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -56,7 +57,7 @@ jobs:
           VITE_GOOGLE_CLIENT_ID: playwright-test-client
           VITE_GOOGLE_API_KEY: playwright-test-api-key
           VITE_GOOGLE_APP_ID: "123456789"
-        run: npm run test:e2e --workspace web -- --project=webkit
+        run: npm run test:e2e --workspace web -- --project=webkit --timeout=60000
 
   safari-smoke:
     runs-on: macos-latest

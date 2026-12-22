@@ -780,7 +780,7 @@
       "source": "syntax",
       "section": "6",
       "helpPage": "language",
-      "reviewedSourceSha256": "7c443bdc684b9f3ab7dd883b05b6ed76659c88451f2aa0b5b4933bc504533f1c"
+      "reviewedSourceSha256": "e3b15b55353c428b16e87607af6fbdb7c8ea6cd89bf468bcadf5a7d1f942247e"
     },
     {
       "source": "syntax",
@@ -792,13 +792,13 @@
       "source": "syntax",
       "section": "8",
       "helpPage": "language",
-      "reviewedSourceSha256": "e5f2109d81eb40e635dc7876572a401032134f812628403ee97c8c926e148a7d"
+      "reviewedSourceSha256": "336ff2e71b8c383e4cea5ea7ab1619343c6ae49e5c9860bf51c6fd2f0df062b1"
     },
     {
       "source": "syntax",
       "section": "9",
       "helpPage": "language",
-      "reviewedSourceSha256": "47ec63c5a6038188fc3dd6f53b8e6a11c91e3754c90228c4a9836ca90f76635f"
+      "reviewedSourceSha256": "a43bd1d6666755ba42082d4a43556ae10ac988e87a8582e16561e17ddba77dbc"
     },
     {
       "source": "syntax",
@@ -834,7 +834,7 @@
       "source": "syntax",
       "section": "15",
       "helpPage": "about",
-      "reviewedSourceSha256": "023cec33d86883d2f25d9492a04b38e0b27adf0fec32baa0ef92a3cea2041bda"
+      "reviewedSourceSha256": "5d4ff29822aa5f696941da2a984ed7d50933185ffc48043cd5e6bbacb153db5d"
     },
     {
       "source": "syntax",
@@ -858,7 +858,7 @@
       "source": "syntax",
       "section": "19",
       "helpPage": "language",
-      "reviewedSourceSha256": "0ae0da175d212fa862050c0ca619c8dec076d6735976db31d7976c8bf21c8875"
+      "reviewedSourceSha256": "b3ade00a60fdcda3033a96f9630be05158cd43b4d1634fe2ca16f1b1f6f9f3f9"
     },
     {
       "source": "extension",
@@ -870,7 +870,7 @@
       "source": "extension",
       "section": "2",
       "helpPage": "features",
-      "reviewedSourceSha256": "eac9a1ed59298c3d35b921ece46fbeede4970578ad24b0f3268bb826d89c973b"
+      "reviewedSourceSha256": "2d966f4a425907248352f93d2758746b92d63aea4f98ebce9457abba71da3340"
     },
     {
       "source": "extension",
@@ -918,7 +918,7 @@
       "source": "extension",
       "section": "5A",
       "helpPage": "troubleshooting",
-      "reviewedSourceSha256": "49ec8ed8bb2f8282a0c2af7b3f937099c5b1e24ea344ba1c3d797b7280018ea3"
+      "reviewedSourceSha256": "4df0174822fbbddd0dd6021fc92ac0db7e9a70d0ae2902357983f309704c9a20"
     },
     {
       "source": "extension",
@@ -936,7 +936,7 @@
       "source": "extension",
       "section": "8",
       "helpPage": "features",
-      "reviewedSourceSha256": "abc9b65684e9cd52a44d58ee801ee5418fcf5cf3e787e6f8010a423b35d00959"
+      "reviewedSourceSha256": "e5e7d85d0a088216b1265da5444aefc7c2467d02cd5c26d28eed20972d424eaa"
     },
     {
       "source": "web",
