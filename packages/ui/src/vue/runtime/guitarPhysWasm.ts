@@ -116,7 +116,7 @@ const PRESET_OPEN_MIDI: ReadonlyArray<{ readonly preset: GuitarPhysTuningPreset;
 
 /**
  * Maps a GuitarDSL tuning descriptor (preset name and/or 6-string open MIDI array `[s6..s1]`)
- * onto `guitar-phys` v0.0.1's `TuningPreset` enum. Non-preset custom tunings are explicitly
+ * onto `guitar-phys` v0.1.3's `TuningPreset` enum. Non-preset custom tunings are explicitly
  * flagged with `isCustom: true` so the engine does not silently resonate in an unrelated tuning.
  */
 export function resolveGuitarPhysTuningPreset(

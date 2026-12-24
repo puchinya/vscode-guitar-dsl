@@ -4,11 +4,11 @@ import { dirname, resolve } from 'node:path';
 
 export const GUITAR_PHYS_RELEASE = {
   repo: 'puchinya/guitar-phys',
-  tag: '0.0.1',
+  tag: '0.1.3',
   asset: 'guitar-phys.wasm',
-  url: 'https://github.com/puchinya/guitar-phys/releases/download/0.0.1/guitar-phys.wasm',
-  sha256: 'a54667bd7c266301f8d47a9b9dac09465352cb3871ad726e126c9dc68c18f1af',
-  bytes: 539771
+  url: 'https://github.com/puchinya/guitar-phys/releases/download/0.1.3/guitar-phys.wasm',
+  sha256: 'ddba5b9f3c8d611235089a9544aaad2ac9ed39ec5b29c0ca727091594a8130f0',
+  bytes: 600291
 };
 
 const targetPath = resolve('media/ui/guitar-phys.wasm');

@@ -87,7 +87,9 @@ describe('Shared learning content foundation (Issue #215)', () => {
     assert.strictEqual(lib.renderLearningModule(catalog), lib.renderLearningModule(catalog));
   });
 
-  it('generates and checks an added lesson, step, sample, and fenced Help body in a temporary repo', async () => {
+  it('generates and checks an added lesson, step, sample, and fenced Help body in a temporary repo', async function () {
+    // This test copies a repository and runs two TypeScript-backed generators.
+    this.timeout(15000);
     const lib = await load();
     const help = await import('../../scripts/help-sync-lib.mjs');
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'guitardsl-learning-authoring-'));
