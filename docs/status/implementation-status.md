@@ -719,3 +719,11 @@
 - 音節のみの TAB は従来の行高と下端余白を使用する。表示される小節歌詞の余白は維持する。物理セル、実 VS Code 選択、複数節のサイズ 8/48、実 TextMate tokenizer の回帰を追加した。
 - 単体 1,239件、Web E2E 474件成功 / 6スキップ、prepublish、VSIX 一覧、validate-docs は PASS。Web 単体 134件も成功した。
 - `npm test` の全体実行は VS Code のフォーカス、Inspector 操作、Undo の既存テストで失敗した。最終実行は VS Code 152件成功 / 7 pending / 2失敗で、失敗ケースの個別診断は成功。Web は別実行で検証した。全体ゲートは PASS としない。
+
+## Issue #234: guitar-phys 0.1.3
+
+- `guitar-phys.wasm` を公式 0.1.3 に更新。600291 bytes、SHA-256 `ddba5b9f3c8d611235089a9544aaad2ac9ed39ec5b29c0ca727091594a8130f0` を固定する。ABI 1.0 とホスト import 0 を実 WASM で確認する。
+- Preview / Practice / Inspector / 学習試聴は既存の 2 系統レンダラーと停止・排他制御を維持する。Help の仕様 digest と生成済み学習資産を同期した。
+- 0.1.3 の物理音の立ち上がりを振幅閾値で測るテストでは、2 番目の attack の許容差を 3 ms とした。1024 サンプルのチャンクずれは引き続き検出する。
+- `npm run compile`、単体テスト 1239 件、Help/AI/Legal/Learning 検査、Web ビルド、VSIX prepublish/list、文書検証は成功。VSIX と Web の WASM SHA-256 は一致した。VS Code E2E は 154 件成功・7 件 pending、Web unit は 135 件成功。
+- `npm test` は Web E2E で 473 件成功・6 件スキップ・Chromium の Preview 編集ステータス確認 1 件失敗。該当ケースの単独診断は成功した。全体ゲートの成功は未確認。学習生成テストは実測約 5 秒のため、そのテストだけタイムアウトを 15 秒に設定した。物理スピーカー出力は未確認。

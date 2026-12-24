@@ -31,7 +31,7 @@ import {
 } from '../../packages/ui/src/vue/runtime/guitarPhysWasm';
 
 const WASM_PATH = path.resolve(__dirname, '../../media/ui/guitar-phys.wasm');
-const EXPECTED_SHA256 = 'a54667bd7c266301f8d47a9b9dac09465352cb3871ad726e126c9dc68c18f1af';
+const EXPECTED_SHA256 = 'ddba5b9f3c8d611235089a9544aaad2ac9ed39ec5b29c0ca727091594a8130f0';
 
 function rms(samples: Float32Array): number {
   let sum = 0;
@@ -252,7 +252,7 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
 
   before(async () => {
     const bytes = fs.readFileSync(WASM_PATH);
-    assert.strictEqual(bytes.byteLength, 539771, 'pinned guitar-phys.wasm v0.0.1 byte length');
+    assert.strictEqual(bytes.byteLength, 600291, 'pinned guitar-phys.wasm v0.1.3 byte length');
     assert.strictEqual(crypto.createHash('sha256').update(bytes).digest('hex'), EXPECTED_SHA256);
     setGuitarPhysWasmBytes(bytes);
     wasmModule = await loadGuitarPhysWasmModule();
@@ -491,7 +491,9 @@ describe('guitar-phys WASM acoustic guitar synthesis', () => {
     const onset2Sample = findFirstOnsetSample(stitched, Math.floor((anchor + 0.410) * 48000), Math.floor((anchor + 0.500) * 48000));
     const onset2Sec = onset2Sample / 48000;
     assert.ok(onset2Sample >= 0, 'second attack must sound');
-    assert.ok(Math.abs(onset2Sec - (anchor + 0.420)) < 0.002,
+    // The amplitude threshold includes the physical attack envelope, which can take a few ms.
+    // A whole 1024-frame chunk at 48 kHz would still exceed this bound by a wide margin.
+    assert.ok(Math.abs(onset2Sec - (anchor + 0.420)) < 0.003,
       `second chunk-boundary onset drifted! expected ${(anchor + 0.420).toFixed(4)}s, got ${onset2Sec.toFixed(4)}s`);
     void dsl;
   });

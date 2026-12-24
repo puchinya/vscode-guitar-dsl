@@ -329,7 +329,7 @@ export class GuitarPhysDuoRenderer {
   /**
    * Configure the rhythm guitar's physical open-string tuning preset and capo (`0..12`).
    * The melody guitar intentionally remains in Standard / Capo 0 (sounding pitch, non-capo-shifted).
-   * For arbitrary custom tunings outside `guitar-phys` v0.0.1's 5 presets, sympathetic open-string
+   * For arbitrary custom tunings outside `guitar-phys` v0.1.3's 5 presets, sympathetic open-string
    * resonance is set to 0 so unplucked strings never resonate in an unrelated tuning.
    */
   configureInstrument(instrument?: GuitarPhysInstrumentConfig): void {

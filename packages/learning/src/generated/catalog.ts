@@ -117,7 +117,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "0b43bbc5b2d9c1aa03d957c19980786ce573fa0f21a295664864d6b054c2e9de"
+          "reviewedSourceSha256": "f9937f601a5fd839979eab4ae8e9a1deeb7a911ee52f3c3c2749ca7816543ad7"
         },
         {
           "source": "extension",
@@ -314,7 +314,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "0b43bbc5b2d9c1aa03d957c19980786ce573fa0f21a295664864d6b054c2e9de"
+          "reviewedSourceSha256": "f9937f601a5fd839979eab4ae8e9a1deeb7a911ee52f3c3c2749ca7816543ad7"
         }
       ]
     },
@@ -531,7 +531,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "0b43bbc5b2d9c1aa03d957c19980786ce573fa0f21a295664864d6b054c2e9de"
+          "reviewedSourceSha256": "f9937f601a5fd839979eab4ae8e9a1deeb7a911ee52f3c3c2749ca7816543ad7"
         },
         {
           "source": "syntax",
@@ -574,7 +574,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "0b43bbc5b2d9c1aa03d957c19980786ce573fa0f21a295664864d6b054c2e9de"
+          "reviewedSourceSha256": "f9937f601a5fd839979eab4ae8e9a1deeb7a911ee52f3c3c2749ca7816543ad7"
         }
       ]
     },
@@ -612,7 +612,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "0b43bbc5b2d9c1aa03d957c19980786ce573fa0f21a295664864d6b054c2e9de"
+          "reviewedSourceSha256": "f9937f601a5fd839979eab4ae8e9a1deeb7a911ee52f3c3c2749ca7816543ad7"
         }
       ]
     },
@@ -650,7 +650,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "0b43bbc5b2d9c1aa03d957c19980786ce573fa0f21a295664864d6b054c2e9de"
+          "reviewedSourceSha256": "f9937f601a5fd839979eab4ae8e9a1deeb7a911ee52f3c3c2749ca7816543ad7"
         }
       ]
     },
@@ -752,7 +752,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "0b43bbc5b2d9c1aa03d957c19980786ce573fa0f21a295664864d6b054c2e9de"
+          "reviewedSourceSha256": "f9937f601a5fd839979eab4ae8e9a1deeb7a911ee52f3c3c2749ca7816543ad7"
         }
       ]
     },
@@ -785,7 +785,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "0b43bbc5b2d9c1aa03d957c19980786ce573fa0f21a295664864d6b054c2e9de"
+          "reviewedSourceSha256": "f9937f601a5fd839979eab4ae8e9a1deeb7a911ee52f3c3c2749ca7816543ad7"
         }
       ]
     },
@@ -1671,7 +1671,7 @@ export const GENERATED_LEARNING_CATALOG: LearningCatalog = {
         {
           "source": "extension",
           "section": "4",
-          "reviewedSourceSha256": "0b43bbc5b2d9c1aa03d957c19980786ce573fa0f21a295664864d6b054c2e9de"
+          "reviewedSourceSha256": "f9937f601a5fd839979eab4ae8e9a1deeb7a911ee52f3c3c2749ca7816543ad7"
         }
       ]
     },
